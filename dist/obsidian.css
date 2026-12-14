@@ -37,8 +37,20 @@
 .code-deleted{background:color-mix(in srgb,var(--theme-negative) 19%,transparent)}
 .code-collapse summary{cursor:pointer;color:var(--theme-soft);border-block:1px dashed var(--theme-line);padding-inline:.8em}
 .math-block{max-width:100%;overflow:auto;padding:.3em}
-.mermaid-block{max-width:100%;overflow:auto}
-.mermaid-block svg{height:auto;max-width:100%;color:var(--theme-text);overflow:visible;padding:.55em}
+.mermaid-block{max-width:100%;overflow:auto;container:diagram / inline-size}
+.mermaid-block>svg{display:block;height:auto;max-width:100%;margin-inline:auto;color:var(--theme-text);padding:.55em}
+/* Mermaid measures at 16px. Keep those metrics independent of the note's font
+   and restore the label anchoring lost when sanitizing embedded styles. */
+.mermaid-block>svg.flowchart{font:400 16px system-ui,sans-serif;letter-spacing:normal;padding:.5em 0;
+  width:100%;max-width:var(--flow-width,100%);min-width:calc(var(--flow-width,0px) * .875)}
+.mermaid-block svg.flowchart .node .label text:not([text-anchor]){text-anchor:middle}
+.mermaid-block svg.flowchart .node rect.basic:not([rx]){rx:7px;ry:7px}
+.mermaid-block svg.flowchart .edgeLabel .background{fill:var(--theme-bg)}
+.mermaid-block>svg.flow-narrow{display:none}
+@container diagram (max-width:710px){
+  .mermaid-block>svg.flow-wide{display:none}
+  .mermaid-block>svg.flow-narrow{display:block}
+}
 .mermaid-block svg text,.mermaid-block svg tspan{fill:var(--theme-text)}
 .mermaid-block svg .node rect,.mermaid-block svg .node polygon,.mermaid-block svg .node circle,.mermaid-block svg .cluster rect{
   fill:var(--theme-surface);stroke:var(--theme-accent)}
