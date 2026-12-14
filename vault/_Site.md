@@ -27,6 +27,37 @@ profile:
     - graph
     - canvas
     - diff
+studio:
+  version: 1
+  visibility:
+    - {path: Examples, state: published}
+    - {path: Workspace, state: published}
+    - {path: Canvases, state: published}
+    - {path: Media, state: published}
+  mode: hybrid
+  nav:
+    - {kind: page, target: portfolio, label: Home}
+    - {kind: page, target: notes}
+    - {kind: page, target: canvas}
+    - {kind: page, target: graph}
+    - {kind: page, target: files}
+    - {kind: page, target: bookmarks}
+    - {kind: tree, label: Vault folders}
+    - {kind: group, label: Explore}
+    - {kind: page, target: writeups, label: Example library}
+    - {kind: page, target: projects}
+    - {kind: page, target: about}
+  aliases:
+    - {path: Workspace, label: Guides}
+  home: custom
+  featured: Canvases/Sample canvas.canvas
+  sections:
+    - {kind: hero}
+    - {kind: notes}
+    - {kind: graph}
+    - {kind: canvas}
+    - {kind: diff}
+  tags: true
 appearance:
   theme: dusk
   size: 17
@@ -102,4 +133,4 @@ canvases:
 ---
 # Website settings
 
-Edit the properties in Source mode to customize the site title, navigation, theme, projects, and Canvas walkthroughs.
+Use **Vault Site Studio** from the command palette to choose content, arrange navigation, configure the homepage and preview a release.

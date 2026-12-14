@@ -127,13 +127,13 @@ export function boardMiniature(board) {
   return `<svg aria-hidden="true" viewBox="${box.x-12} ${box.y-12} ${box.w+24} ${box.h+24}">${nodes.filter(n=>n.type==='group').map(tile).join('')}${paths}${nodes.filter(n=>n.type!=='group').map(tile).join('')}</svg>`;
 }
 
-export function canvasPreview(board) {
+export function canvasPreview(board,title) {
   if(!board) return '';
   const href=stepHref(board.id);
   const first=board.walkthrough?.[0]?.id;
   const cards=board.nodes.filter(node=>node.type!=='group').length;
   return `<section class="panel board-preview">
-    <div class="panel-head"><h2>${icon('board',19)}Featured canvas</h2>
+    <div class="panel-head"><h2>${icon('board',19)}${esc(title||'Featured canvas')}</h2>
       <a href="${href}" class="bare" aria-label="Open featured canvas" title="Open canvas">${icon('expand',17)}</a>
     </div>
     <div class="board-summary"><div><h3><a href="${href}">${esc(board.title)}</a></h3>

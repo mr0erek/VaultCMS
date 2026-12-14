@@ -1,0 +1,223 @@
+/* Vault Site Settings */
+.vss-modal.modal {
+  width: min(910px, 95vw);
+  max-width: 96vw;
+  height: min(790px, 92dvh);
+  max-height: 95dvh;
+  display: flex;
+  flex-direction: column;
+}
+.vss-modal .modal-content.vss {min-height: 0; flex: 1; overflow: hidden; padding: 0}
+.vss {
+  --v-bg: var(--background-primary, #17181e);
+  --v-alt: var(--background-secondary, #202127);
+  --v-text: var(--text-normal, #eeeef5);
+  --v-sub: var(--text-muted, #b0b0c1);
+  --v-line: var(--background-modifier-border, #3a3c49);
+  --v-focus: var(--interactive-accent, #aa94f6);
+  --v-tint: color-mix(in srgb, var(--v-focus) 14%, var(--v-bg));
+  --v-red: var(--text-error, #f3999a);
+  display: flex;
+  flex-direction: column;
+  container: site-settings / inline-size;
+  font: 14px/1.45 var(--font-interface, system-ui, sans-serif);
+  color: var(--v-text);
+  background: var(--v-bg);
+  min-width: 0;
+  text-align: left;
+}
+.vss *, .vss *::before, .vss *::after {box-sizing: border-box; min-width: 0}
+.vss [hidden] {display: none !important}
+.vss :is(button, input, select, textarea) {font-family: inherit; font-size: inherit; max-width: 100%}
+.vss :is(button, select) {cursor: pointer}
+.vss button {
+  padding: 7px 12px;
+  min-height: 34px;
+  height: auto;
+  white-space: normal;
+  border: 1px solid var(--v-line);
+  border-radius: 7px;
+  color: var(--v-text);
+  background: var(--v-bg);
+  box-shadow: none;
+  font-weight: 500;
+}
+.vss button:hover:enabled {background: var(--v-alt); border-color: var(--v-focus)}
+.vss button:disabled {opacity: .6; cursor: default}
+.vss button.vss-primary {background: var(--v-focus); border-color: transparent; color: var(--text-on-accent,#171325)}
+.vss button.vss-primary:hover:enabled {background: var(--v-focus); filter: brightness(1.09)}
+.vss button.vss-danger,.vss .vss-error {color: var(--v-red)}
+.vss :focus-visible {outline: 2px solid var(--v-focus); outline-offset: 2px}
+.vss .vss-top,.vss .vss-bottom,.vss .vss-option,.vss .vss-row,.vss .vss-notice {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.vss .vss-top {justify-content: space-between; padding: 10px 4px 14px; border-bottom: 1px solid var(--v-line)}
+.vss .vss-brand {display:grid; flex: 1; gap: 1px; overflow-wrap: anywhere}
+.vss .vss-brand strong {font-size: 16px; font-weight: 600}
+.vss .vss-hint {font-size: 13px; color: var(--v-sub); margin: 0; overflow-wrap: anywhere}
+.vss .vss-notice {background: var(--v-tint); padding: 10px 12px; justify-content:space-between; overflow-wrap:anywhere}
+.vss .vss-notice>span {flex: 1 1 190px}
+.vss .vss-layout {display: grid; grid-template-columns: 164px minmax(0,1fr); flex: 1; min-height: 0}
+.vss .vss-nav {display:flex; flex-direction:column; gap:4px; border-right:1px solid var(--v-line); padding:18px 12px 14px 3px; overflow-y:auto}
+.vss button.vss-tab {justify-content:flex-start; text-align:left; border-color:transparent; color:var(--v-sub)}
+.vss button.vss-tab[aria-pressed="true"] {background:var(--v-tint); color:var(--v-text); font-weight:600}
+.vss .vss-panel {display:flex; flex-direction:column; gap:20px; padding:20px 15px 24px 24px; min-height:0; overflow-y:auto; overscroll-behavior:contain}
+.vss .vss-panel>* {flex-shrink:0}
+.vss .vss-bottom {border-top:1px solid var(--v-line); padding:12px 4px 2px}
+.vss .vss-bottom button:last-child:not(:first-child) {margin-left:auto}
+.vss .vss-group, .vss .vss-list, .vss details[open].vss-item>.vss-list {
+  display: flex;
+  flex-direction:column;
+  align-items:stretch;
+  margin:0;
+  gap:14px;
+}
+.vss .vss-group>button {align-self:flex-start}
+.vss h3 {margin:0; font-size:16px; font-weight:600; letter-spacing:-.015em}
+.vss .vss-grid {display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:14px}
+.vss .vss-field {display:flex; flex-direction:column; gap:6px; font-weight:500; font-size:14px; margin:0}
+.vss .vss-row>.vss-field {flex:1 1 175px}
+.vss .vss-row:has(.vss-field) {align-items:flex-end}
+.vss .vss-field :is(input[type=text],select,textarea) {
+  background-color: var(--v-bg);
+  border:1px solid var(--v-line);
+  border-radius:7px;
+  color:var(--v-text);
+  padding:8px 10px;
+  width:100%;
+  font-weight:400;
+  height:auto;
+  min-height:36px;
+  margin:0;
+  box-shadow:none;
+}
+.vss .vss-field select {padding-right:25px; text-overflow:ellipsis}
+.vss .vss-field textarea {min-height:78px; line-height:1.5; resize:vertical}
+.vss .vss-field input[type=range] {width:100%; margin:5px 0; accent-color: var(--v-focus)}
+.vss .vss-check {display:inline-flex; align-items:center; gap:9px; cursor:pointer; min-height:33px}
+.vss .vss-check input {margin:0; accent-color:var(--v-focus)}
+.vss .vss-option {justify-content:space-between; padding-bottom:8px; border-bottom:1px solid var(--v-line)}
+.vss .vss-item {padding:14px; border:1px solid var(--v-line); border-radius:10px; display:grid; gap:12px}
+.vss details.vss-item {display:block}
+.vss .vss-item summary {cursor:pointer; overflow-wrap:anywhere; font-weight:500}
+.vss details[open] summary {margin-bottom:14px}
+.vss .vss-image {display:grid; grid-template-columns:86px 1fr; align-items:center; gap:16px; padding:6px 0}
+.vss .vss-image-controls {display:grid; gap:6px}
+.vss .vss-thumb {width:78px; aspect-ratio:1; display:grid; place-items:center; background:var(--v-alt); border-radius:10px; overflow:hidden; color:var(--v-sub); font-size:12px}
+.vss .vss-thumb img {width:100%; height:100%; object-fit:contain}
+.vss .vss-thumb.vss-landscape {aspect-ratio:1.45}
+.vss .vss-landscape img {object-fit:cover}
+.vss .vss-palettes {display:grid; gap:8px; grid-template-columns:repeat(auto-fit,minmax(142px,1fr))}
+.vss button.vss-swatch {display:flex; justify-content:flex-start; align-items:center; gap:9px; padding:10px; text-align:left}
+.vss button.vss-swatch[aria-pressed=true] {border-color:var(--v-focus); background:var(--v-tint)}
+.vss .vss-dots {display:flex; flex-shrink:0; padding-left:4px}
+.vss .vss-dots i {display:block; width:14px; height:14px; margin-left:-4px; border:1px solid var(--v-line); border-radius:50%}
+.vss .vss-preview {background:var(--sample-bg); color:var(--sample-fg); border:1px solid var(--v-line); border-radius:12px; overflow:hidden; overflow-wrap:anywhere}
+.vss .vss-sample-top {display:flex; gap:9px; padding:11px 16px; align-items:center; font-size:14px; font-weight:600}
+.vss .vss-mark, .vss .vss-initial {display:grid; place-items:center; width:25px; height:25px; flex-shrink:0; border-radius:6px; object-fit:contain}
+.vss .vss-initial {color:var(--sample-bg); background:var(--sample-accent)}
+.vss .vss-cover {position:relative; isolation:isolate; padding:22px 18px; min-height:105px; background:color-mix(in srgb,var(--sample-accent) 8%,var(--sample-bg))}
+.vss .vss-cover.vss-stock {background:linear-gradient(115deg,var(--sample-bg) 8%,color-mix(in srgb,var(--sample-accent) 25%,var(--sample-bg)))}
+.vss .vss-cover img {position:absolute; inset:0; width:100%; height:100%; object-fit:cover; z-index:-2}
+.vss .vss-photo {color:white}
+.vss .vss-photo::before {content:""; position:absolute; inset:0; z-index:-1; background:linear-gradient(90deg,rgba(5,6,14,.88),rgba(5,6,14,.58))}
+.vss .vss-cover-copy {position:relative; max-width:38em; font-size:14px}
+.vss .vss-cover-copy strong {display:block; font-size:23px; line-height:1.2; margin-bottom:8px; font-weight:650}
+.vss .vss-body-sample {margin:0; padding:12px 16px}
+@container site-settings (max-width:640px) {
+  .vss .vss-layout {display:flex; flex-direction:column}
+  .vss .vss-nav {flex-direction:row; flex-shrink:0; overflow-x:auto; border-right:0; border-bottom:1px solid var(--v-line); padding:8px 2px}
+  .vss .vss-nav .vss-tab {flex-shrink:0}
+  .vss .vss-panel {padding:16px 6px}
+  .vss .vss-bottom {gap:4px}
+  .vss .vss-bottom button {padding:7px 9px}
+}
+@container site-settings (max-width:440px) {
+  .vss .vss-grid {grid-template-columns:1fr}
+  .vss .vss-image {grid-template-columns:56px 1fr; gap:10px}
+  .vss .vss-thumb {width:54px}
+  .vss .vss-palettes {grid-template-columns:repeat(2,minmax(0,1fr))}
+  .vss button.vss-swatch {flex-wrap:wrap}
+}
+@media (pointer:coarse) {
+  .vss button, .vss .vss-check, .vss .vss-field :is(input,select) {min-height:44px}
+  .vss .vss-field :is(input,select,textarea) {font-size:16px}
+}
+
+/* Studio controls adapt to the active Obsidian theme. */
+.vss-modal.modal {width:min(1050px,96vw);height:min(850px,94dvh)}
+.vss .vss-layout {grid-template-columns:192px minmax(0,1fr)}
+.vss button.vss-tab {display:flex;gap:10px;align-items:center;min-height:36px;padding-inline:10px}
+.vss .vss-symbol,.vss-step-icon,.vss-appmark {display:inline-grid;place-items:center;flex-shrink:0}
+.vss .vss-symbol svg,.vss .vss-dir svg {width:16px;height:16px;vertical-align:middle}
+.vss .vss-symbol {color:var(--v-sub)}
+.vss [aria-pressed=true] .vss-symbol {color:var(--v-focus)}
+.vss .vss-appmark,.vss .vss-step-icon {width:35px;height:35px;border-radius:10px;color:var(--v-focus);background:var(--v-tint)}
+.vss .vss-appmark {margin-right:3px}
+.vss .vss-title {font-size:22px;font-weight:640;margin:0;line-height:1.24;letter-spacing:-.025em;overflow-wrap:anywhere}
+.vss .vss-kicker {font-size:11px;letter-spacing:.12em;font-weight:650;color:var(--v-focus)}
+.vss .vss-welcome {display:grid;gap:7px;padding:20px;border-radius:14px;border:1px solid var(--v-line);
+ background:linear-gradient(115deg,var(--v-alt),var(--v-tint))}
+.vss .vss-welcome h2 {font-size:26px}
+.vss .vss-stats {display:grid;grid-template-columns:repeat(3,1fr);padding-top:9px;margin-top:8px;border-top:1px solid var(--v-line)}
+.vss .vss-stats div {display:flex;align-items:baseline;gap:7px;flex-wrap:wrap;font-size:13px;color:var(--v-sub)}
+.vss .vss-stats strong {font-weight:640;font-size:20px;color:var(--v-text);font-variant-numeric:tabular-nums}
+.vss button.vss-step {display:flex;width:100%;text-align:left;padding:12px;gap:14px;align-items:center;justify-content:flex-start}
+.vss .vss-step strong,.vss .vss-step small {display:block}
+.vss .vss-step strong {font-weight:600}
+.vss .vss-step small {font-size:13px;color:var(--v-sub);margin-top:2px}
+.vss .vss-next {font-size:22px;margin-left:auto;color:var(--v-sub)}
+.vss input.vss-filter {background:var(--v-alt);color:var(--v-text);border:1px solid var(--v-line);padding:9px 12px;width:100%;border-radius:8px;min-height:38px}
+.vss .vss-paths {border:1px solid var(--v-line);border-radius:10px;max-height:360px;overflow:auto;min-height:56px}
+.vss .vss-path {display:flex;align-items:center;gap:5px;min-height:46px;padding:4px 9px 4px calc(var(--indent)*14px + 6px);border-bottom:1px solid var(--v-line)}
+.vss .vss-path:hover {background:var(--v-alt)}
+.vss .vss-path .vss-field {margin-left:auto;flex-shrink:0}
+.vss .vss-path .vss-field>span {position:absolute;clip-path:inset(100%);height:1px;width:1px;overflow:hidden}
+.vss .vss-path .vss-field select {max-width:160px;padding:4px 18px 4px 7px;font-size:12px;min-height:30px;background:var(--v-alt)}
+.vss .vss-path[data-state=published] .vss-field select {background:var(--v-tint);border-color:color-mix(in srgb,var(--v-focus) 38%,transparent)}
+.vss .vss-dir {display:flex;gap:7px;align-items:center;justify-content:flex-start;border:none;background:transparent;flex:1;text-align:left;padding:6px;font-size:13px;overflow-wrap:anywhere}
+.vss .vss-dir[aria-expanded] {font-weight:610;opacity:1}
+.vss .vss-dir span:first-child {color:var(--v-sub);flex-shrink:0}
+.vss .vss-dir[aria-expanded=true] span:first-child {color:var(--v-focus)}
+.vss .vss-live {display:grid;grid-template-columns:35% 1fr;border-radius:10px;overflow:hidden;border:1px solid var(--v-line);font-size:12px}
+.vss .vss-live-left {display:grid;align-content:start;gap:6px;padding:14px 16px;background:var(--v-alt);border-right:1px solid var(--v-line);max-height:232px;overflow:auto}
+.vss .vss-live-left>* {overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.vss .vss-live-left b {font-size:10px;letter-spacing:.05em;color:var(--v-sub);text-transform:uppercase;margin-top:4px}
+.vss .vss-live-left strong {margin-bottom:3px}
+.vss .vss-live-right {display:grid;padding:14px;gap:8px;align-content:center;overflow-wrap:anywhere}
+.vss .vss-live-right>div {background:var(--v-alt);border-radius:7px;padding:8px 12px}
+.vss .vss-live-right>div:first-child {background:var(--v-tint);font-weight:600}
+.vss .vss-picker,.vss .vss-suggestions {display:grid;gap:6px}
+.vss .vss-suggestions {max-height:205px;overflow-y:auto;background:var(--v-alt);padding:8px;border-radius:8px}
+.vss .vss-picker .vss-choose,.vss .vss-suggestions button {text-align:left;justify-content:flex-start;overflow-wrap:anywhere}
+.vss .vss-sort {padding:10px 14px}
+.vss .vss-sort.over {border-color:var(--v-focus);background:var(--v-tint)}
+.vss .vss-sort summary {display:flex;align-items:center;gap:9px;list-style:none}
+.vss .vss-sort summary::after {content:'›';font-weight:500;font-size:18px;line-height:1}
+.vss .vss-sort[open] summary::after {transform:rotate(90deg)}
+.vss .vss-sort summary small {margin-left:auto;font-size:12px;color:var(--v-sub)}
+.vss .vss-grab {cursor:grab;color:var(--v-sub);font-size:19px;user-select:none}
+.vss .vss-color {display:flex;align-items:center;gap:8px;cursor:pointer}
+.vss .vss-color input {width:30px;height:26px;flex-shrink:0;padding:1px;border:1px solid var(--v-line)}
+.vss .vss-screen {width:100%;height:400px;overflow:hidden;border-radius:9px;border:1px solid var(--v-line);background:var(--v-alt)}
+.vss .vss-screen iframe {border:0;max-width:none;margin:auto;display:block;transform-origin:top left}
+.vss .vss-row button[aria-pressed=true] {background:var(--v-tint);border-color:var(--v-focus)}
+.vss .vss-review-file {display:block;padding:4px 0;overflow-wrap:anywhere}
+.vss .vss-issue {border-left:2px solid var(--v-red);padding:5px 12px;overflow-wrap:anywhere}
+.vss .vss-site-link,.vss .vss-review-file {color:var(--v-focus)}
+.vss :is(.vss-nav,.vss-panel,.vss-paths,.vss-suggestions) {scrollbar-width:thin;scrollbar-color:var(--v-line) transparent}
+@container site-settings (max-width:640px) {
+ .vss .vss-appmark {display:none}
+ .vss .vss-nav {padding-block:6px}
+ .vss .vss-preview-action {display:none}
+ .vss .vss-panel {gap:14px}
+ .vss .vss-path .vss-field select {max-width:123px}
+ .vss .vss-path {padding-left:calc(var(--indent)*5px + 3px)}
+ .vss .vss-welcome {padding:14px}
+ .vss .vss-stats div {flex-direction:column;gap:1px}
+ .vss .vss-bottom {padding-top:6px}
+ .vss .vss-live-left {padding:10px}
+}

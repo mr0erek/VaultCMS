@@ -1,5 +1,6 @@
 """Build and package a portable Obsidian publishing site."""
 from argparse import ArgumentParser
+import json
 from pathlib import Path
 from shutil import copy2, copytree, ignore_patterns
 from subprocess import run
@@ -37,24 +38,45 @@ def copy_content(source, target):
         copy2(file, destination)
 
 
-def package(destination):
+def plugin_zip(destination, plugin):
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    with ZipFile(destination, "w", ZIP_DEFLATED) as archive:
+        archive.write(ROOT / "STUDIO.md", "START-HERE.md")
+        for file in sorted(plugin.rglob("*")):
+            if file.is_file() and not file.is_symlink():
+                archive.write(file, "vault-site-settings/" + file.relative_to(plugin).as_posix())
+
+
+def package(destination, standalone=None):
     with TemporaryDirectory() as temporary:
         stage = Path(temporary)
-        copytree(ROOT / "dist", stage / "dist", ignore=ignore_patterns(
-            "published", "vault-content.json", "site-config.json", "appearance-default.css",
-            "legacy-namespace.js", "test-sizes.html"), symlinks=True)
+        # Only the reader shell belongs in a reusable template.
+        for entry in json.loads((ROOT / "studio/reader-files.json").read_text()):
+            file = ROOT / "dist" / entry
+            target = stage / "dist" / entry
+            target.parent.mkdir(parents=True, exist_ok=True)
+            copy2(file, target)
         # Never distribute a previous owner's browser migration prefix.
         (stage / "dist/legacy-namespace.js").write_text(
             "// Read-only migration prefix for pre-template browser data and backups.\n"
             "export const legacyNamespace='obsidian-reader';\n", encoding="utf-8")
-        for file in ("README.md", "LICENSE", "NOTICE.md", "package.json", ".gitignore"):
+        for file in ("README.md", "LICENSE", "NOTICE.md", "package.json", ".gitignore", "STUDIO.md", "wrangler.toml"):
             copy2(ROOT / file, stage / file)
+        copytree(ROOT / "studio", stage / "studio", ignore=ignore_patterns(".*"))
         (stage / "scripts").mkdir()
-        for file in ("build-vault.mjs", "canvas-walkthrough.mjs", "graph-lessons.mjs", "vault-review.mjs", "review-candidate.mjs",
+        for file in ("build-vault.mjs", "site-builder.mjs", "studio.cjs", "studio.test.mjs", "studio-engine.mjs",
+                     "assemble-studio.mjs", "canvas-walkthrough.mjs", "graph-lessons.mjs", "vault-review.mjs", "review-candidate.mjs",
                      "approve-vault.mjs", "package-template.py", "serve.py", "verify-vault.mjs", "verify-local.py"):
             copy2(ROOT / "scripts" / file, stage / "scripts" / file)
         vault = stage / "vault"
         vault_config(vault / ".obsidian")
+        plugin = Path("vault/.obsidian/plugins/vault-site-settings")
+        for name in ("manifest.json", "styles.css"):
+            (stage / plugin).mkdir(exist_ok=True, parents=True)
+            copy2(ROOT / plugin / name, stage / plugin / name)
+        run(["node", "scripts/assemble-studio.mjs"], cwd=stage, check=True)
+        if standalone:
+            plugin_zip(standalone, stage / plugin)
         copy_content(ROOT / "vault", vault)
         copy2(ROOT / "vault/_GUIDE.md", vault / "_GUIDE.md")
         for name in ("_bases", "_templates"):
@@ -71,5 +93,6 @@ def package(destination):
 if __name__ == "__main__":
     parser = ArgumentParser(description=__doc__)
     parser.add_argument("output", type=Path)
+    parser.add_argument("--plugin", type=Path, help="Also export the separate plugin ZIP")
     args = parser.parse_args()
-    package(args.output.resolve())
+    package(args.output.resolve(), args.plugin.resolve() if args.plugin else None)

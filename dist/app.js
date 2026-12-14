@@ -1,3 +1,4 @@
+import { siteMenu, bindMenu, folderCards, actionBlock, listed, inlineLinks } from './site-layout.js';
 import { canvasSvg, canvasPng, canvasSnapshot } from './canvas-image.js';
 import { architectureMermaid } from './architecture.js';
 import { handleMedia, showNotePdfs } from './obsidian-media.js';
@@ -30,7 +31,13 @@ async function loadVault() {
   return data;
 }
 
-const [defaults,state]=await Promise.all([loadSiteConfig(),loadVault()]);
+const [defaults,allContent]=await Promise.all([loadSiteConfig(),loadVault()]);
+const layout=defaults.layout;
+const state=listed(allContent);
+const directFiles=fileIndex(allContent);
+function directItem(kind,id) {
+  return id?selected(allContent[kind],id):state[kind][0];
+}
 const rail = document.querySelector('#rail');
 const navScrim=document.querySelector('#nav-scrim');
 const compactNav=matchMedia('(max-width: 790px)');
@@ -76,7 +83,7 @@ function toast(message) {
 }
 
 const hash = (page, id = '') => `#${page}${id ? '/' + encodeURIComponent(id) : ''}`;
-const labels = { portfolio:'Overview', files:'Files', bookmarks:'Bookmarks', tags:'Tags', ...pageLabels, recover:'Recover browser vaults' };
+const labels = { portfolio:layout?'Home':'Overview', files:'Files', bookmarks:'Bookmarks', tags:'Tags', ...pageLabels, recover:'Recover browser vaults' };
 const vaultFiles=fileIndex(state);
 let searchIndex;
 let writeups;
@@ -96,6 +103,7 @@ const textLink = (href, label) => link(href, esc(label), 'text-link');
 const downloadName = value => value.replace(/[\\/:*?"<>|]/g, '-').slice(0, 100).trim() || 'Untitled';
 
 function route(fragment=location.hash) {
+  if((!fragment||fragment==='#portfolio')&&/^#(?:notes|canvas)\/[^/]+$/.test(layout?.redirect))fragment=layout.redirect;
   const parts=fragment.slice(1).split('/');
   if(parts.length>3) return {};
   try {
@@ -240,26 +248,33 @@ function chrome(page, label) {
   const secondary=brand.pages.filter(id=>!library.includes(id));
   const item=(id,symbol=pageIcons[id])=>`<a class="nav-link" href="#${id}" ${id===page?'aria-current="page"':''}>
       ${icon(symbol,19)}<span>${esc(labels[id])}</span>${id==='bookmarks'?`<small data-saved-count>${bookmarkCount()||''}</small>`:''}</a>`;
-  const navTags=usedTags.length?`<section class="nav-group nav-tags">
+  const navTags=usedTags.length&&layout?.tags!==false?`<section class="nav-group nav-tags">
       <div class="nav-caption"><span>Tags</span><a href="#tags" aria-label="View all tags" title="View all tags">${icon('grid',15)}</a></div>
       ${usedTags.slice(0,5).map(([tag,count])=>`<a class="nav-link tone-${tone(tag)}" href="${esc(tagUrl(tag))}" ${section==='tags'&&id===tag?'aria-current="page"':''}>
         ${icon('hash',16)}<span>${esc(tag)}</span><small>${count}</small></a>`).join('')}</section>`:'';
+  const home=!location.hash||location.hash==='#portfolio';
+  const currentRoute=home?'#portfolio':hash(section,id);
+  const custom=layout?siteMenu(layout.nav,currentRoute,bookmarkCount())+'<div class="small-header-links">'+inlineLinks(layout.header)+'</div>':'';
+  const oldScroll=rail.scrollTop;
   rail.innerHTML=`
     <a class="brand" href="#portfolio"><img src="${esc(brand.logo||'./assets/fold.svg')}" alt="" width="34" height="34"><strong>${esc(brand.title)}</strong></a>
     <nav aria-label="Main">
-      <section class="nav-group">
+      ${layout?custom:`<section class="nav-group">
         <div class="nav-caption">Library</div>
         ${item('portfolio','overview')}${library.map(id=>item(id)).join('')}${item('files')}${item('bookmarks','bookmark')}
       </section>
       ${secondary.length?`<section class="nav-group"><div class="nav-caption">Explore</div>${secondary.map(id=>item(id)).join('')}</section>`:''}
-      ${navTags}
+      `}${navTags}
     </nav>
     <div class="rail-bottom"><button class="nav-link" data-action="keys">${icon('keyboard',18)}<span>Keyboard shortcuts</span><kbd>?</kbd></button></div>`;
+  if(layout)bindMenu(rail,layout,currentRoute,bookmarkCount());
+  rail.scrollTop=oldScroll;
   const canFocus=section==='graph'||section==='canvas'||(section==='notes'&&id);
   topbar.innerHTML=`<div class="crumb">
     <button class="bare mobile-menu" data-action="menu" aria-controls="rail" aria-expanded="false" aria-label="Toggle navigation">${icon('menu',21)}</button>
     <button class="bare desktop-menu" data-action="compact" aria-controls="rail" aria-expanded="${!document.body.classList.contains('rail-closed')}" aria-label="Toggle sidebar" title="Toggle sidebar (Alt + B)">${icon('panel',19)}</button>
     <i class="bar-divider"></i><a class="root-crumb" href="${section==='notes'&&id?'#notes':section==='tags'&&id?'#tags':'#portfolio'}">${section==='notes'&&id?'Notes':section==='tags'&&id?'Tags':'Library'}</a><span class="root-crumb">${icon('chevron',14)}</span><span>${esc(label)}</span></div>
+    ${layout?.header?.length?'<nav aria-label="Header links" class="extra-header">'+inlineLinks(layout.header)+'</nav>':''}
     <div class="top-actions">
       <button class="btn search-trigger" data-action="search" aria-label="Search vault">${icon('search',17)}<span>Search vault…</span><kbd>${/Mac|iP(hone|ad)/.test(navigator.platform)?'⌘':'Ctrl'} K</kbd></button>
       ${canFocus?barToggle('focus-mode','Focus mode','expand'):''}
@@ -314,7 +329,7 @@ function collectionPage(page,id,previous) {
 
 function footer() {
   const brand=profile();
-  return `<footer class="footer"><span>${esc(brand.title)}${brand.name!==brand.title?' · '+esc(brand.name):''}</span><span>${brand.location?esc(brand.location):'Published from Obsidian'}</span></footer>`;
+  return `<footer class="footer"><span>${esc(brand.title)}${brand.name!==brand.title?' · '+esc(brand.name):''}</span>${layout?.footerLinks?.length?'<nav aria-label="Footer links" class="extra-footer">'+inlineLinks(layout.footerLinks)+'</nav>':''}<span>${esc(layout?.footer||brand.location||'Published from Obsidian')}</span></footer>`;
 }
 
 
@@ -338,12 +353,17 @@ function landing() {
   const brand=profile();
   const pages=new Set(brand.pages);
   const home=new Set(brand.home);
-  const board=state.boards[0];
+  const board=selected(state.boards,layout?.featured)||state.boards[0];
+  if(layout) {
+    if(!state.notes.length){pages.delete('notes');pages.delete('writeups');}
+    if(!projects().length)pages.delete('projects');
+  }
   const actions=[
+    layout&&!state.notes.length&&(state.assets.length||state.bases.length)?link('#files',icon('folderOpen',18)+'Browse files','btn primary hero-btn'):
     pages.has('notes')?link('#notes',icon('book',18)+'Browse notes','btn primary hero-btn'):
       pages.has('writeups')?link('#writeups',icon('file',18)+'Browse examples','btn primary hero-btn'):
       pages.has('projects')&&link('#projects',icon('projects',18)+'Browse projects','btn primary hero-btn'),
-    pages.has('canvas')&&board&&link('#canvas',icon('board',18)+'Open canvas','btn hero-btn')
+    (layout||pages.has('canvas'))&&board&&link(hash('canvas',board.id),icon('board',18)+'Open canvas','btn hero-btn')
   ].filter(Boolean).join('');
   const content={
     notes:()=>shelves(state.notes.slice(0,6),'Recent notes','View all','#notes'),
@@ -354,23 +374,66 @@ function landing() {
     projects:()=>`<section class="home-projects"><div class="section-bar"><h2>Selected projects</h2>${textLink('#projects','All projects')}</div>${projectCards(projects())}</section>`
   };
   const columns=[[],[]],extra=[];
-  for(const name of home) {
+  if(!layout)for(const name of home) {
     const section=content[name]?.();
     if(!section) continue;
     if(name==='projects'||name==='diff') extra.push(section);
     else columns[Number(['graph','canvas'].includes(name))].push(section);
   }
-  main.innerHTML=`<div class="page overview-page"><section class="hero">
+  const hero=`<section class="hero">
       ${brand.hero?`<img class="hero-image" src="${esc(brand.hero)}" alt="" fetchpriority="high">`:''}
       <div class="hero-content">
         ${brand.tagline?`<div class="eyebrow">${esc(brand.tagline)}</div>`:''}
         <h1>${esc(brand.headline||brand.name)}${brand.headlineAccent?` <span>${esc(brand.headlineAccent)}</span>`:''}</h1>
         ${brand.intro?`<p>${esc(brand.intro)}</p>`:''}
         ${actions?`<div class="hero-actions">${actions}</div>`:''}
-        ${socialLinks(brand.links)}
+        ${layout?.sections.some(b=>b.kind==='links')?'':socialLinks(brand.links)}
       </div>
       ${brand.hero&&brand.credit?`<span class="hero-credit">${esc(brand.credit)}</span>`:''}
-    </section>
+    </section>`;
+  if(layout) {
+    const card=(label,body,href)=>`<section class="panel home-block">${label?`<div class="panel-head"><h2>${esc(label)}</h2>${href?textLink(href,'Open'):''}</div>`:''}<div class="md">${body}</div></section>`;
+    const block=b=>{
+      const title=b.label;
+      switch(b.kind){
+        case 'hero':return hero;
+        case 'folders':case 'folder':return folderCards(b);
+        case 'tag':return shelves(state.notes.filter(n=>n.tags.includes(b.tag)).slice(0,6),title||'#'+b.tag,'View all',tagUrl(b.tag));
+        case 'notes':return shelves(state.notes.slice(0,6),title||'Recent notes','View all','#notes');
+        case 'canvas':return canvasPreview(b.id?selected(state.boards,b.id):board,title);
+        case 'note':{
+          const n=selected(state.notes,b.id);
+          return n?card(title||noteDisplayTitle(n),getMarkdown(n).html,noteUrl(n)):'';
+        }
+        case 'pdf':{
+          const doc=state.assets.find(a=>a.path===b.path);
+          return doc?card(title||b.path.split('/').pop(),renderMarkdown('![['+b.path+']]',state.notes,undefined,state).html,hash('files',b.path)):'';
+        }
+        case 'markdown':return card(title,renderMarkdown(b.text,state.notes,undefined,state).html);
+        case 'search':case 'button':return actionBlock(b);
+        case 'links':return socialLinks(brand.links);
+        case 'paths':{
+          const paths=state.notes.filter(n=>state.graphRelations.some(r=>r.type==='prerequisite'&&r.target===n.id));
+          return paths.length?card(title||'Learning paths',paths.map(n=>`<p>${textLink(hash('graph',n.id)+'/path',noteDisplayTitle(n))}</p>`).join('')):'';
+        }
+        default:return Object.hasOwn(content,b.kind)?content[b.kind]():'';
+      }
+    };
+    const parts=[];
+    for(let i=0;i<layout.sections.length;i++) {
+      const b=layout.sections[i];
+      const html=block(b);
+      if(!html)continue;
+      if(['notes','tag','examples'].includes(b.kind)&&['graph','canvas'].includes(layout.sections[i+1]?.kind)) {
+        let right=block(layout.sections[++i]);
+        if(layout.sections[i+1]?.kind==='canvas')right+=block(layout.sections[++i]);
+        parts.push(`<div class="dashboard site-pair"><div class="notes-column">${html}</div><div class="visual-column">${right}</div></div>`);
+      } else parts.push(b.kind==='hero'?html:`<div class="dashboard">${html}</div>`);
+    }
+    main.innerHTML=`<div class="page overview-page"><div class="site-stack">${parts.join('')||hero}</div>${footer()}</div>`;
+    if(layout.diagrams)paintDiagrams(main);
+    cleanup=showNotePdfs(main);
+  } else main.innerHTML=`<div class="page overview-page">${hero}
     <div class="dashboard">${columns.map((parts,i)=>parts.length?`<div class="${i?'visual-column':'notes-column'}">${parts.join('')}</div>`:'').join('')}${extra.join('')}</div>
     ${footer()}</div>`;
   if(main.querySelector('.map-field')) mountPreview(main,network);
@@ -418,7 +481,7 @@ function noteTargets(note) {
 }
 
 function getMarkdown(note) {
-  if (!renderedNotes.has(note.id)) renderedNotes.set(note.id,renderMarkdown(note.body,state.notes,note,{assets:state.assets,bases:state.bases,boards:state.boards}));
+  if (!renderedNotes.has(note.id)) renderedNotes.set(note.id,renderMarkdown(note.body,allContent.notes,note,{assets:allContent.assets,bases:allContent.bases,boards:allContent.boards}));
   return renderedNotes.get(note.id);
 }
 
@@ -585,8 +648,8 @@ function canvasPage(board,anchor,previous) {
   main.innerHTML=`<div class="page canvas-page">
     <section class="panel canvas-panel"><div class="canvas-head">
       <div class="board-title">
-        <h1 class="${state.boards.length>1?'sr-only':''}">${esc(board.title)}</h1>
-        ${state.boards.length>1?`<select class="field" id="board-picker" aria-label="Select canvas">${state.boards.map(item=>`<option value="${esc(item.id)}" ${item.id===board.id?'selected':''}>${esc(item.title)}</option>`).join('')}</select>`:''}
+        <h1 class="${!board.unlisted&&state.boards.length>1?'sr-only':''}">${esc(board.title)}</h1>
+        ${!board.unlisted&&state.boards.length>1?`<select class="field" id="board-picker" aria-label="Select canvas">${state.boards.map(item=>`<option value="${esc(item.id)}" ${item.id===board.id?'selected':''}>${esc(item.title)}</option>`).join('')}</select>`:''}
         ${board.summary?`<p>${esc(board.summary)}</p>`:''}
       </div>
       <div class="button-row">
@@ -599,7 +662,7 @@ function canvasPage(board,anchor,previous) {
     </div></section></div>`;
   main.querySelector('#board-picker')?.addEventListener('change',event=>navigate('canvas',event.target.value));
   const canvas=mountCanvas(main.querySelector('#canvas-workspace'),board,state.notes,{
-    readOnly:true, assets:state.assets, bases:state.bases, boards:state.boards
+    readOnly:true, assets:allContent.assets, bases:allContent.bases, boards:allContent.boards
   });
   const walkthrough=mountCanvasGuide(main.querySelector('.canvas-panel'),board,{
     openDetails:(title,content)=>openDialog(title,content,panel=>panel.classList.add('guide-drawer')),
@@ -630,7 +693,7 @@ function canvasPage(board,anchor,previous) {
       canvas.showCard(lesson?.node,view?.camera??(!lesson&&guided?freeCamera:undefined),lesson);
     }
   };
-  currentCanvas.open(anchor,previous);
+  currentCanvas.open(anchor||(layout?.autoGuide?board.walkthrough?.[0]?.id:''),previous);
   repaint=canvas.repaint;
   captureView=()=>({camera:canvas.view(),browseCamera:freeCamera,lesson:walkthrough.snapshot()});
   cleanup=()=>{ walkthrough.cleanup(); canvas.cleanup(); };
@@ -741,11 +804,11 @@ function render(snapshot,focus) {
   refreshSaved=null;
   const {page,id,anchor}=route();
   const project=page==='projects' && projects().find(item=>item.id===id);
-  const note=page==='notes' && id && selected(state.notes,id);
-  const board=page==='canvas' && selected(state.boards,id);
+  const note=page==='notes' && id && directItem('notes',id);
+  const board=page==='canvas' && directItem('boards',id);
   const missing=!page || Boolean(id && ((page==='projects'&&!project) || (page==='notes'&&!note) ||
     (page==='canvas'&&!board) || (page==='graph'&&!selected(state.notes,id)) ||
-    (page==='files'&&!vaultFiles.files.has(id)&&!vaultFiles.folders.has(id))));
+    (page==='files'&&!directFiles.files.has(id)&&!vaultFiles.folders.has(id))));
   const title=missing?'Unavailable':page==='tags'&&id?'#'+id:project?.title || board?.title || (note && noteDisplayTitle(note)) || labels[page];
   const current=config();
   document.title=`${title} · ${current.profile.title}`;
@@ -770,13 +833,16 @@ function render(snapshot,focus) {
       const destination=activeEntry.returnTo||(activeEntry.originNote?'note':'');
       const back=destination?returnButton(destination):'';
       main.innerHTML=`<div class="page files-page">${heading('Files','',back)}<div id="file-workspace"></div></div>`;
-      const files=mountFiles(main.querySelector('#file-workspace'),vaultFiles,'Published vault',id,anchor,snapshot?.view);
+      const index=directFiles.files.get(id)?.item?.unlisted?
+        fileIndex({...state,assets:allContent.assets.filter(f=>!f.unlisted||f.path===id),bases:allContent.bases.filter(f=>!f.unlisted||f.path===id),notes:allContent.notes.filter(f=>!f.unlisted||f.path===id),boards:allContent.boards.filter(f=>!f.unlisted||f.path===id)}):vaultFiles;
+      const files=mountFiles(main.querySelector('#file-workspace'),index,layout?profile().title:'Published vault',id,anchor,snapshot?.view);
       cleanup=files.cleanup;
       captureView=files.snapshot;
     }
     if (page==='notes'&&id) {
       notePage(note,snapshot?.view,anchor&&note&&!getMarkdown(note).anchors.has(anchor));
-      paintDiagrams(main);
+      if(layout?.diagrams!==false)paintDiagrams(main);
+      if(layout?.showMeta===false)main.querySelector('.reader-tools .shelf-byline')?.remove();
       const stopPdf=showNotePdfs(main,snapshot?.view?.pdfs);
       const stopNotes=cleanup;
       cleanup=()=>{ stopNotes?.(); stopPdf?.(); };
@@ -837,8 +903,8 @@ document.addEventListener('click',event=>{
   const trigger=event.target.closest('[data-action]');
   if (!trigger) return;
   const {id}=route();
-  const note=selected(state.notes,id);
-  const board=selected(state.boards,id);
+  const note=directItem('notes',id);
+  const board=directItem('boards',id);
   switch (trigger.dataset.action) {
     case 'compact': setRailCompact(!document.body.classList.contains('rail-closed')); break;
     case 'focus-mode': focusMode(!document.body.classList.contains('focus-mode')); break;

@@ -7,39 +7,22 @@ description: Open the sample vault, customize your site, and review a static rel
 tags: [publishing, obsidian, setup]
 ---
 
-## Open the vault
+## Open your own vault
 
-Extract the source ZIP. Use **Open folder as vault** in Obsidian and select `vault/`. Open `_bases/Home.base` for the authoring dashboard. Use a template from `_templates/` to start a draft. The bundled Vault CMS configuration includes the dashboard and Git workflow.
+Install **Vault Site Studio** by copying the complete `vault-site-settings` plugin folder to your existing vault’s `.obsidian/plugins/` directory. Enable it under **Settings → Community plugins**. The full template includes the plugin in its demo vault. Keep your existing Obsidian configuration.
 
-## Customize and preview
+Run **Open Vault Site Studio** from the command palette. Inside the demo, `_bases/Home.base` remains the authoring dashboard. The Studio homepage settings control what readers see.
 
-Edit `_Site.md` in Source mode to change the title, profile, navigation, default theme, and project entries. Store your notes, attachments, and `.canvas` boards in regular folders with stable paths.
+## Choose content and navigation
 
-In the site header, open **Reading settings** to try Alpine dusk, Daylight, Synthwave, or another palette. Adjust fonts, reading width and colors, then choose **Apply settings**. Those changes stay in this browser. **Export theme** creates a reusable JSON file.
+1. In **Content**, publish a folder. New files inherit that choice. Use a more specific private rule to exclude a file or subfolder.
+2. In **Navigation**, use **Automatic** to follow the vault. **Hybrid** also lets you add links, tags, groups and selected folders. Use **Directory labels** to give a folder a shorter name on the website.
+3. In **Homepage**, choose a note or Canvas, or arrange sections in **Custom**. A root `Home.md` is used automatically when it is published.
+4. Choose the logo, favicon and cover under **Images**. Use **Appearance** to set fonts, colors and the default theme. The website’s reading preferences stay in each visitor’s browser.
+5. Save settings and choose **Preview & publish → Build preview**. Try the phone layout. Review every file, resolve missing links and export to Downloads. Upload only the contents of the resulting `dist` folder.
 
-To set defaults for everyone, edit the existing properties in `_Site.md`. This example keeps the four demo sections and changes the default colors. Merge the following keys into the existing properties to keep your site title, links and project entries.
-
-```yaml title="_Site.md" {5}
-profile:
-  home: [notes, graph, canvas, diff]
-  hero: assets/alpine-dusk.webp
-appearance:
-  theme: daylight
-  size: 17
-  lineHeight: 1.72
-  width: 74
-```
-
-For a custom banner, put a local image in `dist/assets/` and change `profile.hero` to its path relative to `dist/`. Set it to an empty string to remove the banner image. Rebuild after changing the vault settings.
-
-Install Node.js 22 or newer. From the project root, build and serve the site.
-
-```sh
-npm run build
-python3 scripts/serve.py
-```
-
-Open `http://localhost:8000`. On Windows use `py scripts/serve.py`.
+> [!warning] Check what is public
+> Unlisted content is accessible in the published site data. Hiding items only changes navigation. Keep sensitive files private, including attachments, and check the text and properties of every public note.
 
 ## Explore the published notes
 
@@ -47,7 +30,9 @@ Use **/** to search by heading or file, or browse **Notes** by tag and folder. S
 
 On the overview, hover or keyboard-focus a recent note to highlight its links. In **Graph view**, select a connection to see its source. Try the two routes in the [[Canvases/Sample canvas.canvas|Publishing workflow]] walkthrough and follow the lower route to [[Code changes|the diff example]].
 
-## Review what will publish
+## Optional command-line review
+
+From the full template directory with Node 22+ and Python installed, run these commands for the bundled example.
 
 ```sh
 npm run review
@@ -62,7 +47,7 @@ The review lists added, changed, removed, and excluded files. It reports broken 
 npm run approve:vault
 ```
 
-The approved static files are in `dist/`. Configure a Git-based host to run `npm run build` and serve `dist/`, or upload the approved directory to a static host. Manage edits in Obsidian and commit from the project checkout.
+The approved static files are in `dist/`. Configure a Git-based host to run `npm run build` and serve `dist/`, or upload the approved directory to a static host. For a personal vault, Studio can commit just the reviewed output to a dedicated GitHub branch. Connect hosting separately.
 
 ## Format compatibility
 

@@ -67,7 +67,7 @@ export function cleanProjects(input) {
 }
 
 export function cleanSiteConfig(raw={},defaults={profile:neutralProfile,appearance:defaultAppearance}) {
-  return {version:1,profile:cleanProfile(raw?.profile,defaults.profile),
+  return {version:1,...(raw?.layout?.version===1&&Array.isArray(raw.layout.nav)&&Array.isArray(raw.layout.sections)?{layout:raw.layout}:{}),profile:cleanProfile(raw?.profile,defaults.profile),
     appearance:cleanAppearance(raw?.appearance??defaults.appearance),
     ...(Array.isArray(raw?.projects)?{projects:cleanProjects(raw.projects)}:{})};
 }

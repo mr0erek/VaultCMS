@@ -74,5 +74,192 @@
       "board": "sample-canvas",
       "links": []
     }
-  ]
+  ],
+  "layout": {
+    "version": 1,
+    "header": [],
+    "footerLinks": [],
+    "nav": [
+      {
+        "label": "Home",
+        "icon": "home",
+        "href": "#portfolio"
+      },
+      {
+        "label": "Notes",
+        "icon": "file",
+        "href": "#notes"
+      },
+      {
+        "label": "Canvas",
+        "icon": "board",
+        "href": "#canvas"
+      },
+      {
+        "label": "Graph view",
+        "icon": "network",
+        "href": "#graph"
+      },
+      {
+        "label": "Files",
+        "icon": "folderOpen",
+        "href": "#files"
+      },
+      {
+        "label": "Bookmarks",
+        "icon": "bookmark",
+        "href": "#bookmarks"
+      },
+      {
+        "label": "Vault folders",
+        "items": [
+          {
+            "label": "Canvases",
+            "icon": "folder",
+            "href": "#files/Canvases",
+            "children": [
+              {
+                "label": "Publishing workflow",
+                "icon": "board",
+                "href": "#canvas/sample-canvas"
+              }
+            ]
+          },
+          {
+            "label": "Examples",
+            "icon": "folder",
+            "href": "#files/Examples",
+            "children": [
+              {
+                "label": "Code blocks",
+                "icon": "file",
+                "href": "#notes/code-blocks"
+              },
+              {
+                "label": "Code changes and diffs",
+                "icon": "file",
+                "href": "#notes/code-changes"
+              },
+              {
+                "label": "Callouts and media",
+                "icon": "file",
+                "href": "#notes/markdown-extensions"
+              },
+              {
+                "label": "Markdown syntax",
+                "icon": "file",
+                "href": "#notes/markdown-syntax"
+              },
+              {
+                "label": "Obsidian features in the browser",
+                "icon": "file",
+                "href": "#notes/vault-features"
+              }
+            ]
+          },
+          {
+            "label": "Media",
+            "icon": "folder",
+            "href": "#files/Media",
+            "children": [
+              {
+                "label": "Release checklist",
+                "icon": "file",
+                "href": "#files/Media%2FRelease%20checklist.pdf"
+              },
+              {
+                "label": "Sample progress.csv",
+                "icon": "file",
+                "href": "#files/Media%2FSample%20progress.csv"
+              },
+              {
+                "label": "sample-progress.png",
+                "icon": "file",
+                "href": "#files/Media%2Fsample-progress.png"
+              }
+            ]
+          },
+          {
+            "label": "Guides",
+            "icon": "folder",
+            "href": "#files/Workspace",
+            "children": [
+              {
+                "label": "Example catalog.base",
+                "icon": "file",
+                "href": "#files/Workspace%2FExample%20catalog.base"
+              },
+              {
+                "label": "Getting started",
+                "icon": "file",
+                "href": "#notes/getting-started"
+              },
+              {
+                "label": "Project notebook",
+                "icon": "file",
+                "href": "#notes/project-notebook"
+              },
+              {
+                "label": "Publishing guide",
+                "icon": "file",
+                "href": "#notes/publishing-guide"
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "label": "Explore",
+        "items": [
+          {
+            "label": "Example library",
+            "icon": "layers",
+            "href": "#writeups"
+          },
+          {
+            "label": "Projects",
+            "icon": "projects",
+            "href": "#projects"
+          },
+          {
+            "label": "About",
+            "icon": "info",
+            "href": "#about"
+          }
+        ]
+      }
+    ],
+    "redirect": "",
+    "sections": [
+      {
+        "kind": "hero",
+        "label": ""
+      },
+      {
+        "kind": "notes",
+        "label": ""
+      },
+      {
+        "kind": "graph",
+        "label": ""
+      },
+      {
+        "kind": "canvas",
+        "label": "",
+        "id": "sample-canvas"
+      },
+      {
+        "kind": "diff",
+        "label": ""
+      }
+    ],
+    "tags": true,
+    "featured": "sample-canvas",
+    "language": "en",
+    "footer": "",
+    "showMeta": true,
+    "showGraph": true,
+    "autoGuide": false,
+    "diagrams": true
+  }
 }

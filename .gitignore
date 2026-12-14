@@ -1,0 +1,14 @@
+.vault-build-*/
+node_modules/
+**/.obsidian/workspace*.json
+**/.obsidian/plugins/obsidian-git/.git*
+**/.ref/
+**/.trash/
+**/_private/
+__pycache__/
+
+.vault-review/
+
+# Generated desktop reader. Rebuild with npm run studio.
+vault/.obsidian/plugins/vault-site-settings/engine/
+vault/.obsidian/plugins/vault-site-settings/data.json

@@ -1,5 +1,7 @@
 # Work in Obsidian
 
+Run **Open Vault Site Studio** in the command palette. Choose **Content** to control what gets published. Use **Navigation** and **Homepage** to design the reader.
+
 Open [[_bases/Home.base|the vault dashboard]] (Ctrl/Cmd + M). It lists notes, write-ups, drafts, Canvas boards, and media. Open Canvas, the graph, and PDFs directly in Obsidian. Use the [[_templates/Note|note template]] to start a draft.
 
 Open [[Publishing guide]] for setup, or read the source of [[Markdown syntax]], [[Code blocks]], and [[Code changes]] to reuse an example.
@@ -13,7 +15,6 @@ Create a note in `Write-ups/`, then use **Templates: Insert template** and pick 
 - Keep publishable Markdown, Canvas boards, Bases, and media in regular folders in this vault. Set a note’s `draft` property to `true` or `publish` to `false` to keep the note out of the website.
 - Store private boards, notes, and their attachments in an `_private/` folder. The build skips it, along with other files and folders whose names start with `_` or `.`. Unreferenced attachments in regular folders can be published.
 - Write `[[Note|Label]]` for a link, `![[Board.canvas]]` for a board, or `![[Guide.pdf#page=2]]` for a PDF preview.
-- Edit [[_Site|website settings]] in Source mode to change the profile, theme, project entries, or canvas descriptions.
-- Review changes in Git, then run **Git: Commit-and-sync** (Ctrl/Cmd + Shift + S) after configuring the project’s remote and hosting build. The static build command is `npm run build` from the repository root.
+- **Preview & publish** builds a local preview. Check the file list and export the approved site to Downloads. Publish only the contents of the exported `dist` folder.
 
-The project README covers setup, the hosting build, and recovery from the old browser workspace.
+Read [[Publishing guide]] for setup and release details.

@@ -1,9 +1,8 @@
-# Obsidian Vault Template
+# Obsidian Vault Template v3
+
+**[Start with Vault Site Studio](STUDIO.md)** to publish an existing vault through the Obsidian GUI. The plugin ZIP includes the desktop renderer. With a Git checkout, run `npm run studio` to assemble it before opening the sample vault.
 
 A static site for Obsidian notes, projects, and canvases. The example vault contains the source for every demo page. Read it on the website, or open the same Markdown and `.canvas` files in Obsidian.
-
->[!NOTE]
-> **Contributors : if you are contributing to this project make sure to make a separate branch not to put `main`, `master`, `vol0` or `vol1`**
 
 | Example | What to try |
 | --- | --- |
@@ -19,7 +18,7 @@ A static site for Obsidian notes, projects, and canvases. The example vault cont
 1. Open this project's **`vault/`** folder as a vault in Obsidian 1.11 or newer.
 2. Enable community plugins for this vault. It includes upstream Vault CMS, Astro Composer, Git, and Home Base, with a profile adapted for this project.
 3. Open `_bases/Home.base` or press **Ctrl/Cmd + M** to switch between Notes, Write-ups, Drafts, Canvases, and Media. Use native Obsidian Canvas and its attachment viewer.
-4. Edit `_Site.md` in Source mode to update the profile, theme, projects, or board descriptions. Open any example’s source for its original Markdown.
+4. Run **Open Vault Site Studio** from the command palette. Choose content, arrange the sidebar and homepage, set the theme and open **Preview & publish**.
 
 This project uses the preconfigured dashboard and Git workflow from [Vault CMS](https://docs.vaultcms.org/). It uses its existing static renderer and a standalone Node build. Vault CMS's Astro setup wizard is optional and intended for Astro projects, so the bundled profile leaves it off.
 
@@ -37,7 +36,7 @@ writeup_canvas: Canvases/Sample canvas.canvas
 
 The optional `writeup_canvas` property takes a vault-relative Canvas path. When that board has a walkthrough, its card opens the first step. A note with `prerequisites` also offers a Learning path. Use Markdown wikilinks and embeds in the note itself for supporting sources, images, and PDFs.
 
-Keep working evidence in `_private/` and link a redacted copy from the write-up when ready. Set `draft` to `false`, run `npm run review`, and preview the exact files before approving. The website’s **Examples** tab is the write-up archive and filters articles by format, topic, and text. Add `writeups` to `profile.pages` in `_Site.md` to enable the archive.
+Keep working evidence in `_private/` and link a redacted copy from the write-up when ready. Set `draft` to `false`, run `npm run review`, and preview the exact files before approving. The website’s **Examples** tab is the write-up archive and filters articles by format, topic, and text. Publish the Write-ups folder under **Content**. Add **Examples** as a built-in navigation item to link the archive.
 
 ## Explore the demo
 
@@ -50,17 +49,17 @@ Use **Ctrl/Cmd + K** or **/** to search, **Alt + B** for navigation, **Alt + F**
 
 ## Themes and reading layout
 
-Use **Reading settings** in the website header to preview a different palette, adjust the reading width, select fonts, or reduce motion. **Apply settings** saves those choices for the browser. **Reset to site default** restores the author's settings when applied. Theme JSON exports contain appearance settings only. To make one the site default, copy its appearance values to the YAML frontmatter of `vault/_Site.md` and rebuild.
+Use **Reading settings** in the website header to preview a different palette, adjust the reading width, select fonts, or reduce motion. **Apply settings** saves those choices for the browser. **Reset to site default** restores the author's settings when applied. Theme JSON exports contain appearance settings only. To make one the site default, open Studio → Appearance → Import theme. Save settings and rebuild.
 
 The default palette is Alpine dusk (`dusk`). The header’s sun or moon button switches between light and dark, remembering your last palette for each. On a compact screen, open **Reading settings** for the full list. Site defaults live in `_Site.md`. Theme IDs include `dusk`, `daylight`, `noir-light`, `noir-dark`, `midnight`, `synthwave`, `paper`, `contrast`, and `system`. A reader who chooses a preset sees that preset’s colors on their device.
 
-To personalize the homepage, change `profile.title`, `profile.headline` and `profile.intro`. Put your own images in `dist/assets/` and use a relative path such as `assets/cover.webp` for `profile.hero`. Leave it empty to omit the photograph or illustration. Set `profile.logo` and `profile.favicon` in the same way. The default logo is a geometric cube. Select the sections using `profile.home` (for example, `[notes, graph, canvas, diff]`). You can also include `examples` or `projects`. The diff card is a built-in demonstration that links to the note with ID `code-changes` and automatically disappears if that example is removed.
+Open **Images** to select a cover, logo and browser icon. Choose homepage sections under **Homepage**. Automatic and hybrid menus follow the published directory. The legacy page and homepage arrays are used for sites that have no Studio configuration. The diff card needs a note with the ID `code-changes`.
 
 Use **Browse notes** and **Note details** to manage the reading panels. The **Evidence** tab lists linked attachments and PDF page references. Use **Back to note** from a file preview to resume reading. Search covers published notes, headings, attachments, canvases, and projects. Each heading result has its own shareable link.
 
 ## Author a Guided Canvas
 
-In Obsidian, edit the canvas and then open `_Site.md` in Source mode. Under `canvases`, add an ordered `walkthrough` list to the entry for the board’s vault-relative path. Use a stable step `id` and copy the matching card’s `id` from the `.canvas` JSON into `node`. Include a title and a short explanation.
+For the visual editor, open **Vault Site Studio → Canvas** and choose a board. To edit advanced branch mappings manually, open `_Site.md` in Source mode. Under `canvases`, add an ordered `walkthrough` list to the entry for the board’s vault-relative path. Use a stable step `id` and copy the matching card’s `id` from the `.canvas` JSON into `node`. Include a title and a short explanation.
 
 ```yaml
 canvases:
@@ -122,7 +121,9 @@ Use a `diff lang="js"` fence for additions and removals together. The **Code cha
 
 The Markdown examples follow the syntax demonstrated by Fuwari. Syntax colors, HTML handling, and heading navigation use this template’s renderer. Use GFM pipe tables and write typographic punctuation directly. General iframes are shown as text, and complex DataviewJS or Bases formulas remain Obsidian authoring features.
 
-## Build and publish
+## Optional command-line build and publish
+
+The rules in Studio apply to the build. The sample explicitly publishes Examples, Workspace, Media and Canvases. Only selected content is eligible for the table below. Use a private source repository. Export the reviewed reader if you want to avoid committing vault files.
 
 Install Node.js 22 or newer. There are no npm packages to install.
 
@@ -156,7 +157,7 @@ npm run review
 python3 scripts/serve.py --review 8010
 ```
 
-Open **Vault Publish Review** on `localhost:8010` It lists the candidate files, includes a preview link, and shows added, changed, renamed, and removed files against the current `dist/vault-content.json`. To compare with a saved deployment manifest, pass it with `npm run review -- --baseline /path/to/vault-content.json`. Use `npm run review -- /path/to/vault` to stage a different vault.
+Open [Vault Publish Review](http://localhost:8010). It lists the candidate files, includes a preview link, and shows added, changed, renamed, and removed files against the current `dist/vault-content.json`. To compare with a saved deployment manifest, pass it with `npm run review -- --baseline /path/to/vault-content.json`. Use `npm run review -- /path/to/vault` to stage a different vault.
 
 The report flags broken Markdown links, missing headings, and Canvas card references. Invalid guided walkthrough entries appear as build errors. The build excludes media referenced only from notes or canvases marked as drafts. To intentionally include one, list its exact vault-relative path under `publishAttachments` in `_Site.md`. Keep private attachments with their notes under `_private/`, since ordinary unreferenced vault files can appear in Files.
 

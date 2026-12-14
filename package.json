@@ -8,6 +8,8 @@
   "scripts": {
     "build": "node scripts/build-vault.mjs",
     "review": "node scripts/build-vault.mjs --review",
-    "approve:vault": "node scripts/approve-vault.mjs"
+    "approve:vault": "node scripts/approve-vault.mjs",
+    "studio": "node scripts/assemble-studio.mjs",
+    "test": "node scripts/assemble-studio.mjs --check && node scripts/verify-vault.mjs && node --test scripts/studio.test.mjs"
   }
 }

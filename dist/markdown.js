@@ -176,7 +176,7 @@ export function renderMarkdown(body, notes=[], current, options={}) {
   const markdown = new Marked({gfm:true});
   const context = {note:current, path:source, stack:new Set(current?[current.id]:[]), anchors:options.anchors!==false};
   const allowed = note => !approved || approved.has(note.id);
-  const availableNotes = approved ? notes.filter(allowed) : notes;
+  const availableNotes = notes.filter(note=>!note.unlisted&&allowed(note));
   const open = node => node && noteUrl(node);
   const boardUrl = board => `#canvas/${encodeURIComponent(board.id)}`;
   const unavailable = label => `<span class="missing">${esc(label || 'Reference unavailable')}</span>`;
@@ -517,7 +517,7 @@ export function renderCanvasCard(node,board,notes,options={}) {
     const base=findCanvasFile(options.bases??[],node.file,board.path,item=>item.path);
     if (base) {
       if (options.basesApproved && !options.basesApproved.has(base.path)) return missing;
-      const available=options.approved ? notes.filter(item=>options.approved.has(item.id)) : notes;
+      const available=notes.filter(item=>!item.unlisted&&(!options.approved||options.approved.has(item.id)));
       const view=decodePath(String(node.subpath??'').replace(/^#/,''));
       return `<div class="md">${basesView(yaml(base.text),view,available,undefined,item=>noteUrl(item))}</div>`;
     }
