@@ -6,6 +6,12 @@ A static site for Obsidian notes, projects, and canvases. The example vault cont
 
 >[!NOTE]
 > **Contributors : if you are contributing to this project make sure to make a separate branch not to put `main`, `master`, `vol0` or `vol1`**
+> *How To Install ~ Custom Plugin*
+> 1. Download and extract the standalone plugin.
+> 2. Copy the complete vault-site-settings folder into your existing vault's .obsidian/plugins/ directory.
+> 3. Restart Obsidian and enable Vault Site Studio under Community plugins.
+> 4. Press Ctrl + P and select Open Vault Site Studio.
+
 
 | Example | What to try |
 | --- | --- |
