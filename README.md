@@ -4,6 +4,9 @@
 
 A static site for Obsidian notes, projects, and canvases. The example vault contains the source for every demo page. Read it on the website, or open the same Markdown and `.canvas` files in Obsidian.
 
+>[!NOTE]
+> **Contributors : if you are contributing to this project make sure to make a separate branch not to put `main`, `master`, `vol0` or `vol1`**
+
 | Example | What to try |
 | --- | --- |
 | [Markdown syntax](vault/Examples/Markdown%20syntax.md) | Headings, emphasis, quotes, tasks, ordered and nested lists, links, tables, images, footnotes, and KaTeX |
