@@ -1,0 +1,7 @@
+.hljs-keyword,.hljs-selector-tag,.hljs-tag,.hljs-name,.hljs-built_in,.hljs-type,.hljs-doctag{color:var(--theme-keyword,#d7a6ff)}
+.hljs-string,.hljs-regexp,.hljs-symbol,.hljs-addition{color:var(--theme-string,#8ce2ad)}
+.hljs-comment,.hljs-quote{color:var(--theme-comment,#a0adbf)}
+.hljs-number,.hljs-literal,.hljs-attr,.hljs-attribute,.hljs-variable,.hljs-template-variable,.hljs-deletion{color:var(--theme-number,#ffc68e)}
+.hljs-title,.hljs-section,.hljs-meta{color:var(--theme-accent,#69ebed)}
+.hljs-emphasis{font-style:italic}
+.hljs-strong{font-weight:700}

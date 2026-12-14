@@ -1,0 +1,16 @@
+name = "obsidian-vault-template"
+compatibility_date = "2026-12-14"
+
+# Keep the default address and previews disabled until access is configured.
+workers_dev = false
+preview_urls = false
+
+# For a custom domain, set up Cloudflare Access for the hostname first.
+# [[routes]]
+# pattern = "vault.example.com"
+# custom_domain = true
+
+[assets]
+directory = "./dist"
+# Note and Canvas links use URL fragments. Missing files should return 404.
+not_found_handling = "none"

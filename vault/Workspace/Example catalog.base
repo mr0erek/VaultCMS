@@ -1,0 +1,13 @@
+filters: 'file.folder == "Examples"'
+properties:
+  note.writeup:
+    displayName: Format
+  note.summary:
+    displayName: Description
+views:
+  - type: table
+    name: Example catalog
+    order: [file.name, note.writeup, note.summary]
+    sort:
+      - property: file.name
+        direction: ASC

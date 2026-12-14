@@ -1,0 +1,47 @@
+properties:
+  file.name:
+    displayName: File
+  note.title:
+    displayName: Title
+  note.draft:
+    displayName: Draft
+  note.writeup:
+    displayName: Format
+views:
+  - type: table
+    name: Notes
+    filters:
+      and:
+        - 'file.ext == "md"'
+        - '!file.path.startsWith("_")'
+        - '!file.path.contains("/_")'
+    order: [file.name, note.title, note.draft, file.mtime]
+  - type: table
+    name: Write-ups
+    filters:
+      and:
+        - 'file.ext == "md"'
+        - 'writeup != null && writeup != ""'
+        - '!file.path.startsWith("_")'
+        - '!file.path.contains("/_")'
+    order: [file.name, note.writeup, note.tags, note.draft, file.mtime]
+  - type: table
+    name: Drafts
+    filters:
+      and:
+        - 'file.ext == "md"'
+        - 'draft == true || publish == false || file.inFolder("_private")'
+    order: [file.name, note.title, file.mtime]
+  - type: table
+    name: Canvases
+    filters:
+      and:
+        - 'file.ext == "canvas"'
+    order: [file.name, file.folder, file.mtime]
+  - type: table
+    name: Media
+    filters:
+      and:
+        - '["pdf", "png", "jpg", "jpeg", "gif", "svg", "webp", "mp3", "wav", "ogg", "mp4", "webm"].contains(file.ext)'
+        - '!file.inFolder("_stencils")'
+    order: [file.name, file.folder, file.size]

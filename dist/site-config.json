@@ -1,0 +1,78 @@
+{
+  "version": 1,
+  "profile": {
+    "title": "Vault Template",
+    "name": "Vault Template",
+    "role": "Obsidian publishing",
+    "location": "",
+    "tagline": "",
+    "headline": "Knowledge Vault",
+    "headlineAccent": "",
+    "intro": "A collection of linked notes, code examples, and interactive canvases built with Obsidian.",
+    "bio": "A reusable static site for Obsidian notes, projects, and canvases. Open the Publishing guide in Examples for the authoring and release workflow.",
+    "description": "An open-source Obsidian site template with Markdown, code, and Canvas examples.",
+    "credit": "",
+    "logo": "",
+    "favicon": "./assets/fold.svg",
+    "hero": "./assets/alpine-dusk.webp",
+    "links": [],
+    "pages": [
+      "notes",
+      "canvas",
+      "graph",
+      "writeups",
+      "projects",
+      "about"
+    ],
+    "home": [
+      "notes",
+      "graph",
+      "canvas",
+      "diff"
+    ]
+  },
+  "appearance": {
+    "theme": "dusk",
+    "headingFont": "inter",
+    "bodyFont": "inter",
+    "codeFont": "jetbrains",
+    "size": 17,
+    "lineHeight": 1.72,
+    "width": 74,
+    "radius": 12,
+    "density": "comfortable",
+    "glow": false,
+    "motion": true,
+    "colors": {}
+  },
+  "projects": [
+    {
+      "id": "sample-project",
+      "title": "A vault release",
+      "summary": "A project entry that connects its design notes, review checklist, and Canvas walkthrough.",
+      "type": "Publishing workflow",
+      "status": "Worked example",
+      "image": "",
+      "tags": [
+        "demo"
+      ],
+      "sections": [
+        [
+          "Objective",
+          "Explain what you wanted to build and who it serves."
+        ],
+        [
+          "Approach",
+          "Describe a decision you made and the reasoning behind it."
+        ],
+        [
+          "Outcome",
+          "Add evidence, a screenshot, or a description of the result."
+        ]
+      ],
+      "note": "project-notebook",
+      "board": "sample-canvas",
+      "links": []
+    }
+  ]
+}

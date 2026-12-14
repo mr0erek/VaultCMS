@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#101115">
+  <meta name="description" content="An open-source Obsidian site template with Markdown, code, and Canvas examples.">
+  <title>Vault Template</title>
+  <link id="vault-hero" rel="preload" as="image" href="./assets/alpine-dusk.webp">
+  <link rel="icon">
+  <link rel="preload" as="font" type="font/woff2" href="./assets/inter.woff2" crossorigin>
+  <link rel="stylesheet" href="./appearance-default.css">
+  <link rel="stylesheet" href="./site.css">
+  <link rel="stylesheet" href="./syntax.css">
+  <link rel="stylesheet" href="./obsidian.css">
+  <link rel="stylesheet" href="./interface.css">
+  <link rel="stylesheet" href="./library.css">
+</head>
+<body data-boot="loading">
+  <div class="boot-screen">
+    <div class="boot-progress" role="status">
+      <span class="sr-only">Opening vault</span>
+      <div class="boot-meter" aria-hidden="true"><span></span></div>
+      <p id="boot-delay" hidden>Opening the vault is taking a moment.</p>
+    </div>
+    <section class="boot-failure" aria-labelledby="boot-title">
+      <h1 id="boot-title">Couldn’t open the vault</h1>
+      <p>Check the connection and try loading it again.</p>
+      <button class="btn" id="boot-retry" type="button">Try again</button>
+    </section>
+    <noscript><style>.boot-progress{display:none!important}</style><p>Enable JavaScript to open the vault.</p></noscript>
+  </div>
+  <a class="skip" href="#main">Skip to content</a>
+  <div class="shell">
+    <aside class="rail" id="rail" aria-label="Vault navigation"></aside>
+    <div class="body">
+      <header class="topbar" id="topbar"></header>
+      <main id="main" tabindex="-1"></main>
+    </div>
+  </div>
+  <div id="nav-scrim" class="nav-scrim" hidden></div>
+  <dialog id="dialog" aria-labelledby="dialog-title"></dialog>
+  <dialog id="reader-settings" aria-labelledby="reader-settings-title"></dialog>
+  <div id="toast" role="status" aria-live="polite"></div>
+  <script>
+    (() => {
+      const body = document.body;
+      const timer = setTimeout(() => {
+        document.querySelector('#boot-delay').hidden = false;
+      }, 4500);
+      document.querySelector('#boot-retry').addEventListener('click', () => location.reload());
+      import('./app.js').catch(error => {
+        body.dataset.boot = 'failed';
+        console.error('Vault startup failed:', error);
+      }).finally(() => clearTimeout(timer));
+    })();
+  </script>
+</body>
+</html>

@@ -1,0 +1,70 @@
+{
+  "nodes": [
+    {
+      "id": "review-boundary",
+      "type": "group",
+      "x": -25,
+      "y": -30,
+      "width": 627,
+      "height": 227,
+      "label": "Release workflow",
+      "color": "6"
+    },
+    {
+      "id": "start",
+      "type": "file",
+      "x": 0,
+      "y": 0,
+      "width": 230,
+      "height": 135,
+      "file": "Workspace/Getting started.md",
+      "color": "5"
+    },
+    {
+      "id": "project",
+      "type": "file",
+      "x": 340,
+      "y": 36,
+      "width": 240,
+      "height": 135,
+      "file": "Workspace/Project notebook.md",
+      "color": "6"
+    },
+    {
+      "id": "code-change",
+      "type": "file",
+      "x": 0,
+      "y": 244,
+      "width": 275,
+      "height": 168,
+      "file": "Examples/Code changes.md",
+      "subpath": "#Before and after",
+      "color": "5"
+    }
+  ],
+  "edges": [
+    {
+      "id": "start-project",
+      "fromNode": "start",
+      "fromSide": "right",
+      "toNode": "project",
+      "toSide": "left",
+      "toEnd": "arrow",
+      "label": "Related note"
+    },
+    {
+      "id": "start-example",
+      "fromNode": "start",
+      "fromSide": "bottom",
+      "toNode": "code-change",
+      "toSide": "top",
+      "toEnd": "arrow",
+      "label": "Example diff"
+    }
+  ],
+  "vaultMeta": {
+    "strokes": [],
+    "pins": [],
+    "snap": false
+  }
+}
