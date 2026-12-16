@@ -12,12 +12,14 @@ import {siteMenu,listed} from '../dist/site-layout.js';
 import {dump,load} from '../dist/vendor/js-yaml.js';
 import {yaml} from '../dist/markdown.js';
 
-const plugin=await readFile(new URL('../vault/.obsidian/plugins/vault-site-settings/main.js',import.meta.url),'utf8');
+const pluginFolder=new URL('../vault/.obsidian/plugins/vault-site-settings/',import.meta.url);
+const plugin=await readFile(new URL('main.js',pluginFolder),'utf8');
 const native=createRequire(import.meta.url);
 let serverCallback;
 const shim=name=>name==='obsidian'?{Plugin:class{},Modal:class{},PluginSettingTab:class{},FuzzySuggestModal:class{},parseYaml:load,stringifyYaml:dump}:
   name==='node:http'?{createServer(cb){serverCallback=cb;return {listen(port,host,done){assert.equal(host,'127.0.0.1');done();},close(){},once(){},address:()=>({port:7654})};}}:native(name);
-const api=Function('require','module',plugin+'\nreturn {saveSite,writeSettings,bookmarkGroups,newSite,preparePreview,trackRename,pushRelease};')(shim,{exports:{}});
+const pluginModule={exports:{}};
+const api=Function('require','module',plugin+'\nreturn {saveSite,writeSettings,bookmarkGroups,newSite,preparePreview,trackRename,pushRelease};')(shim,pluginModule);
 const root=await mkdtemp(path.join(os.tmpdir(),'studio-test-'));
 const base=path.join(root,'engine'),vault=path.join(root,'personal');
 await bundleEngine(base);
@@ -52,6 +54,21 @@ if(process.platform!=='win32')await symlink(path.join(vault,'Private/Keys.md'),p
 const build=async settings=>buildSite({values:{review:true,studio:true},positionals:[vault]},base,settings);
 const output=(name)=>readFile(path.join(base,'.vault-review/site',name),'utf8');
 const parse=async name=>JSON.parse(await output(name));
+test('the demo plugin manifest, command and stylesheet belong to Studio',async()=>{
+  const manifest=JSON.parse(await readFile(new URL('manifest.json',pluginFolder),'utf8'));
+  const styles=await readFile(new URL('styles.css',pluginFolder),'utf8');
+  const editor=new pluginModule.exports();
+  const commands=[];
+  editor.app={vault:{on(){}}};
+  editor.addCommand=command=>commands.push(command);
+  editor.addRibbonIcon=editor.addSettingTab=editor.registerEvent=()=>{};
+  editor.onload();
+  assert.equal(manifest.id,'vault-site-settings');
+  assert.equal(manifest.name,'Vault Site Studio');
+  assert.equal(commands.find(command=>command.id==='open-editor')?.name,'Open '+manifest.name);
+  assert.match(styles,/\.vss-welcome\s*\{/);
+  assert.match(styles,/\.vss-screen\s*\{/);
+});
 test('fail closed, enforce path boundaries, nearest rule, immutable source',async()=>{
   assert.equal(Studio.policy(Studio.defaults())('A.pdf'),'private');
   assert.equal(Studio.policy(s)('Subjects2/Other.md'),'private');

@@ -1,34 +1,42 @@
 # Obsidian Vault Template v3
 
-**[Start with Vault Site Studio](STUDIO.md)** to publish an existing vault through the Obsidian GUI. The plugin ZIP includes the desktop renderer. With a Git checkout, run `npm run studio` to assemble it before opening the sample vault.
-
 A static site for Obsidian notes, projects, and canvases. The example vault contains the source for every demo page. Read it on the website, or open the same Markdown and `.canvas` files in Obsidian.
 
->[!NOTE]
-> **Contributors : if you are contributing to this project make sure to make a separate branch not to put `main`, `master`, `vol0` or `vol1`**
-> *How To Install ~ Custom Plugin to manage the vault's appearance and links etc.*
-> 1. Copy the complete custom_plugin/vault-site-settings folder into your existing vault's .obsidian/plugins/ directory.
-> 2. Restart Obsidian and enable Vault Site Studio under Community plugins.
-> 3. Press Ctrl + P and select Open Vault Site Studio.
+## Download and get started
 
+Choose one of these ZIPs from the [latest GitHub release](https://github.com/mr0erek/VaultCMS/releases/latest). Both include the desktop renderer. Use Obsidian desktop 1.11 or newer.
 
-| Example | What to try |
+| Download | Use it to |
 | --- | --- |
-| [Markdown syntax](vault/Examples/Markdown%20syntax.md) | Headings, emphasis, quotes, tasks, ordered and nested lists, links, tables, images, footnotes, and KaTeX |
-| [Callouts and media](vault/Examples/Markdown%20extensions.md) | Five admonition types, custom titles, GitHub alerts, folded callouts, repository cards, videos, and PDF embeds |
-| [Code blocks](vault/Examples/Code%20blocks.md) | Syntax colors, ANSI, editor and terminal frames, filename comments, wrap and indentation, folds, line numbers, and copy |
-| [Code changes and diffs](vault/Examples/Code%20changes.md) | Before and after, plain and aligned diffs, unified patches, language hints, labeled line ranges, literal text, and regex markers |
-| [Obsidian features](vault/Examples/Vault%20features.md) | Wikilinks, transclusion, files, Mermaid, Bases, Dataview, guided Canvas, learning paths, and case studies |
-| [Publishing guide](vault/Workspace/Publishing%20guide.md) | Open the vault, customize the site, preview a release, and approve it |
+| [Vault-Site-Studio.zip](https://github.com/mr0erek/VaultCMS/releases/latest/download/Vault-Site-Studio.zip) | Add Studio to an existing vault and publish selected content. |
+| [Obsidian-Vault-Template.zip](https://github.com/mr0erek/VaultCMS/releases/latest/download/Obsidian-Vault-Template.zip) | Open the demo vault with Studio already installed, or start a new site from the template. |
 
-## Start in Obsidian
+### Use your existing vault
 
-1. Open this project's **`vault/`** folder as a vault in Obsidian 1.11 or newer.
-2. Enable community plugins for this vault. It includes upstream Vault CMS, Astro Composer, Git, and Home Base, with a profile adapted for this project.
-3. Open `_bases/Home.base` or press **Ctrl/Cmd + M** to switch between Notes, Write-ups, Drafts, Canvases, and Media. Use native Obsidian Canvas and its attachment viewer.
-4. Run **Open Vault Site Studio** from the command palette. Choose content, arrange the sidebar and homepage, set the theme and open **Preview & publish**.
+1. Extract `Vault-Site-Studio.zip` and copy the entire `vault-site-settings/` folder, including `engine/`, into your vault's `.obsidian/plugins/` folder.
+2. Restart Obsidian, enable **Vault Site Studio** under **Settings → Community plugins**, and run **Open Vault Site Studio** from the command palette (`Ctrl/Cmd + P`).
+3. Choose what to publish under **Content**, save, then use **Preview & publish → Build preview**. Once you've reviewed the site, choose **Export to Downloads** to get `dist/` and `wrangler.toml`.
 
-This project uses the preconfigured dashboard and Git workflow from [Vault CMS](https://docs.vaultcms.org/). It uses its existing static renderer and a standalone Node build. Vault CMS's Astro setup wizard is optional and intended for Astro projects, so the bundled profile leaves it off.
+### Try the demo vault
+
+1. Extract `Obsidian-Vault-Template.zip` and open `obsidian-vault-template/vault/` as a vault in Obsidian.
+2. Enable community plugins and run **Open Vault Site Studio** from the command palette. The template also includes a prebuilt demo site in `dist/`.
+3. Open `_bases/Home.base` or press **Ctrl/Cmd + M** to browse Notes, Write-ups, Drafts, Canvases, and Media. Use Obsidian's Canvas editor to explore the example board.
+
+See the [Studio quick start](STUDIO.md) for more on selecting content and the [release guide](RELEASE.md#deploy-directly-to-cloudflare-workers) for manual and automatic Cloudflare Workers deployment.
+
+## Example content
+
+| Example                                                       | What to try                                                                                                                      |
+| ------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| [Markdown syntax](vault/Examples/Markdown%20syntax.md)        | Headings, emphasis, quotes, tasks, ordered and nested lists, links, tables, images, footnotes, and KaTeX                         |
+| [Callouts and media](vault/Examples/Markdown%20extensions.md) | Five admonition types, custom titles, GitHub alerts, folded callouts, repository cards, videos, and PDF embeds                   |
+| [Code blocks](vault/Examples/Code%20blocks.md)                | Syntax colors, ANSI, editor and terminal frames, filename comments, wrap and indentation, folds, line numbers, and copy          |
+| [Code changes and diffs](vault/Examples/Code%20changes.md)    | Before and after, plain and aligned diffs, unified patches, language hints, labeled line ranges, literal text, and regex markers |
+| [Obsidian features](vault/Examples/Vault%20features.md)       | Wikilinks, transclusion, files, Mermaid, Bases, Dataview, guided Canvas, learning paths, and case studies                        |
+| [Publishing guide](vault/Workspace/Publishing%20guide.md)     | Open the vault, customize the site, preview a release, and approve it                                                            |
+
+The demo includes the [Vault CMS](https://docs.vaultcms.org/) dashboard, Astro Composer, Obsidian Git, and Home Base. The template uses a standalone Node build, so the bundled profile leaves the optional Astro setup wizard off.
 
 ## Write and publish a write-up
 
@@ -44,7 +52,7 @@ writeup_canvas: Canvases/Sample canvas.canvas
 
 The optional `writeup_canvas` property takes a vault-relative Canvas path. When that board has a walkthrough, its card opens the first step. A note with `prerequisites` also offers a Learning path. Use Markdown wikilinks and embeds in the note itself for supporting sources, images, and PDFs.
 
-Keep working evidence in `_private/` and link a redacted copy from the write-up when ready. Set `draft` to `false`, run `npm run review`, and preview the exact files before approving. The website’s **Examples** tab is the write-up archive and filters articles by format, topic, and text. Publish the Write-ups folder under **Content**. Add **Examples** as a built-in navigation item to link the archive.
+Keep working evidence in `_private/` and link a redacted copy from the write-up when ready. Set `draft` to `false`, publish the Write-ups folder under **Content**, and review the included files under **Preview & publish**. Add **Examples** as a built-in navigation item to link the write-up archive, where readers can filter by format, topic, and text.
 
 ## Explore the demo
 
@@ -133,14 +141,14 @@ The Markdown examples follow the syntax demonstrated by Fuwari. Syntax colors, H
 
 The rules in Studio apply to the build. The sample explicitly publishes Examples, Workspace, Media and Canvases. Only selected content is eligible for the table below. Use a private source repository. Export the reviewed reader if you want to avoid committing vault files.
 
-Install Node.js 22 or newer. There are no npm packages to install.
+From the extracted `obsidian-vault-template/` folder, use Node.js 22 or newer to rebuild the site after editing the vault. There are no npm packages to install.
 
 ```sh
 npm run build
 python3 scripts/serve.py
 ```
 
-On Windows use `py scripts/serve.py`. Open [http://localhost:8000](http://localhost:8000). Rebuild after changing vault files.
+To preview the site included in the ZIP, run the Python command by itself. On Windows use `py scripts/serve.py`. Open [http://localhost:8000](http://localhost:8000).
 
 On a Git connected static host, configure **`npm run build`** as the build command and **`dist/`** as the publish directory. Set the Git remote at the project root and then run **Git: Commit-and-sync** in Obsidian (**Ctrl/Cmd + Shift + S**). That pushes the files so the host can rebuild. Automatic pushes are off.
 
@@ -183,8 +191,13 @@ For a large vault, export documents without attachments and download the individ
 
 ## Package
 
+For maintainers preparing a release from the source tree:
+
+> [!NOTE]
+> Contributors should work on a separate branch. Keep `main`, `master`, `vol0`, and `vol1` for their existing workflows.
+
 ```sh
-python3 scripts/package-template.py Obsidian-Vault-Template.zip
+python3 scripts/package-template.py Obsidian-Vault-Template.zip --plugin Vault-Site-Studio.zip
 ```
 
-The archive builds from the current public vault and includes editable sources and `dist/`. Private paths, local review output, hosting identifiers, and browser state are excluded. Vault CMS and plugin license notices are bundled in `vault/.obsidian/`.
+On Windows, use `py` in place of `python3`. Node.js 22 or newer must be on your PATH. Attach both ZIPs to the release and use [`RELEASE.md`](RELEASE.md) for the release description.

@@ -1,9 +1,0 @@
-{
-  "id": "vault-site-settings",
-  "name": "Vault Site Settings",
-  "version": "1.0.0",
-  "minAppVersion": "1.11.0",
-  "description": "Edit the publishing template’s identity, artwork, reading defaults, navigation, links, projects and Canvas walkthroughs.",
-  "author": "Vault Template contributors",
-  "isDesktopOnly": false
-}

@@ -4,7 +4,7 @@ Use your current vault or try the bundled demo first. Studio is an independent c
 
 ## Install in your own vault
 
-1. Unzip the plugin release. In the extracted folder, find the folder named `vault-site-settings` next to this guide.
+1. Unzip **`Vault-Site-Studio.zip`**. In the extracted folder, find `vault-site-settings` next to `START-HERE.md`. To build the ZIP from a Git checkout, see **Package** in the project README.
 2. Copy that **whole folder**, including `engine/`, to `<your vault>/.obsidian/plugins/`. If you customized Obsidian's configuration folder, use that location. On Windows, enable **View → Show → Hidden items** if needed. Keep your existing vault settings. If upgrading the earlier plugin, disable it first and back up its folder and `_Site.md`.
 3. Restart Obsidian. Open **Settings → Community plugins**. Review the plugin, then enable **Vault Site Studio**. This is a manually installed plugin. Only install code you trust.
 4. Open the command palette with **Ctrl/Cmd + P** and run **Open Vault Site Studio**. The sliders icon on the ribbon also opens it.

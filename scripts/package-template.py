@@ -42,6 +42,7 @@ def plugin_zip(destination, plugin):
     destination.parent.mkdir(parents=True, exist_ok=True)
     with ZipFile(destination, "w", ZIP_DEFLATED) as archive:
         archive.write(ROOT / "STUDIO.md", "START-HERE.md")
+        archive.write(ROOT / "RELEASE.md", "RELEASE.md")
         for file in sorted(plugin.rglob("*")):
             if file.is_file() and not file.is_symlink():
                 archive.write(file, "vault-site-settings/" + file.relative_to(plugin).as_posix())
@@ -60,7 +61,7 @@ def package(destination, standalone=None):
         (stage / "dist/legacy-namespace.js").write_text(
             "// Read-only migration prefix for pre-template browser data and backups.\n"
             "export const legacyNamespace='obsidian-reader';\n", encoding="utf-8")
-        for file in ("README.md", "LICENSE", "NOTICE.md", "package.json", ".gitignore", "STUDIO.md", "wrangler.toml"):
+        for file in ("README.md", "RELEASE.md", "LICENSE", "NOTICE.md", "package.json", ".gitignore", "STUDIO.md", "wrangler.toml"):
             copy2(ROOT / file, stage / file)
         copytree(ROOT / "studio", stage / "studio", ignore=ignore_patterns(".*"))
         (stage / "scripts").mkdir()
