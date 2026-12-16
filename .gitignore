@@ -13,3 +13,9 @@ __pycache__/
 # Generated desktop reader. Rebuild with npm run studio.
 vault/.obsidian/plugins/vault-site-settings/engine/
 vault/.obsidian/plugins/vault-site-settings/data.json
+
+# Optional MERN dashboard and API.
+/apps/*/dist/
+/apps/*/.env
+/apps/*/.env.local
+/vault-release.json

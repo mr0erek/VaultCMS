@@ -25,6 +25,8 @@ Choose one of these ZIPs from the [latest GitHub release](https://github.com/mr0
 
 See the [Studio quick start](STUDIO.md) for more on selecting content and the [release guide](RELEASE.md#deploy-directly-to-cloudflare-workers) for manual and automatic Cloudflare Workers deployment.
 
+The source repository also includes an optional MERN workspace for private Markdown vaults, browser editing, a media library with Cloudflare R2 support, and publishing selected notes and files through Site Studio. See `apps/README.md` in a source checkout for setup. The two ZIPs and Cloudflare publishing do not require MongoDB.
+
 ## Example content
 
 | Example                                                       | What to try                                                                                                                      |

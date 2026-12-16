@@ -32,13 +32,13 @@ profile:
 studio:
   version: 1
   visibility:
-    - path: Examples
-      state: published
-    - path: Workspace
-      state: published
     - path: Canvases
       state: published
+    - path: Examples
+      state: published
     - path: Media
+      state: published
+    - path: Workspace
       state: published
   mode: hybrid
   nav:
