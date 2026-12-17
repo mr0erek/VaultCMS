@@ -1,0 +1,359 @@
+{
+  "edges": [
+    {
+      "fromNode": "e0cb28f78f06062f",
+      "fromSide": "bottom",
+      "id": "90078b5000b2c2b2",
+      "styleAttributes": {
+      },
+      "toFloating": false,
+      "toNode": "8e90742ce45936f0",
+      "toSide": "top"
+    },
+    {
+      "fromFloating": false,
+      "fromNode": "8e90742ce45936f0",
+      "fromSide": "bottom",
+      "id": "37a90a085eb8bc9b",
+      "styleAttributes": {
+      },
+      "toFloating": false,
+      "toNode": "66f87e350aaacf6d",
+      "toSide": "top"
+    },
+    {
+      "fromFloating": false,
+      "fromNode": "66f87e350aaacf6d",
+      "fromSide": "bottom",
+      "id": "1734af878cdda4fe",
+      "styleAttributes": {
+      },
+      "toFloating": false,
+      "toNode": "122fdb455883c736",
+      "toSide": "top"
+    },
+    {
+      "fromNode": "9cdd84b07c56439a",
+      "fromSide": "right",
+      "id": "2e15599cec072706",
+      "styleAttributes": {
+      },
+      "toFloating": false,
+      "toNode": "d933b8a517384ac4",
+      "toSide": "left"
+    },
+    {
+      "fromNode": "a0d9a075ecae5332",
+      "fromSide": "right",
+      "id": "ebc77eb407a06d51",
+      "styleAttributes": {
+      },
+      "toFloating": false,
+      "toNode": "c2f09d60558126fd",
+      "toSide": "left"
+    },
+    {
+      "fromFloating": false,
+      "fromNode": "864ae57b2934ab0f",
+      "fromSide": "right",
+      "id": "442c0eb27f357900",
+      "styleAttributes": {
+      },
+      "toFloating": false,
+      "toNode": "9a44fe2f893cad61",
+      "toSide": "left"
+    },
+    {
+      "fromNode": "864ae57b2934ab0f",
+      "fromSide": "right",
+      "id": "86ed75c0393dbf98",
+      "styleAttributes": {
+      },
+      "toFloating": false,
+      "toNode": "d225c6c0394e4ee2",
+      "toSide": "left"
+    },
+    {
+      "fromNode": "bc563fa4557b991b",
+      "fromSide": "top",
+      "id": "53c39a5c463bbaf6",
+      "styleAttributes": {
+      },
+      "toFloating": false,
+      "toNode": "cb177f46297dff94",
+      "toSide": "bottom"
+    }
+  ],
+  "metadata": {
+    "frontmatter": {
+    },
+    "version": "1.0-1.0"
+  },
+  "nodes": [
+    {
+      "color": "5",
+      "height": 460,
+      "id": "781cf83be60e9483",
+      "label": "beta",
+      "type": "group",
+      "width": 810,
+      "x": 1680,
+      "y": 1120
+    },
+    {
+      "height": 300,
+      "id": "cb177f46297dff94",
+      "label": "2nd staged commit ",
+      "type": "group",
+      "width": 360,
+      "x": 1700,
+      "y": 1240
+    },
+    {
+      "height": 300,
+      "id": "4a719f938f35afd5",
+      "label": "1st Staged commit ",
+      "type": "group",
+      "width": 330,
+      "x": 2100,
+      "y": 1240
+    },
+    {
+      "color": "4",
+      "height": 160,
+      "id": "864ae57b2934ab0f",
+      "styleAttributes": {
+        "textAlign": "center"
+      },
+      "text": "# COMMIT | Last Commit (HEAD ptr)",
+      "type": "text",
+      "width": 514,
+      "x": -1318,
+      "y": 1480
+    },
+    {
+      "height": 160,
+      "id": "8336a352ca709aac",
+      "styleAttributes": {
+        "shape": "circle",
+        "textAlign": "center"
+      },
+      "text": "# a394a6d",
+      "type": "text",
+      "width": 160,
+      "x": 1800,
+      "y": 1310
+    },
+    {
+      "height": 160,
+      "id": "256bfe523d0d1f59",
+      "styleAttributes": {
+        "shape": "circle",
+        "textAlign": "center"
+      },
+      "text": "# 4947c3e",
+      "type": "text",
+      "width": 160,
+      "x": 2180,
+      "y": 1310
+    },
+    {
+      "color": "5",
+      "height": 60,
+      "id": "bc563fa4557b991b",
+      "styleAttributes": {
+        "textAlign": "center"
+      },
+      "text": "# HEAD ",
+      "type": "text",
+      "width": 260,
+      "x": 1750,
+      "y": 1760
+    },
+    {
+      "file": "Branch_merging_commits.png",
+      "height": 1030,
+      "id": "05bb1b5afe82821d",
+      "type": "file",
+      "width": 1545,
+      "x": 2595,
+      "y": 1200
+    },
+    {
+      "file": "Commits_in_branch.png",
+      "height": 770,
+      "id": "f59582f16311ce90",
+      "type": "file",
+      "width": 1540,
+      "x": 2600,
+      "y": 160
+    },
+    {
+      "height": 280,
+      "id": "850e9fc876fd2798",
+      "styleAttributes": {
+      },
+      "text": "### Commands used:\n```bash\ngit branch <new_branch_name>\ngit log --all --oneline\ngit switch <branch_name>\ngit merge <branch_name>\n```\n### For more Visualization do check https://gitualize.com",
+      "type": "text",
+      "width": 600,
+      "x": 1800,
+      "y": 265
+    },
+    {
+      "color": "5",
+      "height": 160,
+      "id": "122fdb455883c736",
+      "styleAttributes": {
+        "shape": "circle",
+        "textAlign": "center"
+      },
+      "text": "# BETA Branch ",
+      "type": "text",
+      "width": 160,
+      "x": -169,
+      "y": -160
+    },
+    {
+      "height": 500,
+      "id": "d933b8a517384ac4",
+      "styleAttributes": {
+        "border": "dashed"
+      },
+      "text": "```bash\n❯ ls -al\ntotal 23\ndrwx------.  3 u0_a333 u0_a333  3452 Nov 21 11:05 .\ndrwx------. 74 u0_a333 u0_a333 20480 Nov 23 00:10 ..\ndrwx------.  7 u0_a333 u0_a333  3452 Nov 23 00:05 .git\n-rw-------.  1 u0_a333 u0_a333   111 Nov 21 11:05 check.md\n-rw-------.  1 u0_a333 u0_a333   109 Nov 21 11:05 index.html\n\n❯ git status\nOn branch beta\nChanges not staged for commit:\n  (use \"git add <file>...\" to update what will be committed)\n  (use \"git restore <file>...\" to discard changes in working directory)\n      modified:   index.html\n\nUntracked files:\n      check.md\n      \nno changes added to commit (use \"git add\" and/or \"git commit -a\")\n```",
+      "type": "text",
+      "width": 751,
+      "x": -384,
+      "y": 320
+    },
+    {
+      "height": 370,
+      "id": "c2f09d60558126fd",
+      "styleAttributes": {
+      },
+      "text": "```bash\n❯ git add .\n❯ git status\nOn branch beta\n\nNo commits yet\n\nChanges to be committed:\n  (use \"git rm --cached <file>...\" to unstage)\n        new file:   check.md\n        modified:   index.html\n```Changes not staged for commit:\n  (use \"git add <file>...\" to update what will be committed)\n  (use \"git restore <file>...\" to discard changes in working directory)",
+      "type": "text",
+      "width": 1000,
+      "x": -384,
+      "y": 870
+    },
+    {
+      "height": 200,
+      "id": "bf85adf3c28c443b",
+      "styleAttributes": {
+      },
+      "text": "### To revert or restore the stagged part use command `git restore --restore <stagged_file>/whole_dir`",
+      "type": "text",
+      "width": 500,
+      "x": 40,
+      "y": 900
+    },
+    {
+      "height": 300,
+      "id": "66f87e350aaacf6d",
+      "styleAttributes": {
+        "border": null,
+        "shape": null,
+        "textAlign": "center"
+      },
+      "text": "### *git init*\n---\n```bash\ngit init -b <branch_name> # beta\n``` \n",
+      "type": "text",
+      "width": 400,
+      "x": -289,
+      "y": -600
+    },
+    {
+      "height": 240,
+      "id": "9a44fe2f893cad61",
+      "styleAttributes": {
+      },
+      "text": "```bash\n❯ git commit -m \"1st staged to commit\"\n[beta (root-commit) 4947c3e] 1st staged to commit\n 2 files changed, 0 insertions(+), 0 deletions(-)\n create mode 100644 check.md\n create mode 100644 index.html\n❯ git log --oneline\n4947c3e (HEAD -> beta) 1st staged to commit\n```",
+      "type": "text",
+      "width": 960,
+      "x": -384,
+      "y": 1280
+    },
+    {
+      "height": 1360,
+      "id": "e5a1754f88262b01",
+      "styleAttributes": {
+      },
+      "text": "```bash\n❯ git checkout 4947c3e\nNote: switching to '4947c3e'.\n\nYou are in 'detached HEAD' state. You can look around, make experimental\nchanges and commit them, and you can discard any commits you make in this\nstate without impacting any branches by switching back to a branch.\n\nIf you want to create a new branch to retain commits you create, you may\ndo so (now or later) by using -c with the switch command. Example:\n\n  git switch -c <new-branch-name>\n\nOr undo this operation with:\n\n  git switch -\n\nTurn off this advice by setting config variable advice.detachedHead to false\n\nHEAD is now at 4947c3e 1st staged to commit\n❯ ls\ncheck.md  index.html\n❯ cat check.md                                                                     \n❯ wc -l check.md                                                                   \n0 check.md                                                                         \n❯ git log --oneline\n4947c3e (HEAD) 1st staged to commit\n\n❯ git branch -a\n* (HEAD detached at 4947c3e)\n  beta\n\n❯ git switch beta\nPrevious HEAD position was 4947c3e 1st staged to commit\nSwitched to branch 'beta'\n\n❯ cat check.md\n0\n1\n2\n3\n3\n4\n5\n6\n7\n8\n8\n9\n❯ wc -l check.md\n12 check.md\n\n```",
+      "type": "text",
+      "width": 880,
+      "x": 680,
+      "y": 360
+    },
+    {
+      "height": 240,
+      "id": "d225c6c0394e4ee2",
+      "styleAttributes": {
+      },
+      "text": "```bash\n❯ git log --oneline\na394a6d (HEAD -> beta) 2nd staged to commit\n4947c3e 1st staged to commit\n```\n  > ***Did same for 2nd commit, and `HEAD` pointer points to new commit for beta branch***\n  > to go back on old commit use `git checkout <commit_hash>` and to revert back to normal use `git switch <branch that you need HEAD should point to.>`",
+      "type": "text",
+      "width": 832,
+      "x": -384,
+      "y": 1560
+    },
+    {
+      "height": 320,
+      "id": "8e90742ce45936f0",
+      "styleAttributes": {
+        "textAlign": null
+      },
+      "text": "\n\n```bash\ngit config --global --list --show-origin\n````\n\n```bash\n~/.gitconfig        user.name=myusername\n~/.gitconfig        user.email=myemail@yourdomain.com\n~/.gitconfig        init.defaultbranch=beta\n~\n```",
+      "type": "text",
+      "width": 1485,
+      "x": -832,
+      "y": -1080
+    },
+    {
+      "height": 140,
+      "id": "e0cb28f78f06062f",
+      "styleAttributes": {
+      },
+      "text": "```bash \ngit config --global user.name <username>\ngit config --global user.email <email>\ngit config --global init.defaultBranch <Default_Branch_Name> # in my case I chose beta\n```",
+      "type": "text",
+      "width": 620,
+      "x": -399,
+      "y": -1360
+    },
+    {
+      "color": "3",
+      "height": 140,
+      "id": "a0d9a075ecae5332",
+      "styleAttributes": {
+        "textAlign": "center"
+      },
+      "text": "# STAGGED | Next Commit",
+      "type": "text",
+      "width": 514,
+      "x": -1319,
+      "y": 720
+    },
+    {
+      "color": "1",
+      "height": 130,
+      "id": "9cdd84b07c56439a",
+      "styleAttributes": {
+        "textAlign": "center"
+      },
+      "text": "# UNCHECKED | Your Disk",
+      "type": "text",
+      "width": 515,
+      "x": -1319,
+      "y": 520
+    },
+    {
+      "height": 100,
+      "id": "a5c6f5221852df37",
+      "styleAttributes": {
+      },
+      "text": "",
+      "type": "text",
+      "width": 260,
+      "x": -900,
+      "y": -320,
+      "zettelflowConfig": "{\"root\":true,\"actions\":[],\"label\":\"\",\"childrenHeader\":\"\"}"
+    }
+  ]
+}
