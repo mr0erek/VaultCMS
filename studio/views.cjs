@@ -376,6 +376,39 @@
     });
     hint(appearance,'Import the theme in Appearance. Theme exports contain no content or publication rules.');
   }
+  publishingHealth(parent,{report,url}) {
+    const {health}=report;
+    const card=group(parent,'Publishing health');
+    const stats=el(card,'div','vss-stats vss-health');
+    for(const [label,value] of [
+      ['Notes',health.notes],['Attachments',health.attachments],['Unlisted',report.unlisted.length],
+      ['Broken references',report.issues.length],['Build errors',report.blocking.length],
+      ['Site size',(health.bytes/1048576).toFixed(2)+' MiB']
+    ]) {
+      const stat=el(stats,'div');
+      el(stat,'strong','',value.toLocaleString());
+      el(stat,'span','',label);
+    }
+    hint(card,'Orphan notes have no connections in the listed graph. Attachments without note or Canvas references may still be shared directly. These findings are advisory.');
+    const byPath=new Map(report.files.map(file=>[file.path,file.href]));
+    for(const [label,items] of [
+      ['Orphan notes',health.orphans],['Attachments without references',health.unreferenced],
+      ['Duplicate groups',health.duplicates],['Unlisted files (public by link)',report.unlisted]
+    ]) {
+      const details=el(card,'details','vss-item');
+      el(details,'summary','',label+' · '+items.length);
+      if(!items.length) {hint(details,'None');continue;}
+      for(const item of items) {
+        const paths=Array.isArray(item)?item:[item];
+        const group=el(details,'div','vss-health-group');
+        for(const path of paths) {
+          const link=el(group,'a','vss-review-file',path);
+          link.href=url+byPath.get(path);
+          link.target='_blank';link.rel='noopener noreferrer';
+        }
+      }
+    }
+  }
   publish(parent) {
     this.scan();
     const card=group(parent,'Preview & publish');
@@ -421,6 +454,7 @@
       b.setAttribute('aria-pressed',String(width===w));
     }
     this.observer=new ResizeObserver(()=>{if(frame.clientWidth)scale();});this.observer.observe(frame);
+    this.publishingHealth(parent,snapshot);
     const review=group(parent,'Review this release');
     el(review,'strong','',report.files.length+' files · '+report.unlisted.length+' unlisted · '+report.excluded.length+' exclusions');
     const problems=[...report.blocking,...report.issues.map(x=>x.source+' — '+x.message+' · '+x.reference)];

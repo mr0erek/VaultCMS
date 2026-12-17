@@ -17,10 +17,10 @@ import { fileIndex } from '../dist/files-workspace.js';
 import { codeFrame } from '../dist/code-frame.js';
 import { calloutDirective, repositoryDirective } from '../dist/markdown-directives.js';
 import { handleMedia } from '../dist/obsidian-media.js';
-import { inspectRelease, releaseDiff } from './vault-review.mjs';
+import { inspectRelease, publishingHealth, releaseDiff } from './vault-review.mjs';
 import { publishWalkthroughs } from './canvas-walkthrough.mjs';
 import { publishGraphRelations } from './graph-lessons.mjs';
-import { graphIndex } from '../dist/graph.js';
+import { graphIndex, filterConnections } from '../dist/graph.js';
 import { prerequisiteOrder } from '../dist/graph-learning.js';
 import { buildSearchIndex, searchVault } from '../dist/vault-search.js';
 import { filterWriteups, indexWriteups } from '../dist/writeups.js';
@@ -307,6 +307,28 @@ assert.equal(courseState.graphRelations[0].href,'#notes/application/design');
 const indexWithRelations=graphIndex(courseState.notes,()=>[],courseState.graphRelations);
 assert.equal(indexWithRelations.edges.length,3);
 assert(indexWithRelations.nodes.get('foundations').outgoing.has('application'));
+const isolated={id:'isolated',title:'Isolated',path:'Isolated.md',body:'[[Isolated]]'};
+const graphNotes=[...courseState.notes,isolated];
+const graph=graphIndex(graphNotes,n=>n.id==='isolated'?[n.id]:[],courseState.graphRelations);
+const connectedIds=filter=>filterConnections(graphNotes,graph,filter).notes.map(note=>note.id);
+assert.deepEqual(connectedIds('orphan'),['isolated']);
+assert.deepEqual(connectedIds('linked'),['foundations','application','review-topic']);
+assert.deepEqual(connectedIds('related'),['foundations','review-topic']);
+assert.equal(filterConnections(graphNotes,graph,'prerequisite').edges.length,2);
+assert.equal(filterConnections([application],graph,'orphan').notes.length,0);
+assert.equal(filterConnections([application],graph,'prerequisite').notes.length,0);
+const directional=graphIndex(graphNotes,n=>n===application?['foundations']:[]);
+assert.deepEqual(filterConnections(graphNotes,directional,'incoming').notes,[application,reviewTopic,isolated]);
+assert.deepEqual(filterConnections(graphNotes,directional,'outgoing').notes,[fundamentals,reviewTopic,isolated]);
+
+const auditState={...courseState,notes:[...graphNotes,
+  {...isolated,id:'other',path:'Other.md',body:'[[Isolated]]\n',unlisted:true}],
+  boards:[],bases:[],assets:[{path:'Media/linked.pdf',checksum:'same'},{path:'Media/copy.pdf',checksum:'same'}]};
+const health=publishingHealth(auditState,{releaseUsage:new Set(['Media/linked.pdf'])},12345);
+assert.deepEqual(health.orphans,['Isolated.md']);
+assert.deepEqual(health.unreferenced,['Media/copy.pdf']);
+assert.deepEqual(health.duplicates,[['Isolated.md','Other.md'],['Media/linked.pdf','Media/copy.pdf']]);
+assert.equal(health.bytes,12345);
 assert.throws(()=>publishGraphRelations({notes:[{...fundamentals,properties:{prerequisites:['Application']}},application]}),/cycle/);
 console.log('Canvas lesson branches, relationship source anchors and prerequisite ordering passed.');
 
@@ -335,6 +357,31 @@ const demoNotes=[
    tags:['lab/one','shared'],body:'## Sources\n\nSee [[Next]]',summary:'A <script> title',date:'2026-12-12'},
   {id:'n2',title:'Next',folder:'Basics',path:'Basics/Next.md',tags:['shared'],body:'Second note',summary:'',date:'2026-12-14'}
 ];
+const searchIndex=buildSearchIndex({notes:demoNotes,boards:[]},[],new Map([
+  ['pdf',{path:'Shared files/Reading.pdf',kind:'attachment'}],
+  ['image',{path:'Shared files/Reading.png',kind:'attachment'}]
+]));
+const results=(query,scope)=>searchVault(searchIndex,query,scope).items.map(item=>item.url);
+assert.deepEqual(results('tag:lab/one path:Docs type:note'),['#notes/n1']);
+assert.deepEqual(results('tag:lab type:note'),[]);
+assert.deepEqual(results('tag:#shared -path:Docs'),['#notes/n2']);
+assert.deepEqual(results('tag:shared type:heading'),['#notes/n1/sources']);
+assert.deepEqual(results('path:"Shared files" type:PDF'),['#files/Shared%20files%2FReading.pdf']);
+assert.deepEqual(results('type:pdf OR "second note"'),['#notes/n2','#files/Shared%20files%2FReading.pdf']);
+assert.deepEqual(results('type:pdf','note'),[]);
+assert.deepEqual(results('"note second"'),[]);
+assert.deepEqual(results('second -note'),[]);
+for(const typo of ['overveiw','overviex','overvew','overvview']) {
+  const matches=searchVault(searchIndex,typo,'note');
+  assert.equal(matches.items[0].url,'#notes/n1');
+  assert(matches.approximate.has(matches.items[0]));
+}
+assert.deepEqual(results('"overveiw"'),[]);
+assert.deepEqual(results('tag:shraed'),[]);
+assert.deepEqual(results('overveiw OR next','note'),['#notes/n2','#notes/n1']);
+assert.deepEqual(results('tag:evidence "trust boundary"', 'note'),[]);
+assert.equal(searchVault(buildSearchIndex(archive,[],new Map()),'tag:evidence "trust boundary"','note').total,1);
+console.log('Search operators, fuzzy ranking, graph filters and publishing health checks passed.');
 assert.deepEqual(filterNotes(demoNotes,'start #lab/one','alpha').map(n=>n.id),['n1']);
 assert.deepEqual(filterNotes(demoNotes,'shared','newest').map(n=>n.id),['n2','n1']);
 assert.deepEqual(filterNotes(demoNotes,'','folder').map(n=>n.id),['n2','n1']);

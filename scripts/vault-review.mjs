@@ -5,6 +5,8 @@ import path from 'node:path';
 import { esc, headingKey, markdownStructure, renderMarkdown } from '../dist/markdown.js';
 import { decodePath, fileHref, findCanvasFile, findNote, notePath, noteUrl, vaultPath, withoutMarkdown } from '../dist/obsidian-paths.js';
 import { writeupCanvas } from '../dist/writeups.js';
+import { graphIndex, filterConnections } from '../dist/graph.js';
+import { listed } from '../dist/site-layout.js';
 
 export async function fileChecksum(filename) {
   const hash=createHash('sha256');
@@ -110,7 +112,31 @@ export function inspectRelease(state,drafts,settings) {
   }
   const deduplicated=[...new Map(issues.map(item=>[JSON.stringify(item),item])).values()];
   const excluded=excludedAssets.map(file=>({path:file.path,reason:'Referenced only by drafts',source:draftUsage.get(file.path)}));
-  return {issues:deduplicated,excluded};
+  return {issues:deduplicated,excluded,releaseUsage};
+}
+
+// All diagnostics stay in the local review, outside the exported reader.
+export function publishingHealth(state,inspection,bytes) {
+  const visible=listed(state);
+  const graph=graphIndex(visible.notes,note=>
+    renderMarkdown(note.body,visible.notes,note,{metadataOnly:true,graphOnly:true}).targets,visible.graphRelations);
+  const orphans=filterConnections(visible.notes,graph,'orphan').notes;
+  const duplicates=new Map();
+  function add(key,item) {
+    if(!duplicates.has(key)) duplicates.set(key,[]);
+    duplicates.get(key).push(item.path);
+  }
+  for(const note of state.notes) {
+    const body=note.body.trim().replace(/\r\n/g,'\n');
+    if(body) add('note:'+createHash('sha256').update(body).digest('hex'),note);
+  }
+  for(const file of state.assets) if(file.checksum) add('file:'+file.checksum,file);
+  return {
+    bytes,notes:state.notes.length,attachments:state.assets.length,
+    orphans:orphans.map(note=>note.path),
+    unreferenced:state.assets.filter(file=>!inspection.releaseUsage.has(file.path)).map(file=>file.path),
+    duplicates:[...duplicates.values()].filter(group=>group.length>1)
+  };
 }
 
 function records(state) {
@@ -170,6 +196,15 @@ export function reviewPage(report) {
     `<li><strong>${esc(item.message)}</strong><br>${esc(item.source)} <small>${esc(item.reference)}</small></li>`);
   const excluded=listing('Excluded from this release',report.excluded,item=>
     `<li>${esc(item.path)} <small>${esc(item.reason)}${item.source?' · '+esc(item.source):''}</small></li>`);
+  const {health}=report;
+  const byPath=new Map(report.files.map(item=>[item.path,item]));
+  const pathLink=path=>itemLink(byPath.get(path));
+  const healthList=(label,paths)=>listing(label,paths,path=>`<li>${pathLink(path)}</li>`);
+  const metrics=[
+    ['Notes',health.notes],['Attachments',health.attachments],['Unlisted',report.unlisted.length],
+    ['Broken references',report.issues.length],['Build errors',report.blocking.length],
+    ['Site size',(health.bytes/1048576).toFixed(2)+' MiB']
+  ];
   return `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
   <title>Vault Publish Review</title><link rel="stylesheet" href="./site/appearance-default.css">
   <style>
@@ -180,12 +215,23 @@ export function reviewPage(report) {
     details{padding:10px 14px;margin:8px 0;background:var(--theme-surface,#172231);border:1px solid var(--theme-line,#4a596a);border-radius:8px}
     summary{cursor:pointer;font-weight:650}summary span{color:var(--theme-accent,#79e6e3);margin-inline-start:.4em}
     ul{display:grid;gap:8px;padding-inline-start:22px}code{white-space:nowrap;padding:.25em .4em;background:var(--theme-surface,#172231);border-radius:4px}
+    .metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px}
+    .metrics div{padding:12px;background:var(--theme-surface,#172231);border-radius:8px}
+    .metrics dt{font-size:.85rem;color:var(--theme-soft,#aebccc)}
+    .metrics dd{margin:0;font-size:1.25rem;font-weight:650;font-variant-numeric:tabular-nums}
   </style><main><h1>Vault Publish Review</h1>
   <p>Candidate built ${esc(report.createdAt)}. Compare it with ${esc(report.baseline)} before publishing.</p>
   <div class="actions"><a href="./site/">Open private preview</a><a href="./report.json" download>Download report</a></div>
   ${report.blocking.length?`<p role="alert">Resolve ${report.blocking.length} build error(s) before approving this release.</p>
     ${listing('Build errors',report.blocking,item=>`<li>${esc(item)}</li>`)}`
   :'<p>After review, run <code>npm run approve:vault</code> to promote this exact build to <code>dist/</code>.</p>'}
+  <h2>Publishing health</h2>
+  <dl class="metrics">${metrics.map(([label,value])=>`<div><dt>${label}</dt><dd>${value}</dd></div>`).join('')}</dl>
+  <p>Orphans have no connections in the listed graph. Attachments without note or Canvas references may still be shared directly. These findings are advisory.</p>
+  ${healthList('Orphan notes',health.orphans)}
+  ${healthList('Attachments without references',health.unreferenced)}
+  ${listing('Duplicate groups',health.duplicates,paths=>`<li>${paths.map(pathLink).join(' · ')}</li>`)}
+  ${healthList('Unlisted files (public by link)',report.unlisted)}
   <h2>Release changes</h2>${entries('Added',report.diff.added)}${entries('Changed',report.diff.changed)}
   ${entries('Renamed',report.diff.renamed)}${entries('Removed',report.diff.removed,true)}
   <h2>Checks</h2>${warnings}${excluded}

@@ -7,22 +7,22 @@ import path from 'node:path';
 import os from 'node:os';
 import Studio from './studio.cjs';
 import {buildSite} from './site-builder.mjs';
-import {bundleEngine} from './studio-engine.mjs';
+import {assembleStudio} from './assemble-studio.mjs';
 import {siteMenu,listed} from '../dist/site-layout.js';
 import {dump,load} from '../dist/vendor/js-yaml.js';
 import {yaml} from '../dist/markdown.js';
 
-const pluginFolder=new URL('../vault/.obsidian/plugins/vault-site-settings/',import.meta.url);
-const plugin=await readFile(new URL('main.js',pluginFolder),'utf8');
+const root=await mkdtemp(path.join(os.tmpdir(),'studio-test-'));
+const pluginFolder=path.join(root,'vault-site-settings');
+const base=path.join(pluginFolder,'engine'),vault=path.join(root,'personal');
+await assembleStudio(pluginFolder);
+const plugin=await readFile(path.join(pluginFolder,'main.js'),'utf8');
 const native=createRequire(import.meta.url);
 let serverCallback;
 const shim=name=>name==='obsidian'?{Plugin:class{},Modal:class{},PluginSettingTab:class{},FuzzySuggestModal:class{},parseYaml:load,stringifyYaml:dump}:
   name==='node:http'?{createServer(cb){serverCallback=cb;return {listen(port,host,done){assert.equal(host,'127.0.0.1');done();},close(){},once(){},address:()=>({port:7654})};}}:native(name);
 const pluginModule={exports:{}};
 const api=Function('require','module',plugin+'\nreturn {saveSite,writeSettings,bookmarkGroups,newSite,preparePreview,trackRename,pushRelease};')(shim,pluginModule);
-const root=await mkdtemp(path.join(os.tmpdir(),'studio-test-'));
-const base=path.join(root,'engine'),vault=path.join(root,'personal');
-await bundleEngine(base);
 async function put(file,value) {
   await mkdir(path.dirname(path.join(vault,file)),{recursive:true});
   await writeFile(path.join(vault,file),value);
@@ -55,8 +55,8 @@ const build=async settings=>buildSite({values:{review:true,studio:true},position
 const output=(name)=>readFile(path.join(base,'.vault-review/site',name),'utf8');
 const parse=async name=>JSON.parse(await output(name));
 test('the demo plugin manifest, command and stylesheet belong to Studio',async()=>{
-  const manifest=JSON.parse(await readFile(new URL('manifest.json',pluginFolder),'utf8'));
-  const styles=await readFile(new URL('styles.css',pluginFolder),'utf8');
+  const manifest=JSON.parse(await readFile(path.join(pluginFolder,'manifest.json'),'utf8'));
+  const styles=await readFile(path.join(pluginFolder,'styles.css'),'utf8');
   const editor=new pluginModule.exports();
   const commands=[];
   editor.app={vault:{on(){}}};
@@ -81,12 +81,23 @@ test('fail closed, enforce path boundaries, nearest rule, immutable source',asyn
   const report=await build(data);
   assert.deepEqual(report.blocking,[]);assert.deepEqual(report.issues,[]);
   assert.equal(report.files.length,5);
+  assert.equal(report.health.notes,3);
+  assert.equal(report.health.attachments,1);
+  assert.ok(report.health.bytes>0);
+  assert.deepEqual(report.health.orphans.sort(),['Subjects/Algorithms.md','Subjects/Prelims/Algorithms.md']);
+  assert.deepEqual(report.health.unreferenced,[]);
+  assert.doesNotMatch(JSON.stringify(report.health),/Restricted|Keys\.md|Draft\.md/);
+  const dashboard=await readFile(path.join(base,'.vault-review/index.html'),'utf8');
+  assert.match(dashboard,/Publishing health/);
+  assert.match(dashboard,/Orphan notes/);
+  assert.match(dashboard,/Unlisted files/);
   const full=await parse('vault-content.json'),visible=listed(full),cfg=await parse('site-config.json');
   assert.equal(full.notes.length,3);assert.equal(visible.notes.length,2);assert.equal(visible.assets.length,1);
   assert.equal(new Set(visible.notes.map(n=>n.id)).size,2);
   assert.equal(full.boards.length,1);
   assert.equal((await readdir(path.join(base,'.vault-review/site/published'))).length,1);
   assert.doesNotMatch(JSON.stringify([full,cfg]),/DO_NOT_SHIP|Restricted|Research.pdf|auth.json|_other/);
+  assert.doesNotMatch(JSON.stringify([full,cfg]),/"orphans"|"unreferenced"|"duplicates"/);
   assert.doesNotMatch(JSON.stringify(cfg.layout),/For review|Unlisted memo|visibility/);
   assert.equal(cfg.layout.redirect,'#notes/'+visible.notes.find(n=>n.path===s.start).id);
   assert.deepEqual(cfg.layout.nav[1].items.slice(0,3).map(n=>n.label),['Syllabus','Bookmarks','Notes']);
@@ -120,7 +131,7 @@ test('rename rule mapping, bookmark import, markdown preservation and concurrent
   const plugin={app:{vault:{getFileByPath:()=>({}),read:async()=>source+'other'}}};
   await assert.rejects(api.saveSite(plugin,{source},moved),/changed outside/);
   const sample=await readFile(new URL('../vault/_Site.md',import.meta.url),'utf8');
-  const original=load(sample.split('---\n')[1]);
+  const original=load(sample.split(/^---\r?\n/m)[1]);
   assert.ok(api.writeSettings(sample,original,load,dump).includes('# Website settings'));
   assert.equal(yaml(dump(data),true).studio.mode,'hybrid');
 });

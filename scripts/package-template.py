@@ -5,7 +5,7 @@ from pathlib import Path
 from shutil import copy2, copytree, ignore_patterns
 from subprocess import run
 from tempfile import TemporaryDirectory
-from zipfile import ZIP_DEFLATED, ZipFile
+from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
 ROOT = Path(__file__).resolve().parents[1]
 AUTHORING_PLUGINS = {"vault-cms", "astro-composer", "obsidian-git", "home-base"}
@@ -13,7 +13,7 @@ PLUGIN_FILES = {"LICENSE", "data.json", "manifest.json", "main.js", "styles.css"
 
 
 def vault_config(target):
-    source = ROOT / "vault/.obsidian"
+    source = ROOT / "template/obsidian"
     target.mkdir(parents=True)
     for file in ("app.json", "community-plugins.json", "core-plugins.json", "hotkeys.json", "templates.json",
                  "VAULT-CMS-LICENSE", "VAULT-CMS-SOURCE.md"):
@@ -24,6 +24,10 @@ def vault_config(target):
         for file in (source / "plugins" / plugin).iterdir():
             if file.is_file() and not file.is_symlink() and file.name in PLUGIN_FILES:
                 copy2(file, folder / file.name)
+    studio = Path("plugins/vault-site-settings")
+    (target / studio).mkdir(parents=True)
+    for name in ("manifest.json", "styles.css"):
+        copy2(source / studio / name, target / studio / name)
 
 
 def copy_content(source, target):
@@ -38,14 +42,22 @@ def copy_content(source, target):
         copy2(file, destination)
 
 
+def add_file(archive, file, name):
+    # Keep build timestamps and machine-specific permissions out of release ZIPs.
+    entry = ZipInfo(name)
+    entry.create_system = 3
+    entry.external_attr = (0o100755 if name.endswith(".sh") else 0o100644) << 16
+    archive.writestr(entry, file.read_bytes(), compress_type=ZIP_DEFLATED)
+
+
 def plugin_zip(destination, plugin):
     destination.parent.mkdir(parents=True, exist_ok=True)
     with ZipFile(destination, "w", ZIP_DEFLATED) as archive:
-        archive.write(ROOT / "STUDIO.md", "START-HERE.md")
-        archive.write(ROOT / "RELEASE.md", "RELEASE.md")
+        add_file(archive, ROOT / "STUDIO.md", "START-HERE.md")
+        add_file(archive, ROOT / "RELEASE.md", "RELEASE.md")
         for file in sorted(plugin.rglob("*")):
             if file.is_file() and not file.is_symlink():
-                archive.write(file, "vault-site-settings/" + file.relative_to(plugin).as_posix())
+                add_file(archive, file, "vault-site-settings/" + file.relative_to(plugin).as_posix())
 
 
 def package(destination, standalone=None):
@@ -70,11 +82,10 @@ def package(destination, standalone=None):
                      "approve-vault.mjs", "package-template.py", "serve.py", "verify-vault.mjs", "verify-local.py"):
             copy2(ROOT / "scripts" / file, stage / "scripts" / file)
         vault = stage / "vault"
-        vault_config(vault / ".obsidian")
+        profile = stage / "template/obsidian"
+        vault_config(profile)
+        copytree(profile, vault / ".obsidian")
         plugin = Path("vault/.obsidian/plugins/vault-site-settings")
-        for name in ("manifest.json", "styles.css"):
-            (stage / plugin).mkdir(exist_ok=True, parents=True)
-            copy2(ROOT / plugin / name, stage / plugin / name)
         run(["node", "scripts/assemble-studio.mjs"], cwd=stage, check=True)
         if standalone:
             plugin_zip(standalone, stage / plugin)
@@ -87,7 +98,7 @@ def package(destination, standalone=None):
         with ZipFile(destination, "w", ZIP_DEFLATED) as archive:
             for file in sorted(stage.rglob("*")):
                 if file.is_file() and not file.is_symlink():
-                    archive.write(file, "obsidian-vault-template/" + file.relative_to(stage).as_posix())
+                    add_file(archive, file, "obsidian-vault-template/" + file.relative_to(stage).as_posix())
     print(destination)
 
 

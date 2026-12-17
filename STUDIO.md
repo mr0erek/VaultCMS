@@ -22,6 +22,17 @@ For the demo, unzip the full template and open its **vault** folder in Obsidian.
 
 **Desktop requirement.** The bundled preview uses Obsidian desktop's Node runtime with synchronous ES module support (Node 22.13+ recommended). On mobile you can edit and save settings. If the desktop runtime cannot load the bundled renderer, update the Obsidian installer or use the command-line workflow below.
 
+## Publishing health
+
+Choose **Preview & publish → Build preview**. The dashboard counts notes and attachments in the export, including unlisted items. Site size includes the reader, fonts, and other assets before compression. Expand any finding to open the files in the local preview.
+
+- **Orphan notes** have no connections to other notes in the listed graph. Links to self and unlisted notes don't count.
+- **Attachments without references** have no detected references from included notes or Canvas boards. A file may still be useful through a menu or a direct link.
+- **Duplicate groups** contain notes with identical nonempty Markdown bodies after trimming and normalizing line endings, or attachments with identical bytes. Frontmatter can differ.
+- **Unlisted files** stay in the exported site data. Switch them to **Private** to exclude them.
+
+These findings are advisory. Studio still requires you to resolve build errors and broken references before exporting. The dashboard stays in the local preview.
+
 ## Example with a study vault
 
 Set `Docs/Notes/Gate_prep` to Published. Under **Navigation → Directory labels**, label it **Subjects**. To put this nested folder directly at the top of the menu, use Hybrid and add a Folder pointing to that path. Add your syllabus note and its linked PDFs to the content selection. Choose the syllabus as the homepage. Add a PDF inside the selected folder and build again. Your label survives and the new PDF appears.

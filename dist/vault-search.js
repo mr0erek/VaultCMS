@@ -19,22 +19,62 @@ function plain(value='') {
     .replace(/<[^>]+>|^\s{0,3}(?:#{1,6}|>|[-*])\s+/gm,' ')
     .replace(/\s+/g,' ').trim();
 }
-const queryTerms = value => [...new Set(fold(value.trim()).split(/\s+/).filter(Boolean))].slice(0,12);
+// Adjacent terms are ANDed. Only an unquoted, standalone OR starts a group.
+function parseQuery(value) {
+  const groups=[[]];
+  for(const match of value.matchAll(/(-?)(?:(tag|path|type):)?(?:"([^"]*)"?|(\S+))/giu)) {
+    const [,negative,field,quoted,word]=match;
+    if(!negative&&!field&&word==='OR') {
+      if(groups.at(-1).length) groups.push([]);
+      continue;
+    }
+    const text=fold((quoted??word).trim());
+    if(text) groups.at(-1).push({field:field?.toLowerCase(),text,negative:!!negative,quoted:quoted!==undefined});
+  }
+  if(groups.length>1&&!groups.at(-1).length) groups.pop();
+  return groups;
+}
+
+// One insertion, deletion, substitution or adjacent transposition.
+function nearWord(a,b) {
+  if(Math.abs(a.length-b.length)>1) return false;
+  if(a.length>b.length) [a,b]=[b,a];
+  let i=0;
+  while(i<a.length&&a[i]===b[i]) i++;
+  if(a.length!==b.length) return a.slice(i)===b.slice(i+1);
+  return a.slice(i+1)===b.slice(i+1)||
+    (a[i]===b[i+1]&&a[i+1]===b[i]&&a.slice(i+2)===b.slice(i+2));
+}
+
+function weight(item,{field,text,negative,quoted}) {
+  if(field==='tag') return item.topics.includes(text.replace(/^#/,''))?9:0;
+  if(field==='path') return item.location.includes(text)?6:0;
+  if(field==='type') return (item.type===text||item.extension===text)?2:0;
+  if(item.name.includes(text)) return item.name===text?70:item.name.startsWith(text)?20:14;
+  if(item.tags.includes(text)) return 9;
+  if(item.location.includes(text)) return 6;
+  if(item.text.includes(text)) return 2;
+  if(!negative&&!quoted&&text.length>=4&&/^[\p{L}\p{N}]+$/u.test(text)&&
+      item.words.some(word=>nearWord(text,word))) return 1;
+  return 0;
+}
 
 export function buildSearchIndex(state, projects, files) {
   const index=[];
-  function add(type,title,path,summary,body,url,keywords='') {
+  function add(type,title,path,summary,body,url,topics=[],keywords=[],extension='') {
     const snippet=plain(body);
     const intro=plain(summary);
+    const name=fold(title),tags=fold([...topics,...keywords].join(' '));
     index.push({type,title,path,summary:intro,snippet,url,
-      name:fold(title), location:fold(path), tags:fold(keywords), text:fold([intro,snippet].join(' '))});
+      name,location:fold(path),tags,topics:topics.map(tag=>fold(tag).replace(/^#/,'')),extension,
+      words:(name+' '+tags).match(/[\p{L}\p{N}]+/gu)??[],text:fold([intro,snippet].join(' '))});
   }
   for(const note of state.notes) {
     const title=noteDisplayTitle(note);
     const path=notePath(note);
-    add('note',title,path,note.summary,note.body,noteUrl(note),[...note.tags,...(note.aliases??[]),writeupFormat(note)].join(' '));
+    add('note',title,path,note.summary,note.body,noteUrl(note),note.tags,[...(note.aliases??[]),writeupFormat(note)]);
     for(const section of searchableSections(note.body)){
-      add('heading',section.title,path,title,section.text,noteUrl(note,section.id));
+      add('heading',section.title,path,title,section.text,noteUrl(note,section.id),note.tags);
     }
   }
   for(const board of state.boards) {
@@ -43,36 +83,46 @@ export function buildSearchIndex(state, projects, files) {
   }
   for(const project of projects) {
     add('project',project.title,project.type,project.summary,project.sections.flat().join(' '),
-      '#projects/'+encodeURIComponent(project.id),project.tags.join(' '));
+      '#projects/'+encodeURIComponent(project.id),project.tags);
   }
   for(const entry of files.values()) {
     if(!['base','attachment','unavailable'].includes(entry.kind)) continue;
     const filename=entry.path.split('/').at(-1);
     const extension=filename.includes('.')?filename.split('.').at(-1).toUpperCase():'File';
-    add('file',filename,entry.path,'','',fileHref(entry.path),extension);
+    add('file',filename,entry.path,'','',fileHref(entry.path),[],[extension],extension.toLowerCase());
   }
   return index;
 }
 
 export function searchVault(index, value, scope='all') {
-  const terms=queryTerms(value);
+  const groups=parseQuery(value);
+  const terms=[...new Set(groups.flat().filter(term=>!term.negative&&!term.field).map(term=>term.text))];
   const query=fold(value.trim());
   const matches=[];
   for(const item of index){
     if(scope!=='all'&&scope!==item.type) continue;
-    let score=item.name===query?70:item.name.startsWith(query)?20:0;
-    if(!terms.length && item.type==='heading' && scope==='all') continue;
-    for(const term of terms){
-      const weight=item.name.includes(term)?14:item.tags.includes(term)?9:item.location.includes(term)?6:item.text.includes(term)?2:0;
-      if(!weight) { score=-1; break; }
-      score+=weight;
+    if(!query && item.type==='heading' && scope==='all') continue;
+    let best=null;
+    for(const group of groups) {
+      let score=0,fuzzy=false;
+      for(const term of group) {
+        const points=weight(item,term);
+        if(term.negative?points:!points) { score=-1; break; }
+        if(!term.negative) score+=points;
+        if(points===1) fuzzy=true;
+      }
+      if(score<0) continue;
+      if(!best||(best.fuzzy&&!fuzzy)||(best.fuzzy===fuzzy&&score>best.score)) best={item,score,fuzzy};
     }
-    if(score<0) continue;
-    if(item.type==='heading') score-=1;
-    matches.push({item,score});
+    if(!best) continue;
+    if(item.name===query) best.score+=70;
+    if(item.type==='heading') best.score-=1;
+    matches.push(best);
   }
-  matches.sort((a,b)=>b.score-a.score);
-  return {total:matches.length,items:matches.slice(0,35).map(({item})=>item),terms};
+  matches.sort((a,b)=>a.fuzzy-b.fuzzy||b.score-a.score);
+  const shown=matches.slice(0,35);
+  return {total:matches.length,items:shown.map(({item})=>item),terms,
+    approximate:new Set(shown.filter(match=>match.fuzzy).map(match=>match.item))};
 }
 
 function highlighted(value, terms) {
@@ -101,12 +151,19 @@ function excerpt(item,terms) {
 export const searchMarkup=`<div class="vault-search">
   <label class="vault-search-field">${icon('search',17)}
     <input class="filter" id="workspace-search" type="search" maxlength="120" autocomplete="off"
-      aria-label="Search the published library" placeholder="Title, section, tag, or filename">
+      aria-label="Search the published library" placeholder="Search notes, tags, paths, or files">
   </label>
   <div class="vault-search-filters" role="group" aria-label="Search result type">
     <button type="button" class="btn" data-result-type="all" aria-pressed="true">All</button>
     ${Object.entries(types).map(([key,{filter}])=>`<button type="button" class="btn" data-result-type="${key}" aria-pressed="false">${filter}</button>`).join('')}
   </div>
+  <details class="vault-query-help"><summary>Search tips</summary>
+    <p>Combine terms, use <code>OR</code> for alternatives, or exclude with <code>-</code>.
+    Quotes match a phrase. Unquoted words of four or more characters allow one typo in titles, tags and aliases.</p>
+    <p><code>tag:security "trust boundary"</code><br><code>path:Examples -type:heading</code><br>
+    <code>type:pdf OR type:canvas</code></p>
+    <p>Types: note, heading, canvas, project, file, or a file extension.</p>
+  </details>
   <p class="vault-search-status" role="status"></p>
   <ul class="result-list vault-search-results"></ul>
 </div>`;
@@ -118,7 +175,7 @@ export function mountSearch(dialog,index) {
   const filters=[...dialog.querySelectorAll('[data-result-type]')];
   let scope='all';
   function update(){
-    const {total,items,terms}=searchVault(index,field.value,scope);
+    const {total,items,terms,approximate}=searchVault(index,field.value,scope);
     status.textContent=total>items.length
       ? `Showing ${items.length} of ${total} matches`
       : total===0?'No results. Try another term or select All.':`${total} ${total===1?'result':'results'}`;
@@ -127,7 +184,7 @@ export function mountSearch(dialog,index) {
       const extract=excerpt(item,terms);
       return `<li><a class="result" href="${esc(item.url)}">${icon(symbol,17)}<span>
         <strong>${highlighted(item.title,terms)}</strong>
-        <small>${label}${item.path?' · '+highlighted(item.path,terms):''}</small>
+        <small>${label}${approximate.has(item)?' · Close match':''}${item.path?' · '+highlighted(item.path,terms):''}</small>
         ${extract?`<span class="result-excerpt">${extract}</span>`:''}
       </span></a></li>`;
     }).join('');

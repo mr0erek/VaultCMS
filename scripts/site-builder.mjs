@@ -13,8 +13,8 @@ import { cleanSiteConfig } from '../dist/site-profile.js';
 
 import { publishWalkthroughs } from './canvas-walkthrough.mjs';
 import { publishGraphRelations } from './graph-lessons.mjs';
-import { candidateFiles, fileChecksum, inspectRelease, readBaseline, releaseDiff, reviewPage } from './vault-review.mjs';
-import { fingerprint, replaceDirectory } from './review-candidate.mjs';
+import { candidateFiles, fileChecksum, inspectRelease, publishingHealth, readBaseline, releaseDiff, reviewPage } from './vault-review.mjs';
+import { measureCandidate, replaceDirectory } from './review-candidate.mjs';
 
 export async function buildSite(args,project=fileURLToPath(new URL('..',import.meta.url)),snapshot) {
 if(args.positionals.length>1) throw Error('Provide one vault folder.');
@@ -232,9 +232,10 @@ try {
     const baselinePath=args.values.baseline?path.resolve(args.values.baseline):path.join(dist,manifestName);
     const baseline=await readBaseline(baselinePath);
     const unlisted=[...state.notes,...state.boards,...state.bases,...state.assets].filter(item=>item.unlisted).map(item=>item.path);
+    const {fingerprint,bytes}=await measureCandidate(output);
     const report={unlisted,createdAt:new Date().toISOString(),baseline:baseline?(args.values.baseline?'the supplied release manifest':'the current dist build'):'an empty release',
       diff:releaseDiff(baseline,state),issues:inspection.issues,excluded,blocking,files:candidateFiles(state),
-      fingerprint:await fingerprint(output)};
+      fingerprint,health:publishingHealth(state,inspection,bytes)};
     await writeFile(path.join(reviewStage,'report.json'),JSON.stringify(report,null,2)+'\n');
     await writeFile(path.join(reviewStage,'index.html'),reviewPage(report));
     await replaceDirectory(reviewStage,reviewDirectory,path.join(temp,'previous-review'));

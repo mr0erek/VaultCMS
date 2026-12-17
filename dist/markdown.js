@@ -465,7 +465,7 @@ export function renderMarkdown(body, notes=[], current, options={}) {
     }]
   });
   const parsed=parseBlocks(body);
-  if(options.metadataOnly) return {headings,anchors:anchorKeys,locations,blocks};
+  if(options.metadataOnly) return {headings,anchors:anchorKeys,locations,blocks,targets};
   const content = document.createElement('template');
   content.innerHTML = DOMPurify.sanitize(parsed,{
     USE_PROFILES:{html:true,mathMl:true},

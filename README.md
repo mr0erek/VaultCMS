@@ -1,4 +1,4 @@
-# Obsidian Vault Template v3
+# Obsidian Vault Template v3.1 · Knowledge Explorer
 
 A static site for Obsidian notes, projects, and canvases. The example vault contains the source for every demo page. Read it on the website, or open the same Markdown and `.canvas` files in Obsidian.
 
@@ -24,6 +24,23 @@ Choose one of these ZIPs from the [latest GitHub release](https://github.com/mr0
 3. Open `_bases/Home.base` or press **Ctrl/Cmd + M** to browse Notes, Write-ups, Drafts, Canvases, and Media. Use Obsidian's Canvas editor to explore the example board.
 
 See the [Studio quick start](STUDIO.md) for more on selecting content and the [release guide](RELEASE.md#deploy-directly-to-cloudflare-workers) for manual and automatic Cloudflare Workers deployment.
+
+## Knowledge Explorer
+
+Press **Ctrl/Cmd + K** or **/** to search. Open **Search tips** in the dialog for examples. Try these queries in the demo:
+
+| Query | Result |
+| --- | --- |
+| `tag:markdown type:note -tag:diff` | Markdown notes without the `diff` tag |
+| `path:Workspace "publishing guide"` | Matches in Workspace containing the phrase |
+| `type:pdf OR type:canvas` | PDFs and Canvas boards |
+| `publsihing` | Close matches for a mistyped title or tag |
+
+Spaces combine terms. Use uppercase `OR` between alternatives and `-` to exclude a term or filter. `tag:` matches a whole tag, `path:` matches part of a path, and `type:` accepts `note`, `heading`, `canvas`, `project`, `file`, or a file extension. Quote values containing spaces, for example `path:"Study notes"`. Sections inherit their note's tags. Text searches ignore case and accents. Exact matches appear before one-typo matches in titles, tags, aliases, and write-up formats. Quotes, exclusions, and filters disable typo matching for that term.
+
+In **Graph view → Connections**, isolate orphan notes, find notes with no incoming or outgoing links, or show one relationship type. Combine these options with folder, tag, and text filters. A note counts as an orphan only if it has no connections in the full listed graph. Choose **Reset filters** to start over.
+
+In **Vault Site Studio → Preview & publish**, build a preview to see **Publishing health**. The same dashboard appears in the local [release review](#review-a-vault-release). Check the site size, broken references, orphan notes, unlisted files, duplicate content, and attachments without note or Canvas references. The report stays local.
 
 ## Example content
 
@@ -197,7 +214,8 @@ For maintainers preparing a release from the source tree:
 > Contributors should work on a separate branch. Keep `main`, `master`, `vol0`, and `vol1` for their existing workflows.
 
 ```sh
+npm test
 python3 scripts/package-template.py Obsidian-Vault-Template.zip --plugin Vault-Site-Studio.zip
 ```
 
-On Windows, use `py` in place of `python3`. Node.js 22 or newer must be on your PATH. Attach both ZIPs to the release and use [`RELEASE.md`](RELEASE.md) for the release description.
+On Windows, use `py` in place of `python3`. Node.js 22 or newer must be on your PATH. Package only a clean demo vault: the full ZIP includes editable vault sources, including drafts in ordinary folders. The demo settings and bundled plugins come from `template/obsidian/`. Tests build Studio in a temporary directory. Use `npm run studio` to refresh the local demo's plugin and engine under `vault/.obsidian/`. Attach both ZIPs to the release and use [`RELEASE.md`](RELEASE.md) for the release description.

@@ -10,6 +10,8 @@ __pycache__/
 
 .vault-review/
 
-# Generated desktop reader. Rebuild with npm run studio.
-vault/.obsidian/plugins/vault-site-settings/engine/
-vault/.obsidian/plugins/vault-site-settings/data.json
+# Personal Obsidian state and generated plugin. Release inputs live in template/obsidian.
+/vault/.obsidian/
+/Vault-Site-Studio.zip
+/Obsidian-Vault-Template.zip
+/Releases_non_staged_folder

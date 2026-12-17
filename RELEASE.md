@@ -1,4 +1,4 @@
-# VaultCMS — Obsidian Vault Template v3 and Vault Site Studio 2.0
+# VaultCMS v3.1.0 · Knowledge Explorer
 
 Publish selected Obsidian notes, attachments, and Canvas boards as a static website on Cloudflare Workers. Choose one ZIP from the release assets:
 
@@ -6,6 +6,14 @@ Publish selected Obsidian notes, attachments, and Canvas boards as a static webs
 | --- | --- |
 | `Vault-Site-Studio.zip` | Install the Studio plugin in your existing Obsidian vault and publish a reviewed export. |
 | `Obsidian-Vault-Template.zip` | Try the demo vault or give Cloudflare Workers Builds the source files to rebuild the site on each push. |
+
+## What's new
+
+- **Advanced search:** press `/` and try `tag:markdown -tag:diff`, `"publishing guide"`, or `type:pdf OR type:canvas`. Close matches for typos appear after exact results.
+- **Graph filters:** choose **Connections** to isolate orphan notes, find missing incoming or outgoing links, or explore one relationship type.
+- **Publishing health:** Vault Site Studio 2.1 and the local review page flag duplicate content, orphan notes, unlisted files, and attachments with no note or Canvas references. Check the site size before exporting.
+
+After upgrading Studio, build a new preview and redeploy the site to give readers the updated search and graph.
 
 ## Vault Site Studio: install in an existing vault
 
