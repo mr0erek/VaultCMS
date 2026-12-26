@@ -1,3 +1,10 @@
+# [CheckOut VaultCMS MERN dashboard](./apps/) (beta)
+
+The optional React workspace lets you write Markdown in the browser, import notes from Obsidian, and publish selected notes through Site Studio. The Express API stores private vaults and published snapshots in MongoDB. Each account can own several workspaces, each with multiple vaults.
+
+
+---
+<!--
 # Obsidian Vault Template v3
 
 A static site for Obsidian notes, projects, and canvases. The example vault contains the source for every demo page. Read it on the website, or open the same Markdown and `.canvas` files in Obsidian.
@@ -203,3 +210,5 @@ python3 scripts/package-template.py Obsidian-Vault-Template.zip --plugin Vault-S
 ```
 
 On Windows, use `py` in place of `python3`. Node.js 22 or newer must be on your PATH. Attach both ZIPs to the release and use [`RELEASE.md`](RELEASE.md) for the release description.
+
+-->
