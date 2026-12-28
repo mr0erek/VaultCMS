@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react';
 import { forceCenter, forceCollide, forceLink, forceManyBody, forceSimulation, type SimulationNodeDatum } from 'd3-force';
 import { Minus, Plus } from 'lucide-react';
 import { noteName } from './Reader';
-import type { Connections } from './knowledge';
+import { noteFilter, type Connections } from './knowledge';
 import type { Note } from './api';
 
 type Point = SimulationNodeDatum & { note: Note };
@@ -22,20 +22,29 @@ function layout(notes: Note[], links: Connections) {
   return { nodes, edges, width, height };
 }
 
-export function Graph({ notes, current, links, open }: {
-  notes: Note[]; current: Note; links: Connections; open: (id: string) => void;
+export function Graph({ notes, current, links, open, favorites }: {
+  notes: Note[]; current: Note; links: Connections; open: (id: string) => void; favorites: Set<string>;
 }) {
+  const [query, setQuery] = useState('');
   const [local, setLocal] = useState(false);
   const [zoom, setZoom] = useState(1);
   const [offset, setOffset] = useState({ x: 0, y: 0 });
   const [highlight, setHighlight] = useState(current.id);
   const { nodes, edges, width, height } = useMemo(() => {
     const { incoming, outgoing } = links.get(current.id)!;
-    return layout(local ? notes.filter((n) => n.id === current.id || incoming.has(n) || outgoing.has(n)) : notes, links);
-  }, [notes, links, local, current.id]);
+    const scope = local ? notes.filter((n) => n.id === current.id || incoming.has(n) || outgoing.has(n)) : notes;
+    return layout(scope.filter(noteFilter(query, links, favorites)), links);
+  }, [notes, links, local, current.id, favorites, query]);
   function reset() { setOffset({ x: 0, y: 0 }); setZoom(1); }
   const selected = links.get(highlight)!;
   return <>
+    <div className="row">
+      <input className="graph-filter" aria-label="Filter private graph" placeholder="Filter by text, path:, tag: or property:" value={query}
+        onChange={event => { setQuery(event.target.value); reset(); }} />
+      <button className="secondary" aria-pressed={query === 'is:orphan'} onClick={() => {
+        setQuery(query === 'is:orphan' ? '' : 'is:orphan'); reset();
+      }}>Orphans</button>
+    </div>
     <div className="row">
       <div className="modes">{['Whole vault', 'Local graph'].map((label, i) =>
         <button key={label} aria-pressed={local === !!i} onClick={() => { reset(); setLocal(!!i); setHighlight(current.id); }}>{label}</button>)}</div>

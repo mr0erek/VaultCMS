@@ -1,18 +1,22 @@
-import express, { Router, type ErrorRequestHandler } from 'express';
+import express, { Router, type ErrorRequestHandler, type Request, type RequestHandler } from 'express';
 import session, { type Store } from 'express-session';
-import { rateLimit } from 'express-rate-limit';
 import helmet from 'helmet';
 import type { ObjectId, WithId } from 'mongodb';
 import { fileURLToPath } from 'node:url';
-import { establishSession, hashPassword, objectId, validPassword } from './auth.js';
+import { objectId } from './auth.js';
+import { accountSecurity, sharedLimit } from './security.js';
+import type { SendMail } from './mail.js';
 import { isDuplicateKey, type openCollections, type Release } from './db.js';
-import { credentials, releaseInput, workspaceInput } from './validation.js';
+import { appearance, releaseInput, workspaceInput } from './validation.js';
 import { publicSite, vaultRouter } from './vaults.js';
 import { publishedMedia } from './media.js';
+import { scanFile, type Scan } from './uploads.js';
+import { sharedCanvas } from './canvas.js';
 import type { Storage } from './storage.js';
 
 export const API_PATH = '/api/v1';
-export const SESSION_LIFETIME = 7 * 24 * 60 * 60;
+export const SESSION_LIFETIME = 24 * 60 * 60;
+const absoluteLifetimeMs = 7 * SESSION_LIFETIME * 1000;
 const cookieName = 'vaultcms.sid';
 const writeMethods = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
 const historyLimit = 50;
@@ -23,7 +27,14 @@ interface AppOptions {
   sessionStore: Store;
   sessionSecret: string;
   origin: string;
+  publicOrigin?: string;
   production: boolean;
+  registrationOpen?: boolean;
+  sendMail?: SendMail;
+  mfaKey?: string;
+  scanner?: string;
+  scan?: Scan;
+  accountMediaBytes?: number;
   proxyHops: number;
 }
 
@@ -37,7 +48,10 @@ function serializeRelease(release: WithId<Release>) {
   };
 }
 
-export function createApp({ collections, sessionStore, sessionSecret, origin, production, proxyHops, storage = {} }: AppOptions) {
+export function createApp({
+  collections, sessionStore, sessionSecret, origin, production, proxyHops, storage = {}, registrationOpen = !production, sendMail, mfaKey,
+  scanner, scan = scanner ? scanFile(scanner) : undefined, accountMediaBytes = 1024 ** 3, publicOrigin,
+}: AppOptions) {
   const { users, workspaces, releases, vaults } = collections;
   async function ensureWorkspace(ownerId: ObjectId) {
     if (await workspaces.findOne({ ownerId }, { projection: { _id: 1 } })) return;
@@ -47,17 +61,46 @@ export function createApp({ collections, sessionStore, sessionSecret, origin, pr
   const app = express();
   app.disable('x-powered-by');
   if (proxyHops) app.set('trust proxy', proxyHops);
-  app.use(helmet(production ? {} : { strictTransportSecurity: false }));
+  // Only the reader has click-to-load video embeds and GitHub cards.
+  const security = { strictTransportSecurity: production };
+  const workspaceHeaders = helmet(security);
+  const readerHeaders = helmet({ ...security, contentSecurityPolicy: { directives: {
+    connectSrc: ["'self'", 'https://api.github.com'],
+    frameSrc: ["'self'", 'https://www.youtube-nocookie.com', 'https://player.bilibili.com'],
+  } } });
+  app.use((request, response, next) => {
+    const headers = request.path.startsWith('/reader/') ? readerHeaders : workspaceHeaders;
+    headers(request, response, next);
+  });
 
   const api = Router();
   const cookie = { path: API_PATH, httpOnly: true, sameSite: 'lax' as const, secure: production };
-  const authLimit = rateLimit({
-    windowMs: 15 * 60 * 1000,
-    limit: 20,
-    standardHeaders: 'draft-8',
-    legacyHeaders: false,
-    message: { error: 'Too many sign-in or registration attempts. Try again later.' },
-  });
+  const web = fileURLToPath(new URL('../../web/dist/', import.meta.url));
+  const anonymous = Router();
+  anonymous.get('/sites/:siteId', publicSite(vaults));
+  anonymous.get('/sites/:siteId/media/:fileId', publishedMedia(vaults, storage));
+  if (publicOrigin) {
+    const appHost = new URL(origin).host;
+    const publicHost = new URL(publicOrigin).host;
+    const published = Router();
+    published.use(API_PATH, anonymous);
+    published.use('/reader', express.static(fileURLToPath(new URL('../../web/dist/reader/', import.meta.url)), { dotfiles: 'deny' }));
+    published.use((_req, res) => res.sendStatus(404));
+    // Terminate this host before any cookie parsing, workspace APIs or app assets.
+    app.use((req, res, next) => {
+      const host = req.get('host')?.toLowerCase();
+      if (host === publicHost) {
+        res.set('Cache-Control', 'no-store');
+        if (req.method !== 'GET' && req.method !== 'HEAD') return res.sendStatus(405);
+        return published(req, res, next);
+      }
+      if (host !== appHost) return res.sendStatus(421);
+      if (/^\/reader\/(?:index\.html)?\?site=[0-9a-f]{24}$/.test(req.originalUrl)) {
+        return res.redirect(307, publicOrigin + req.originalUrl);
+      }
+      next();
+    });
+  }
 
   api.use((request, response, next) => {
     response.set('Cache-Control', 'no-store');
@@ -68,82 +111,89 @@ export function createApp({ collections, sessionStore, sessionSecret, origin, pr
     next();
   });
   api.get('/health', (_request, response) => response.json({ status: 'ok' }));
-  api.get('/sites/:siteId', publicSite(vaults));
-  api.get('/sites/:siteId/media/:fileId', publishedMedia(vaults, storage));
+  api.get('/ready', async (_req, res) => {
+    try {
+      await users.findOne({}, { projection: { _id: 1 }, timeoutMS: 2000 });
+      res.json({ status: 'ready' });
+    } catch { res.status(503).json({ status: 'unavailable' }); }
+  });
+  if (!publicOrigin) api.use(anonymous);
   api.use(session({
     name: cookieName,
     secret: sessionSecret,
     store: sessionStore,
     resave: false,
+    rolling: true,
     saveUninitialized: false,
     cookie: { ...cookie, maxAge: SESSION_LIFETIME * 1000 },
   }));
 
   const smallBody = express.json({ limit: '16kb' });
   api.use('/auth', smallBody);
-  api.post('/auth/register', authLimit, async (request, response) => {
-    const input = credentials.safeParse(request.body);
-    if (!input.success) {
-      response.status(400).json({ error: 'Enter a valid email and a password of 12–128 characters.' });
-      return;
-    }
-
-    const { email, password } = input.data;
-    const passwordHash = await hashPassword(password);
-    try {
-      const { insertedId } = await users.insertOne({ email, passwordHash });
-      await ensureWorkspace(insertedId);
-      await establishSession(request, insertedId);
-      response.status(201).json({ user: { email } });
-    } catch (error) {
-      if (!isDuplicateKey(error)) throw error;
-      response.status(409).json({ error: 'An account with this email already exists.' });
-    }
-  });
-
-  api.post('/auth/login', authLimit, async (request, response) => {
-    const input = credentials.safeParse(request.body);
-    if (!input.success) {
-      response.status(400).json({ error: 'Enter a valid email and a password of 12–128 characters.' });
-      return;
-    }
-
-    const user = await users.findOne({ email: input.data.email });
-    const valid = await validPassword(input.data.password, user?.passwordHash);
-    if (!user || !valid) {
-      response.status(401).json({ error: 'Email or password is incorrect.' });
-      return;
-    }
-
-    await ensureWorkspace(user._id);
-    await establishSession(request, user._id);
-    response.json({ user: { email: user.email } });
-  });
-
-  api.post('/auth/logout', (request, response, next) => {
+  const logout: RequestHandler = async (request, response, next) => {
+    const _id = objectId(request.session.userId);
+    const id = request.session.deviceId;
+    if (_id && id) await users.updateOne({ _id }, { $pull: { devices: { id } } });
     request.session.destroy((error) => {
       if (error) return next(error);
       response.clearCookie(cookieName, cookie);
       response.sendStatus(204);
     });
-  });
+  };
+  api.post('/auth/logout', logout);
+
+  // Compare the account generation on every private request. Revocation works
+  // across replicas even before MongoDB expires the old session documents.
+  async function currentUser(request: Request) {
+    const { userId, issuedAt, version, deviceId } = request.session;
+    const _id = objectId(userId);
+    if (!_id || !deviceId || !issuedAt || Date.now() - issuedAt >= absoluteLifetimeMs) return null;
+    const user = await users.findOne({ _id, 'devices.id': deviceId },
+      { projection: { email: 1, theme: 1, disabled: 1, sessionVersion: 1, 'devices.$': 1 } });
+    if (!user || user.disabled || (user.sessionVersion ?? 0) !== version) return null;
+    const device = user.devices?.[0];
+    if (!device || device.version !== version) return null;
+    if (Date.now() - +device.lastSeen >= 60000) {
+      await users.updateOne({ _id, 'devices.id': deviceId }, { $currentDate: { 'devices.$.lastSeen': true } });
+    }
+    return user;
+  }
 
   api.get('/auth/me', async (request, response) => {
-    const id = objectId(request.session.userId);
-    const user = id ? await users.findOne({ _id: id }, { projection: { email: 1 } }) : null;
-    response.json({ user: user ? { email: user.email } : null });
+    const user = await currentUser(request);
+    response.json({ user: user ? { email: user.email, theme: user.theme } : null, registrationOpen, publicOrigin, ...(sendMail && { mail: true }) });
   });
 
-  const workspaceRoutes = Router();
-  workspaceRoutes.use((request, response, next) => {
-    const ownerId = objectId(request.session.userId);
-    if (!ownerId) {
+  const requireAccount: RequestHandler = async (request, response, next) => {
+    const user = await currentUser(request);
+    if (!user) {
       response.status(401).json({ error: 'Sign in to access your workspaces.' });
       return;
     }
-    response.locals.ownerId = ownerId;
+    response.locals.ownerId = user._id;
     next();
+  };
+  api.use('/auth', accountSecurity({ collections, sessionSecret, origin, production, sendMail, mfaKey, registrationOpen, requireAccount, ensureWorkspace }));
+  api.post('/auth/logout-all', requireAccount, async (_request, response, next) => {
+    await users.updateOne({ _id: response.locals.ownerId }, { $inc: { sessionVersion: 1 }, $set: { devices: [] } });
+    next();
+  }, logout);
+
+  api.patch('/auth/appearance', requireAccount, async (request, response) => {
+    const input = appearance.safeParse(request.body);
+    if (!input.success) return response.status(400).json({ error: 'Choose system, light or dark appearance.' });
+    await users.updateOne({ _id: response.locals.ownerId }, { $set: input.data });
+    response.sendStatus(204);
   });
+
+  const workspaceRoutes = Router();
+  workspaceRoutes.use(requireAccount);
+  const expensive = sharedLimit(collections, sessionSecret, 'creation', 250, 'account');
+  const changes = sharedLimit(collections, sessionSecret, 'changes', 1800, 'account');
+  api.use('/shared-canvases', requireAccount, (req, res, next) =>
+    req.method === 'GET' ? next() : changes(req, res, next), sharedCanvas(collections));
+  workspaceRoutes.use((req, res, next) => ['PUT','PATCH','DELETE'].includes(req.method) ? changes(req, res, next) : next());
+  workspaceRoutes.use((req, res, next) => req.method === 'POST' ? expensive(req, res, next) : next());
 
   workspaceRoutes.get('/', async (_request, response) => {
     const items = await workspaces.find({ ownerId: response.locals.ownerId }).sort({ nameKey: 1 }).toArray();
@@ -182,7 +232,7 @@ export function createApp({ collections, sessionStore, sessionSecret, origin, pr
     next();
   });
 
-  workspaceRoutes.use('/:workspaceId/vaults', vaultRouter(vaults, storage));
+  workspaceRoutes.use('/:workspaceId/vaults', vaultRouter(collections, storage, { scan, production, accountMediaBytes }));
   const releaseRoutes = Router();
   releaseRoutes.use(smallBody);
   releaseRoutes.get('/', async (_request, response) => {
@@ -219,7 +269,6 @@ export function createApp({ collections, sessionStore, sessionSecret, origin, pr
   app.use(API_PATH, api);
 
   if (production) {
-    const web = fileURLToPath(new URL('../../web/dist/', import.meta.url));
     app.use(express.static(web, { dotfiles: 'deny' }));
   }
 
@@ -229,7 +278,8 @@ export function createApp({ collections, sessionStore, sessionSecret, origin, pr
       response.status(error.status).json({ error: error.status === 413 ? 'The request exceeds the size limit.' : 'Invalid JSON payload.' });
       return;
     }
-    console.error(error);
+    // Database and parser errors may include private input or connection details.
+    console.error('API request failed', { method: _request.method, route: _request.route?.path ?? 'unknown' });
     response.status(500).json({ error: 'The server could not complete the request.' });
   };
   app.use(handleError);

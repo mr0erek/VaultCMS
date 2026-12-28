@@ -10,12 +10,30 @@ __pycache__/
 
 .vault-review/
 
-# Generated desktop reader. Rebuild with npm run studio.
-vault/.obsidian/plugins/vault-site-settings/engine/
-vault/.obsidian/plugins/vault-site-settings/data.json
+# Personal profiles and release outputs. Clean inputs live in template/obsidian.
+/vault/.obsidian/
+/Vault-Site-Studio.zip
+/Obsidian-Vault-Template.zip
+
+# Local session exports, including exports inside a vault or subfolder.
+session-*.md
+session-*.json
+session-*.jsonl
+session-*.txt
+.opencode/sessions/
+.opencode/session/
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+*.log
+test-results/
+playwright-report/
 
 # Optional MERN dashboard and API.
 /apps/*/dist/
-/apps/*/.env
-/apps/*/.env.local
+/apps/web/public/reader/
 /vault-release.json

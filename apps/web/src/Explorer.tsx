@@ -1,7 +1,7 @@
 import { useState, type DragEvent, type PointerEvent } from 'react';
 import { CalendarDays, ChevronDown, ChevronRight, FilePlus2, FileText, Folder, FolderOpen, Network, Paperclip, Search, Trash2 } from 'lucide-react';
 import type { Note } from './api';
-import { metadata, type Connections } from './knowledge';
+import { metadata, noteFilter, type Connections } from './knowledge';
 
 interface Tree { folders: Map<string, Tree>; files: Note[] }
 const branch = (): Tree => ({ folders: new Map(), files: [] });
@@ -20,19 +20,18 @@ function treeFor(notes: Note[]) {
 }
 
 interface ExplorerProps {
+  links: Connections; favorites: Set<string>; saved: () => void; resources: () => void;
   notes: Note[]; active?: string; locked: boolean; query: string; trashCount: number;
   search: (query: string) => void; open: (id: string) => void; move: (note: Note, path: string) => void;
   create: () => void; daily: () => void; graph: () => void; trash: () => void;
   media: () => void;
 }
 
-export function Explorer({ notes, active, locked, query, trashCount, search, open, move, create, daily, graph, trash, media }: ExplorerProps) {
+export function Explorer({ notes, active, locked, query, trashCount, search, open, move, create, daily, graph, trash, media, saved, resources, links, favorites }: ExplorerProps) {
   const [closed, setClosed] = useState(new Set<string>());
   const [target, setTarget] = useState<string>();
   const term = query.trim().toLowerCase();
-  const filtered = notes.filter((note) => !term || (term.startsWith('#')
-    ? metadata(note).tags.some((tag) => tag.toLowerCase().startsWith(term.slice(1)))
-    : `${note.path}\n${note.text}`.toLowerCase().includes(term))).sort((a, b) => a.path.localeCompare(b.path));
+  const filtered = notes.filter(noteFilter(term, links, favorites)).sort((a, b) => a.path.localeCompare(b.path));
 
   function dropZone(folder: string) {
     return {
@@ -88,13 +87,15 @@ export function Explorer({ notes, active, locked, query, trashCount, search, ope
       <h2>Explorer</h2>
       <button className="icon" aria-label="New note" title="New note" disabled={locked} onClick={create}><FilePlus2 /></button>
     </div>
-    <label className="search"><Search /><input aria-label="Search notes" placeholder="Search or #tag" value={query} onChange={(e) => search(e.target.value)} /></label>
+    <label className="search"><Search /><input aria-label="Search notes" maxLength={240} placeholder="Search or #tag" value={query} onChange={(e) => search(e.target.value)} /></label>
+    <button className="plain saved-tools" disabled={locked} onClick={saved}>Searches &amp; bookmarks</button>
     <nav aria-label="Vault files">{render(treeFor(filtered))}
       {!filtered.length && <small>{query ? 'No matching notes' : 'No notes yet'}</small>}
     </nav>
     <div className="utilities">
       <button className="plain" disabled={locked} onClick={daily}><CalendarDays /> Daily note</button>
       <button className="plain" disabled={locked} onClick={media}><Paperclip /> Media library</button>
+      <button className="plain" disabled={locked} onClick={resources}><Folder /> Canvas &amp; Bases</button>
       <button className="plain" disabled={locked || !notes.length} onClick={graph}><Network /> Graph view</button>
       <button className="plain" disabled={locked} onClick={trash}><Trash2 /> Trash ({trashCount})</button>
     </div>

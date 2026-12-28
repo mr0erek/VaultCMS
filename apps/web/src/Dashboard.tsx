@@ -1,15 +1,22 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { ArrowUpRight, BookOpen, Boxes, Globe, History, LockKeyhole, LogOut, Plus, Upload, X } from 'lucide-react';
-import { ApiError, errorMessage, formatBytes, request, siteLink, uploadFile, vaultsPath, type NoteFile, type User, type VaultItem, type Workspace } from './api';
+import { ArrowUpRight, BookOpen, Boxes, ChevronDown, Clock3, FilePenLine, Globe, History, House, LogOut, Menu, Monitor, Moon, PanelLeft, Paperclip, Plus, RefreshCw, Search, Star, Sun, Trash2, Upload, X } from 'lucide-react';
+import { ApiError, errorMessage, formatBytes, request, uploadFile, vaultsPath, type NoteFile, type Theme, type User, type Workspace } from './api';
 import { Brand } from './App';
+import { Security } from './Security';
+import { SharedBoards } from './SharedBoards';
 import { mediaExtensions, readNotes } from './files';
 import { ReleaseHistory } from './ReleaseHistory';
+import { Overview, WorkspaceSearch, type Item } from './Overview';
 
 type Dialog = 'workspace' | 'vault' | 'import';
-type Item = VaultItem & { count: number; mediaBytes: number };
+const sections = [
+  ['home', 'Home', House], ['vaults', 'My vaults', Boxes], ['recent', 'Recent', Clock3],
+  ['favorites', 'Favorites', Star], ['unpublished', 'Unpublished', FilePenLine], ['media', 'Media', Paperclip],
+  ['websites', 'Websites', Globe], ['releases', 'Imported releases', History], ['trash', 'Trash', Trash2],
+] as const;
 
 function CreateDialog({ mode, close, create }: {
-  mode: Dialog; close: () => void; create: (name: string, notes: NoteFile[]) => Promise<{ route: string; endpoint: string } | undefined>;
+  mode: Dialog; close: () => void; create: (name: string, notes: NoteFile[], resources: NoteFile[]) => Promise<{ route: string; endpoint: string } | undefined>;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
   const [busy, setBusy] = useState(false);
@@ -44,7 +51,7 @@ function CreateDialog({ mode, close, create }: {
     setBusy(true);
     setError('');
     try {
-      const vault = await create(String(data.get('name')), files?.notes ?? []);
+      const vault = await create(String(data.get('name')), files?.notes ?? [], files?.resources ?? []);
       if (!vault) return;
       const media = files?.media ?? [];
       let revision = 1;
@@ -75,17 +82,17 @@ function CreateDialog({ mode, close, create }: {
     <form onSubmit={submit}>
       <label>{mode === 'workspace' ? 'Workspace' : 'Vault'} name<input name="name" autoFocus required maxLength={80} /></label>
       {mode === 'import' && <>
-        <p>Import UTF-8 Markdown, up to 300 notes / 2 MiB. Hidden and underscore-prefixed paths and plugins are skipped.</p>
+        <p>Import up to 300 Markdown notes (2 MiB) and 50 Canvas or Base files (512 KiB). Hidden and underscore-prefixed paths and plugins are skipped.</p>
         <label className="check"><input type="checkbox" checked={includeMedia} disabled={busy}
           onChange={(e) => { setIncludeMedia(e.target.checked); setFiles(undefined); setError(''); }} />
           Include supported media in the private library</label>
         {includeMedia && <small>Choose files with unique names. Attachments are collected under Media/ on export.</small>}
         <div className="actions">
-          <label className="btn secondary">Files or ZIP<input className="file-picker" type="file" multiple accept={`.md,.markdown,.zip${includeMedia ? ',' + mediaExtensions : ''}`} disabled={busy} onChange={(e) => select(e.target)} /></label>
+          <label className="btn secondary">Files or ZIP<input className="file-picker" type="file" multiple accept={`.md,.markdown,.canvas,.base,.zip${includeMedia ? ',' + mediaExtensions : ''}`} disabled={busy} onChange={(e) => select(e.target)} /></label>
           <label className="btn secondary">Choose folder<input className="file-picker" type="file" multiple {...{ webkitdirectory: '' }} disabled={busy} onChange={(e) => select(e.target)} /></label>
         </div>
-        {files && <details open><summary>{files.notes.length} notes selected · {files.media.length} media · {files.skipped} skipped</summary>
-          <ul className="file-list">{files.notes.map(({ path }) => <li key={path}>{path}</li>)}
+        {files && <details open><summary>{files.notes.length} notes selected · {files.media.length} media · {files.skipped} skipped · {files.resources.length} Canvas/Base</summary>
+          <ul className="file-list">{[...files.notes, ...files.resources].map(({ path }) => <li key={path}>{path}</li>)}
             {files.media.map((file) => <li key={file.name}>{file.name} · {formatBytes(file.size)}</li>)}</ul>
         </details>}
         {progress && <small role="status">{progress}</small>}
@@ -97,17 +104,54 @@ function CreateDialog({ mode, close, create }: {
   </dialog>;
 }
 
-export function Dashboard({ user, initialWorkspace, onSessionEnd }: {
-  user: User; initialWorkspace?: string; onSessionEnd: () => void;
+export function Dashboard({ user, initialWorkspace, section, onSessionEnd, onTheme }: {
+  user: User; initialWorkspace?: string; section?: string; onSessionEnd: () => void; onTheme: (theme: Theme) => void;
 }) {
   const [workspaces, setWorkspaces] = useState<Workspace[]>();
-  const [selected, setSelected] = useState(initialWorkspace);
   const [items, setItems] = useState<Item[]>();
   const [error, setError] = useState('');
   const [mode, setMode] = useState<Dialog>();
-  const [history, setHistory] = useState(false);
-  const workspace = workspaces?.find((item) => item.id === selected) ?? workspaces?.[0];
+  const [collapsed, setCollapsed] = useState(false);
+  const [mobileMenu, setMobileMenu] = useState(false);
+  const [refresh, setRefresh] = useState(0);
+  const [refreshing, setRefreshing] = useState(false);
+  const menuButton = useRef<HTMLButtonElement>(null);
+  const closeButton = useRef<HTMLButtonElement>(null);
+  const overviewRequest = useRef<AbortController | undefined>(undefined);
+  const [search, setSearch] = useState(false);
+  const [security, setSecurity] = useState(false);
+  const [boards, setBoards] = useState(false);
+  const [savingTheme, setSavingTheme] = useState(false);
+  const [view, label, Icon] = sections.find(([name]) => name === section) ?? sections[0];
+  const workspace = workspaces?.find((item) => item.id === initialWorkspace) ?? workspaces?.[0];
   const id = workspace?.id;
+  const theme = user.theme ?? 'system';
+  const Appearance = theme === 'system' ? Monitor : theme === 'light' ? Sun : Moon;
+  const home = `#/dashboard/${id}`;
+  useEffect(() => {
+    if (!mobileMenu) return;
+    closeButton.current?.focus();
+    const desktop = matchMedia('(min-width: 851px)');
+    const close = () => setMobileMenu(false);
+    desktop.addEventListener('change', close);
+    return () => {
+      desktop.removeEventListener('change', close);
+      menuButton.current?.focus();
+    };
+  }, [mobileMenu]);
+  useEffect(() => {
+    function shortcut(event: KeyboardEvent) {
+      if (document.querySelector('dialog[open]')) return;
+      if (event.key === 'Escape') setMobileMenu(false);
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
+        event.preventDefault();
+        if (items) setSearch(true);
+      }
+    }
+    window.addEventListener('keydown', shortcut);
+    return () => window.removeEventListener('keydown', shortcut);
+  }, [items]);
+  useEffect(() => { setMobileMenu(false); window.scrollTo(0, 0); }, [view]);
   useEffect(() => {
     const controller = new AbortController();
     request<{ workspaces: Workspace[] }>('/workspaces', { signal: controller.signal })
@@ -120,71 +164,139 @@ export function Dashboard({ user, initialWorkspace, onSessionEnd }: {
   }, [onSessionEnd]);
   useEffect(() => {
     if (!id) return;
-    const controller = new AbortController();
-    setItems(undefined);
-    request<{ vaults: Item[] }>(vaultsPath(id), { signal: controller.signal })
-      .then(({ vaults }) => setItems(vaults)).catch((cause) => {
+    async function load(workspaceId: string) {
+      overviewRequest.current?.abort();
+      const controller = new AbortController();
+      overviewRequest.current = controller;
+      setRefreshing(true);
+      try {
+        const data = await request<{ vaults: Item[] }>(`${vaultsPath(workspaceId)}?overview=1`, { signal: controller.signal });
+        if (!controller.signal.aborted) setItems(data.vaults);
+      } catch (cause) {
         if (controller.signal.aborted) return;
         if (cause instanceof ApiError && cause.status === 401) onSessionEnd();
         else setError(errorMessage(cause));
-      });
-    return () => controller.abort();
-  }, [id, onSessionEnd]);
+      } finally {
+        if (!controller.signal.aborted) setRefreshing(false);
+      }
+    }
+    const visible = () => { if (!document.hidden) void load(id); };
+    void load(id);
+    document.addEventListener('visibilitychange', visible);
+    return () => {
+      overviewRequest.current?.abort();
+      document.removeEventListener('visibilitychange', visible);
+    };
+  }, [id, onSessionEnd, refresh]);
 
-  async function create(name: string, notes: NoteFile[]) {
+  async function create(name: string, notes: NoteFile[], resources: NoteFile[]) {
     if (mode === 'workspace') {
       const { workspace } = await request<{ workspace: Workspace }>('/workspaces', { method: 'POST', body: JSON.stringify({ name }) });
-      setWorkspaces((current) => [...(current ?? []), workspace]);
-      setSelected(workspace.id);
+      location.hash = `/dashboard/${workspace.id}`;
       setMode(undefined);
     } else if (id) {
-      const vault = await request<{ id: string }>(vaultsPath(id), { method: 'POST', body: JSON.stringify({ name, notes }) });
+      const vault = await request<{ id: string }>(vaultsPath(id), { method: 'POST', body: JSON.stringify({ name, notes, resources }) });
       return { route: `/vault/${id}/${vault.id}`, endpoint: `${vaultsPath(id)}/${vault.id}` };
     }
   }
 
-  return <div className="dashboard">
-    <aside className="sidebar">
-      <Brand />
-      {workspace && <label>Workspace<select value={workspace.id} onChange={(event) => setSelected(event.target.value)}>
-        {workspaces?.map((item) => <option value={item.id} key={item.id}>{item.name}</option>)}
-      </select></label>}
-      <button className="plain" onClick={() => setMode('workspace')}><Plus /> New workspace</button>
-      <nav>
-        <button aria-pressed={!history} onClick={() => setHistory(false)}><Boxes /> My vaults</button>
-        <button aria-pressed={history} onClick={() => setHistory(true)}><History /> Imported releases</button>
-      </nav>
-      <div className="identity"><span>{user.email}</span><button aria-label="Sign out" className="icon" onClick={async () => {
-        try { await request('/auth/logout', { method: 'POST' }); onSessionEnd(); }
-        catch (cause) { setError(errorMessage(cause)); }
-      }}><LogOut /></button></div>
+  async function signOut(everywhere: boolean) {
+    if (everywhere && !confirm('Sign out on all devices, including this one? Save any open notes first.')) return;
+    try {
+      await request(everywhere ? '/auth/logout-all' : '/auth/logout', { method: 'POST' });
+      onSessionEnd();
+    } catch (cause) {
+      if (cause instanceof ApiError && cause.status === 401) onSessionEnd();
+      else setError(errorMessage(cause));
+    }
+  }
+
+  async function saveTheme(theme: Theme) {
+    setSavingTheme(true);
+    try {
+      await request('/auth/appearance', { method: 'PATCH', body: JSON.stringify({ theme }) });
+      onTheme(theme);
+    } catch (cause) {
+      if (cause instanceof ApiError && cause.status === 401) onSessionEnd();
+      else setError(errorMessage(cause));
+    } finally { setSavingTheme(false); }
+  }
+
+  function favorite(vaultId: string, noteId: string, active: boolean) {
+    overviewRequest.current?.abort();
+    setRefreshing(false);
+    setItems((current) => current?.map((item) => {
+      if (item.id !== vaultId) return item;
+      const ids = (item.favoriteIds ?? []).filter((id) => id !== noteId);
+      return { ...item, favoriteIds: active ? [...ids, noteId] : ids };
+    }));
+  }
+
+  return <div className={`dashboard${collapsed ? ' compact' : ''}${mobileMenu ? ' menu-open' : ''}`}>
+    <aside className="sidebar" id="sidebar">
+      <div className="row"><Brand /><button ref={closeButton} className="icon mobile-menu" aria-label="Close navigation" onClick={() => setMobileMenu(false)}><X /></button></div>
+      {workspace && <div className="switch-space">
+        <label>Workspace<select value={workspace.id} onChange={(event) => { location.hash = `/dashboard/${event.target.value}`; }}>
+          {workspaces?.map((item) => <option value={item.id} key={item.id}>{item.name}</option>)}
+        </select></label>
+        <button className="icon" title="New workspace" aria-label="New workspace" onClick={() => setMode('workspace')}><Plus /></button>
+      </div>}
+      {id && <nav aria-label="Workspace navigation">
+        {sections.map(([key, title, Glyph]) => <button key={key} aria-current={view === key ? 'page' : undefined}
+          onClick={() => { setMobileMenu(false); location.hash = `${home}/${key}`; }}>
+          <Glyph />{title}
+          {key === 'favorites' && !!items && <span>{items.reduce((n, v) => n + v.notes.filter((note) => v.favoriteIds?.includes(note.id)).length, 0)}</span>}
+        </button>)}
+      </nav>}
+      <div className="space-info"><BookOpen />{items?.length ?? 0} vaults · {formatBytes(items?.reduce((sum, v) => sum + v.mediaBytes, 0) ?? 0)} media</div>
     </aside>
-    <main className="collection">
+    <div className="desk" inert={mobileMenu}>
+      <header className="desk-bar">
+        <button className="icon desktop-menu" aria-label="Toggle navigation" aria-expanded={!collapsed} aria-controls="sidebar" onClick={() => setCollapsed(!collapsed)}><PanelLeft /></button>
+        <button ref={menuButton} className="icon mobile-menu" aria-label="Open navigation" aria-expanded={mobileMenu} aria-controls="sidebar" onClick={() => setMobileMenu(!mobileMenu)}><Menu /></button>
+        <span className="crumb"><Icon />{label}</span>
+        <button className="plain find" aria-label="Search workspace" disabled={!items} onClick={() => setSearch(true)}>
+          <Search /><span>Search workspace</span><kbd>Ctrl K</kbd>
+        </button>
+        {view !== 'releases' && <button className="icon reload" aria-label="Refresh overview" title="Refresh overview"
+          disabled={refreshing || !id} onClick={() => { setError(''); setRefresh((n) => n + 1); }}><RefreshCw /></button>}
+        <label className="appearance" title={`Appearance: ${theme}`}><Appearance />
+          <select aria-label="Appearance" disabled={savingTheme} value={theme} onChange={(event) => saveTheme(event.target.value as Theme)}>
+            <option value="system">System</option><option value="light">Light</option><option value="dark">Dark</option>
+          </select>
+        </label>
+        <details className="identity" onBlur={(event) => {
+          if (!event.currentTarget.contains(event.relatedTarget)) event.currentTarget.open = false;
+        }} onKeyDown={(event) => { if (event.key === 'Escape') event.currentTarget.open = false; }}>
+          <summary aria-label="Account menu"><b>{user.email.slice(0, 2).toUpperCase()}</b><ChevronDown /></summary>
+          <div><strong>{user.email}</strong>
+            <button className="plain" onClick={() => setSecurity(true)}>Account security</button>
+            <button className="plain" onClick={() => setBoards(true)}>Shared canvases</button>
+            <button className="plain" onClick={() => signOut(false)}><LogOut /> Sign out</button>
+            <button className="plain" onClick={() => signOut(true)}>Sign out everywhere</button>
+          </div>
+        </details>
+      </header>
+      <main className="collection">
       {error && <p className="error" role="alert">{error} <button onClick={() => location.reload()}>Retry</button></p>}
       {!workspaces && !error && <p role="status">Loading workspaces…</p>}
       {workspaces && !workspace && <button onClick={() => setMode('workspace')}>Create workspace</button>}
-      {workspace && (history ? <ReleaseHistory key={workspace.id} workspace={workspace} onSessionEnd={onSessionEnd} /> : <>
-        <p className="eyebrow">{workspace.name} / Workspace</p>
-        <div className="row">
-          <h1>My vaults</h1>
+      {workspace && (view === 'releases' ? <ReleaseHistory key={workspace.id} workspace={workspace} onSessionEnd={onSessionEnd} /> : <>
+        <div className="row heading">
+          <div><p className="eyebrow">{workspace.name} / Workspace</p><h1>{view === 'home' ? 'Workspace overview' : label}</h1></div>
           <div className="actions">
             <button className="secondary" onClick={() => setMode('import')}><Upload /> Import vault</button>
             <button onClick={() => setMode('vault')}><Plus /> Create vault</button>
           </div>
         </div>
-        {items && <p>{items.length} vaults &nbsp; / &nbsp; {items.reduce((sum, item) => sum + item.count, 0)} notes &nbsp; / &nbsp; {items.filter((item) => item.publishedAt).length} sites live &nbsp; / &nbsp; {formatBytes(items.reduce((sum, item) => sum + item.mediaBytes, 0))} media</p>}
         {!items && !error && <p role="status">Loading vaults…</p>}
-        {items?.length === 0 && <div className="empty"><BookOpen size={36} /><h2>A space for your notes</h2>
-          <p>Start a new vault or bring your Markdown files from Obsidian.</p></div>}
-        <div className="cards">{items?.map((item) => <article className="panel card" key={item.id}>
-          <div className="row"><span className="badge"><BookOpen /></span>
-            {item.publishedAt ? <a href={siteLink(item.id)} target="_blank" rel="noopener"><Globe /> View site</a> : <small><LockKeyhole /> Private</small>}</div>
-          <h2>{item.name}</h2>
-          <p>{item.count} notes · {formatBytes(item.mediaBytes)} media<br />Updated {new Date(item.updatedAt).toLocaleDateString()}</p>
-          <a href={`#/vault/${workspace.id}/${item.id}`}>Open vault <ArrowUpRight /></a>
-        </article>)}</div>
+        {items && <Overview items={items} workspace={workspace.id} view={view} favorite={favorite} />}
       </>)}
-    </main>
+      </main>
+    </div>
+    {search && workspace && items && <WorkspaceSearch items={items} workspace={workspace.id} close={() => setSearch(false)} />}
     {mode && <CreateDialog mode={mode} close={() => setMode(undefined)} create={create} />}
+    {security && <Security close={() => setSecurity(false)} />}
+    {boards && <SharedBoards close={() => setBoards(false)} />}
   </div>;
 }

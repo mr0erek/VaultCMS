@@ -1,7 +1,18 @@
-# [CheckOut VaultCMS MERN dashboard](./apps/) (beta)
+# VaultCMS Cloud (restricted beta)
 
-The optional React workspace lets you write Markdown in the browser, import notes from Obsidian, and publish selected notes through Site Studio. The Express API stores private vaults and published snapshots in MongoDB. Each account can own several workspaces, each with multiple vaults.
+Write Markdown in the browser, import Obsidian vaults and publish selected notes and media through Site Studio. Each account can own several workspaces. The Express API stores private vaults and published snapshots in MongoDB.
 
+On **Home**, jump back into recent notes, star favorites, check which sites are live or open a vault’s graph and media library. Use **Ctrl/Cmd + K** to search the workspace. The dashboard and editor follow your system appearance or your saved light or dark theme.
+
+**Site Studio** uses the `vol1` Knowledge Explorer v3.1 reader for both signed-in previews and published websites. Review the selection at desktop, tablet or phone widths, check unresolved links and unused files, then publish. The reader includes search, graph filters, bookmarks, code and diff views, and support for selected Canvas and Base files. [Cloud publishing and import limits](./apps/README.md#knowledge-explorer).
+
+In the private editor, use the Markdown toolbar or type `/` on a new line. Save searches, bookmark notes, compare revisions and author Canvas lessons and Base views. In Site Studio you can inspect exactly what will be public and review previous deployments before republishing.
+
+Open **Canvas** from the vault toolbar to arrange Markdown, file and link cards, connect them with arrows and edit groups on a zoomable board. Canvas and Base files autosave with history and trash. [Share a single Canvas](./apps/README.md#share-a-canvas) with another signed-in editor while keeping linked files and publishing controls private.
+
+See the [cloud setup and verification guide](./apps/README.md). Production registration defaults to closed. Configure SMTP for verified signup and recovery, a persistent MFA key for authenticator enrollment, ClamAV for production uploads and a separate publishing hostname for public sites. Keep beta deployments access-controlled until staging and recovery drills pass.
+
+For the desktop workflow, see [Vault Site Studio](STUDIO.md). Run `npm run studio` to generate the local plugin. Tests and releases use `template/obsidian/` instead of your personal Obsidian settings. The full template ZIP includes editable notes, including drafts in ordinary folders. Only package a clean demo checkout.
 
 ---
 <!--

@@ -587,6 +587,9 @@ h1,h2,h3,h4{font-family:var(--font-heading,system-ui,sans-serif)}
 .vault-search-filters{display:flex;flex-wrap:wrap;gap:6px;margin:12px 0}
 .vault-search-filters .btn{min-height:32px;font-size:.8rem}
 .vault-search-filters .btn[aria-pressed="true"]{color:var(--accent);border-color:var(--accent);background:var(--hover)}
+.vault-query-help{margin:0 0 10px;color:var(--soft);font-size:.85rem}
+.vault-query-help summary{cursor:pointer;color:var(--accent);width:fit-content}
+.vault-query-help code{color:var(--text);overflow-wrap:anywhere}
 .dialog-body .vault-search-status{font-size:.8rem;margin:0}
 .vault-search-results{list-style:none;padding:2px;margin:7px 0 0;max-height:48dvh}
 .vault-search-results .result>svg{flex:none}

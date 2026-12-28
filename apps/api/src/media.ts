@@ -1,7 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import { pipeline } from 'node:stream/promises';
-import express, { Router, type Request, type RequestHandler, type Response } from 'express';
-import { fileTypeFromBuffer } from 'file-type';
+import { Router, type Request, type RequestHandler, type Response } from 'express';
+import { fileTypeFromFile } from 'file-type';
+import { stageUpload, trackObject, type Collections, type UploadOptions } from './uploads.js';
 import type { Collection, WithId } from 'mongodb';
 import { z } from 'zod';
 import { objectId } from './auth.js';
@@ -80,22 +81,26 @@ export function publishedMedia(vaults: Collection<Vault>, storage: Storage): Req
   };
 }
 
-export function mediaRouter(vaults: Collection<Vault>, storage: Storage) {
+export function mediaRouter(db: Collections, storage: Storage, options: UploadOptions) {
+  const { vaults } = db;
   const router = Router({ mergeParams: true });
   router.use(async (request, response, next) => {
     const _id = objectId(String(request.params.id));
     const vault = _id && await vaults.findOne({ _id, workspaceId: response.locals.workspaceId },
-      { projection: { workspaceId: 1, media: 1, revision: 1, 'live.media': 1 } });
+      { projection: { workspaceId: 1, media: 1, revision: 1, 'live.media': 1, 'settings.design': 1 } });
     if (!vault) return response.status(404).json({ error: 'Vault not found.' });
     response.locals.vault = vault;
     next();
   });
   router.get('/:fileId', (request, response) => sendFile(request, response, response.locals.vault, storage));
 
-  router.post('/', express.raw({ type: 'application/octet-stream', limit: fileLimit, inflate: false }), async (request, response) => {
+  router.post('/', async (request, response) => {
     const vault: WithId<Vault> = response.locals.vault;
     const input = upload.safeParse(request.query);
-    if (!input.success || !Buffer.isBuffer(request.body) || !request.body.length) {
+    const size = Number(request.get('content-length'));
+    if (size > fileLimit) return response.status(413).json({ error: 'Choose a file under 25 MiB.' });
+    if (!input.success || !request.is('application/octet-stream') || request.get('content-encoding') ||
+      !Number.isSafeInteger(size) || size <= 0) {
       return response.status(400).json({ error: 'Choose a nonempty file with a plain filename.' });
     }
     const { name, revision } = input.data;
@@ -104,34 +109,42 @@ export function mediaRouter(vaults: Collection<Vault>, storage: Storage) {
     if (existing.some((item) => item.name.normalize().toLowerCase() === name.normalize().toLowerCase())) {
       return response.status(409).json({ error: `${name} already exists. Rename the file before uploading.` });
     }
-    const size = request.body.length;
     if (existing.length >= countLimit || existing.reduce((sum, item) => sum + item.size, size) > vaultLimit) {
       return response.status(413).json({ error: 'Vault attachment limit reached (200 files / 250 MiB).' });
     }
     const mime = supported.get(name.split('.').at(-1)!.toLowerCase());
-    const detected = mime && await fileTypeFromBuffer(request.body).catch(() => undefined);
-    const detectedMime = detected && (detected.ext === 'm4a' ? 'audio/mp4' : detected.mime);
-    if (!mime || detectedMime !== mime) {
-      return response.status(415).json({ error: 'Unsupported media or file contents do not match the extension.' });
-    }
+    if (!mime) return response.status(415).json({ error: 'Unsupported media.' });
     const backend = storage.r2 ? 'r2' : 'local';
     const store = storage[backend];
     if (!store) return response.status(503).json({ error: unavailable });
     const file = { id: randomUUID(), name, size, mime, backend } satisfies StoredMedia;
     const key = keyFor(vault, file.id);
-    try {
-      await store.put(key, request.body, mime);
-    } catch {
-      return response.status(503).json({ error: unavailable });
-    }
-    const result = await vaults.updateOne({ _id: vault._id, workspaceId: vault.workspaceId, revision }, {
-      $push: { media: file }, $inc: { revision: 1 }, $set: { updatedAt: new Date(), previewed: false },
+    const outcome = await stageUpload(db, options, request, response.locals.ownerId, size, async (source, stillActive) => {
+      const detected = await fileTypeFromFile(source).catch(() => undefined);
+      if (!detected || (detected.ext === 'm4a' ? 'audio/mp4' : detected.mime) !== mime) {
+        return { status: 415, body: { error: 'Unsupported media or file contents do not match the extension.' } };
+      }
+      if (options.scan) {
+        const clean = await options.scan(source).catch(() => undefined);
+        if (clean === undefined) return { status: 503, body: { error: 'Upload scanner unavailable. Retry later.' } };
+        if (!clean) return { status: 422, body: { error: 'File rejected by the upload scanner.' } };
+      }
+      const done = await trackObject(db, vault._id, file.id, backend);
+      try { await store.put(key, source, mime, size); }
+      catch { return { status: 503, body: { error: unavailable } }; }
+      if (!await stillActive()) return { status: 401, body: { error: 'Upload session expired.' } };
+      const result = await vaults.updateOne({ _id: vault._id, workspaceId: vault.workspaceId, revision }, {
+        $push: { media: file }, $inc: { revision: 1 }, $set: { updatedAt: new Date(), previewed: false },
+      });
+      if (!result.matchedCount) {
+        await store.remove(key).then(done).catch(() => console.error('Media cleanup queued.'));
+        return { status: 409, body: { error: conflict } };
+      }
+      await done();
+      return { status: 201, body: { file: describe(file), revision: revision + 1 } };
     });
-    if (!result.matchedCount) {
-      await store.remove(key);
-      return response.status(409).json({ error: conflict });
-    }
-    return response.status(201).json({ file: describe(file), revision: revision + 1 });
+    if (outcome.status === 429) response.set('Retry-After', '5');
+    return response.status(outcome.status).json(outcome.body);
   });
 
   router.delete('/:fileId', async (request, response) => {
@@ -146,15 +159,21 @@ export function mediaRouter(vaults: Collection<Vault>, storage: Storage) {
     if (!store) return response.status(503).json({ error: unavailable });
     const revision = Number(request.query.revision);
     if (revision !== vault.revision) return response.status(409).json({ error: conflict });
+    const done = await trackObject(db, vault._id, id, file.backend);
     const result = await vaults.updateOne({ _id: vault._id, workspaceId: vault.workspaceId, revision }, {
       $pull: { media: { id }, 'settings.mediaIds': id },
+      $unset: {
+        ...(vault.settings?.design?.coverId === id && { 'settings.design.coverId': '' as const }),
+        ...(vault.settings?.design?.logoId === id && { 'settings.design.logoId': '' as const }),
+      },
       $inc: { revision: 1 }, $set: { updatedAt: new Date(), previewed: false },
     });
     if (!result.matchedCount) return response.status(409).json({ error: conflict });
     try {
       await store.remove(keyFor(vault, id));
+      await done();
     } catch {
-      console.error('Could not remove unreferenced media object:', keyFor(vault, id));
+      console.error('Media cleanup queued.');
     }
     return response.json({ revision: revision + 1 });
   });

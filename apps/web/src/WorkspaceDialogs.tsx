@@ -1,53 +1,9 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { ArrowRight, Check, RotateCcw, X } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { Check, RotateCcw } from 'lucide-react';
 import { errorMessage, request, type Note, type Revision, type TrashedNote } from './api';
 import { today } from './knowledge';
 import { noteName } from './Reader';
-
-export function Modal({ title, wide, busy, close, children }: {
-  title: string; wide?: boolean; busy: boolean; close: () => void; children: ReactNode;
-}) {
-  const ref = useRef<HTMLDialogElement>(null);
-  useEffect(() => {
-    const dialog = ref.current!;
-    dialog.showModal();
-    dialog.querySelector('input')?.focus();
-    return () => dialog.close();
-  }, []);
-  return <dialog className={wide ? 'wide' : ''} aria-label={title} ref={ref}
-    onCancel={(e) => { e.preventDefault(); if (!busy) close(); }}>
-    <div className="row"><h2>{title}</h2><button className="icon" aria-label="Close" disabled={busy} onClick={close}><X /></button></div>
-    {children}
-  </dialog>;
-}
-
-export type Command = { label: string; run: () => void; shortcut?: string };
-export function Picker({ items, label }: { items: Command[]; label: string }) {
-  const [query, setQuery] = useState('');
-  const [index, setIndex] = useState(0);
-  const matches = items.filter((item) => item.label.toLowerCase().includes(query.trim().toLowerCase()));
-  const active = useRef<HTMLButtonElement>(null);
-  useEffect(() => { active.current?.scrollIntoView({ block: 'nearest' }); }, [index, query]);
-  return <>
-    <input aria-label={label} placeholder={label} value={query} onChange={(e) => { setIndex(0); setQuery(e.target.value); }}
-      onKeyDown={(e) => {
-        if (!matches.length) return;
-        if (e.key === 'Enter') {
-          e.preventDefault();
-          matches[index]?.run();
-        }
-        if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
-          e.preventDefault();
-          setIndex((index + (e.key === 'ArrowUp' ? -1 : 1) + matches.length) % matches.length);
-        }
-      }} />
-    <div className="choices">
-      {matches.map((item, i) => <button key={item.label} className="plain" ref={index === i ? active : null}
-        aria-pressed={index === i} onClick={item.run}>{item.label}{item.shortcut ? <kbd>{item.shortcut}</kbd> : <ArrowRight />}</button>)}
-      {!matches.length && <p>No results</p>}
-    </div>
-  </>;
-}
+import { diffLines } from 'diff';
 
 export function PathForm({ existing, templates, busy, submit }: {
   existing?: string; templates: Note[]; busy: boolean; submit: (path: string, text: string) => void;
@@ -57,13 +13,16 @@ export function PathForm({ existing, templates, busy, submit }: {
     const fields = new FormData(event.currentTarget);
     const value = String(fields.get('path')).trim();
     const template = templates.find((note) => note.id === fields.get('template'));
-    const text = (template?.text ?? '').replaceAll('{{date}}', today()).replaceAll('{{title}}', () => noteName(value));
+    const writeup = '---\nwriteup: Guide\ndate: {{date}}\ndraft: true\n---\n# {{title}}\n\n## Overview\n\n## Steps\n\n## Evidence\n\n## Takeaways\n';
+    const source = fields.get('template') === 'writeup' ? writeup : template?.text ?? '';
+    const text = source.replaceAll('{{date}}', today()).replaceAll('{{title}}', () => noteName(value));
     if (value) submit(/\.(md|markdown)$/i.test(value) ? value : `${value}.md`, text);
   }}>
     <label>Note path<input name="path" placeholder="Journal/Today.md" defaultValue={existing} required pattern=".*\S.*" maxLength={240} /></label>
     <small>Use / to create folders. Markdown extension is optional.</small>
     {!existing && <>
       <label>Template<select name="template"><option value="">Blank note</option>
+        <option value="writeup">Write-up (draft)</option>
         {templates.map((note) => <option key={note.id} value={note.id}>{note.path}</option>)}</select></label>
       <small>Save a note under Templates/ to reuse it. Use {'{{title}}'} and {'{{date}}'} as placeholders.</small>
     </>}
@@ -98,6 +57,7 @@ export function History({ endpoint, note, busy, restore }: {
 }) {
   const [entries, setEntries] = useState<Revision[]>();
   const [index, setIndex] = useState(0);
+  const [compare, setCompare] = useState(false);
   const [error, setError] = useState('');
   useEffect(() => {
     const controller = new AbortController();
@@ -110,11 +70,16 @@ export function History({ endpoint, note, busy, restore }: {
   if (!entries) return <p role="status">{error || 'Loading revisions…'}</p>;
   const entry = entries[index];
   if (!entry) return <p>No previous saves yet.</p>;
+  const changes = compare && diffLines(entry.text, note.text, { timeout: 120, maxEditLength: 1500 });
   return <div className="history">
     <label>Previous save<select value={index} onChange={(event) => setIndex(Number(event.target.value))}>
       {entries.map((item, i) => <option value={i} key={item.revision}>#{item.revision} · {new Date(item.savedAt).toLocaleString()} · {item.path}</option>)}
     </select></label>
-    <pre>{entry.text || '(empty note)'}</pre>
+    <label className="check"><input type="checkbox" checked={compare} onChange={event => setCompare(event.target.checked)} /> Compare with current text</label>
+    {!compare ? <pre>{entry.text || '(empty note)'}</pre> : changes ?
+      <pre className="revision-diff">{changes.map((change, i) => <span key={i} className={change.added ? 'added' : change.removed ? 'removed' : ''}>
+        {change.value.replace(/^(.+)/gm, `${change.added ? '+' : change.removed ? '-' : ' '} $1`)}</span>)}</pre>
+      : <p>Too many differences to compare safely. View the previous text instead.</p>}
     <small>Restore the text at {note.path}. The current version will stay in history.</small>
     <button disabled={busy || entry.text === note.text} onClick={() => restore(entry.text)}><RotateCcw /> Restore text</button>
   </div>;

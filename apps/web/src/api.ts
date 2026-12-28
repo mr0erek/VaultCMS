@@ -1,7 +1,9 @@
 import type { ReleaseManifest } from '../../release-manifest.mjs';
 
+export type Theme = 'system' | 'light' | 'dark';
 export interface User {
   email: string;
+  theme?: Theme;
 }
 
 export interface Workspace {
@@ -18,13 +20,30 @@ export interface StorageInfo {
   vaultLimit: number;
   countLimit: number;
 }
+export interface Design {
+  headline?: string; intro?: string; cover?: boolean; folders?: boolean; tags?: boolean;
+  graph?: boolean; about?: boolean; walkthrough?: boolean; metadata?: boolean;
+  homeNote?: string; diffNote?: string; font?: string; size?: number; accent?: string;
+  coverId?: string; logoId?: string;
+  lessons?: boolean; name?: string; role?: string; bio?: string; description?: string; footer?: string;
+  palette?: Record<string, string>; sections?: string[]; navigation?: string[];
+}
+export const themes = {
+  dusk: 'Alpine dusk', daylight: 'Daylight', midnight: 'Midnight Cyan', paper: 'Paper', forest: 'Forest',
+  'noir-dark': 'Terminal Noir Dark', 'noir-light': 'Terminal Noir Light', synthwave: 'Synthwave',
+  contrast: 'High Contrast', system: 'System',
+};
 export interface Site {
   title: string;
-  theme: 'midnight' | 'paper' | 'forest';
+  theme: keyof typeof themes;
+  design?: Design;
   notes: Note[];
   media?: Media[];
+  resources?: NoteFile[];
 }
-export interface StudioSettings extends Pick<Site, 'theme' | 'title'> { included: string[]; mediaIds?: string[] }
+export interface StudioSettings extends Pick<Site, 'theme' | 'title' | 'design'> {
+  included: string[]; mediaIds?: string[]; resourcePaths?: string[];
+}
 export interface VaultItem {
   id: string;
   name: string;
@@ -34,7 +53,12 @@ export interface VaultItem {
 }
 export interface TrashedNote { id: string; path: string; savedAt: string }
 export interface Revision extends Note { savedAt: string; revision: number }
+export type SavedItem = { kind: 'search'; name: string; query: string } | { kind: 'collection'; name: string; ids: string[] };
+export interface Library { version: number; entries: SavedItem[] }
 export interface Vault extends VaultItem {
+  library: Library;
+  favoriteIds?: string[];
+  resources?: NoteFile[];
   notes: Note[]; settings: StudioSettings; trash: TrashedNote[];
   media: Media[]; storage: StorageInfo;
 }
@@ -42,8 +66,12 @@ export function vaultsPath(workspace: string) {
   return `/workspaces/${workspace}/vaults`;
 }
 
+let siteOrigin = location.origin;
+export function setSiteOrigin(origin?: string) {
+  siteOrigin = origin ?? location.origin;
+}
 export function siteLink(id: string) {
-  return `${location.origin}${location.pathname}#/site/${id}`;
+  return `${siteOrigin}/reader/index.html?site=${id}`;
 }
 
 export interface Release extends Pick<ReleaseManifest, 'counts' | 'fingerprint'> {

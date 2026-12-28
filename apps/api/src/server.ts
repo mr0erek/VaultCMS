@@ -5,6 +5,8 @@ import { createApp, SESSION_LIFETIME } from './app.js';
 import { readConfig } from './config.js';
 import { openCollections } from './db.js';
 import { configureStorage } from './storage.js';
+import { mailer } from './mail.js';
+import { retryRemovals } from './uploads.js';
 
 try {
   const config = readConfig(process.env);
@@ -23,7 +25,8 @@ try {
       dbName: config.database,
       ttl: SESSION_LIFETIME,
     });
-    const app = createApp({ ...config, collections, sessionStore, storage: configureStorage(config) });
+    const storage = configureStorage(config);
+    const app = createApp({ ...config, collections, sessionStore, storage, sendMail: mailer(config.smtp) });
     const server = app.listen(config.port, config.host);
     await new Promise<void>((resolve, reject) => {
       server.once('listening', resolve);
@@ -31,7 +34,10 @@ try {
     });
     console.log(`VaultCMS API listening on ${config.host}:${config.port}`);
 
-    const stop = () => server.close(() => void client.close());
+    const timer = setInterval(() => {
+      void retryRemovals(collections, storage).catch(() => console.error('Media reconciliation unavailable.'));
+    }, 60000).unref();
+    const stop = () => { clearInterval(timer); server.close(() => void client.close()); };
     process.once('SIGINT', stop);
     process.once('SIGTERM', stop);
   } catch (error) {

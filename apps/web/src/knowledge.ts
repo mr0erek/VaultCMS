@@ -76,6 +76,33 @@ export function connections(notes: Note[]) {
 
 export type Connections = ReturnType<typeof connections>;
 
+// Both the explorer and graph evaluate predicates against the whole private
+// vault. Filtering a neighbor out never turns a connected note into an orphan.
+export function noteFilter(query: string, links: Connections, favorites: Set<string>) {
+  const terms = query.toLowerCase().match(/(?:[^\s"]+|"[^"]*")+/g) ?? [];
+  return (note: Note) => terms.every(raw => {
+    const negate = raw.startsWith('-') && raw.length > 1;
+    const term = raw.slice(negate ? 1 : 0).replaceAll('"', '');
+    const edges = links.get(note.id)!;
+    const match = () => {
+      if (term === 'is:orphan') return !edges.incoming.size && !edges.outgoing.size;
+      if (term === 'is:favorite') return favorites.has(note.id);
+      if (term === 'is:linked') return !!(edges.incoming.size || edges.outgoing.size);
+      if (term.startsWith('path:')) return note.path.toLowerCase().includes(term.slice(5));
+      if (term.startsWith('tag:') || term.startsWith('#')) {
+        const tag = term.replace(/^(?:tag:|#)/, '');
+        return metadata(note).tags.some(name => name.toLowerCase().startsWith(tag));
+      }
+      if (term.startsWith('property:')) {
+        const [key, value] = term.slice(9).split('=', 2);
+        return metadata(note).properties.some(([k, v]) => k.toLowerCase() === key && (!value || v.toLowerCase().includes(value)));
+      }
+      return note.path.toLowerCase().includes(term) || note.text.toLowerCase().includes(term);
+    };
+    return match() !== negate;
+  });
+}
+
 export function today() {
   const now = new Date();
   return [now.getFullYear(), String(now.getMonth() + 1).padStart(2, '0'), String(now.getDate()).padStart(2, '0')].join('-');

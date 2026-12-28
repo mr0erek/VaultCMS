@@ -1,18 +1,26 @@
 {
   "name": "vaultcms-apps",
   "private": true,
-  "workspaces": ["api", "web"],
-  "engines": { "node": ">=22.13.0" },
+  "workspaces": [
+    "api",
+    "web"
+  ],
+  "engines": {
+    "node": ">=22.13.0"
+  },
   "scripts": {
     "dev": "node dev.mjs",
     "build": "npm run build --workspaces",
     "start": "npm run start -w @vaultcms/api",
-    "test": "npm run test -w @vaultcms/api"
+    "typecheck": "tsc -p api --noEmit && tsc -p web --noEmit",
+    "test": "npm run test -w @vaultcms/api",
+    "test:integration": "node --test --test-concurrency=1 api/test/*.test.mjs test/browser.test.mjs"
   },
   "dependencies": {
     "zod": "^4.1.0"
   },
   "devDependencies": {
-    "concurrently": "^9.2.1"
+    "concurrently": "^9.2.1",
+    "playwright": "1.66.1"
   }
 }

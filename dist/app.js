@@ -476,7 +476,7 @@ function aboutPage() {
 }
 
 function noteTargets(note) {
-  if (!noteEdges.has(note.id)) noteEdges.set(note.id,renderMarkdown(note.body,state.notes,note,{graphOnly:true}).targets);
+  if (!noteEdges.has(note.id)) noteEdges.set(note.id,renderMarkdown(note.body,state.notes,note,{graphOnly:true,metadataOnly:true}).targets);
   return noteEdges.get(note.id);
 }
 

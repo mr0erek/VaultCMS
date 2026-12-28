@@ -38,6 +38,25 @@ export function graphIndex(notes, targets, relations=[]) {
   return {nodes,edges};
 }
 
+// Degree filters use the entire listed graph. Hiding a folder must not create orphans.
+export function filterConnections(notes,{nodes,edges},filter='') {
+  const degree={
+    orphan:node=>!node.neighbors.size,
+    linked:node=>node.neighbors.size>0,
+    incoming:node=>!node.incoming.size,
+    outgoing:node=>!node.outgoing.size
+  };
+  if(Object.hasOwn(degree,filter)) notes=notes.filter(note=>degree[filter](nodes.get(note.id)));
+  const visible=new Set(notes.map(note=>note.id));
+  const byType=Object.hasOwn(relationLabels,filter);
+  const shown=edges.filter(edge=>visible.has(edge.source)&&visible.has(edge.target)&&(!byType||edge.type===filter));
+  if(byType) {
+    const endpoints=new Set(shown.flatMap(edge=>[edge.source,edge.target]));
+    notes=notes.filter(note=>endpoints.has(note.id));
+  }
+  return {notes,edges:shown};
+}
+
 export function neighborhood(nodes, root, depth) {
   const visited = new Set([root]);
   let frontier = [root];
@@ -104,14 +123,18 @@ export function mountGraph(container,notes,targets,focusId,{relations=[],learnin
     <label class="graph-search">${icon('search',16)}<input class="field" type="search" placeholder="Find a note" aria-label="Filter graph notes"></label>
     <label><span>Folder</span><select class="field" data-filter="folder">${option('','All folders')}${folders.map(folder=>option(folder)).join('')}</select></label>
     <label><span>Tag</span><select class="field" data-filter="tag">${option('','All tags')}${tags.map(tag=>option(tag)).join('')}</select></label>
+    <label><span>Connections</span><select class="field" data-filter="connections">
+      ${option('','All notes')}${option('linked','Connected only')}${option('orphan','Orphans only')}
+      ${option('incoming','No incoming links')}${option('outgoing','No outgoing links')}
+      <optgroup label="Relationship">${Object.entries(relationLabels).map(([key,label])=>option(key,label)).join('')}</optgroup>
+    </select></label>
     <label class="graph-depth" hidden><span>Depth</span><select class="field" data-filter="depth">${[1,2,3].map(num=>option(String(num),`${num} ${num===1?'hop':'hops'}`)).join('')}</select></label>
     <details class="graph-options"><summary class="btn">Display</summary><div class="graph-option-panel">
-      <label><input type="checkbox" data-filter="orphans" checked> Show unlinked notes</label>
       <label><input type="checkbox" data-filter="labels" checked> Show note labels</label>
       <label><span>Link spacing</span><input type="range" min="85" max="235" value="150" data-filter="spacing"></label>
       <label><span>Node repulsion</span><input type="range" min="100" max="1000" step="50" value="450" data-filter="repulsion"></label>
     </div></details>
-    <button type="button" class="btn ghost" data-graph-action="global" hidden>Show full graph</button>
+    <button type="button" class="btn ghost" data-graph-action="global" hidden>Reset filters</button>
   </div>
   <div class="graph-layout">
     <div class="graph-stage" tabindex="0" aria-label="Visual note graph">
@@ -160,7 +183,7 @@ export function mountGraph(container,notes,targets,focusId,{relations=[],learnin
   function drawCamera() {
     world.setAttribute('transform',`translate(${camera.x} ${camera.y}) scale(${camera.zoom})`);
     stage.querySelector('.zoom-label').textContent = `${Math.round(camera.zoom*100)}%`;
-    const showTopics=!learning&&!root&&!fields.folder.value&&!fields.tag.value&&!input.value&&camera.zoom<.72&&layout.length>12&&overviewLabels.length>1;
+    const showTopics=!learning&&!root&&!fields.folder.value&&!fields.tag.value&&!fields.connections.value&&!input.value&&camera.zoom<.72&&layout.length>12&&overviewLabels.length>1;
     stage.classList.toggle('graph-topic-overview',showTopics);
     stage.classList.toggle('graph-close-up',camera.zoom>=1.18);
     if(!cameraTarget&&!pointer?.moved&&!pinch) placeLabels();
@@ -404,11 +427,13 @@ export function mountGraph(container,notes,targets,focusId,{relations=[],learnin
     hovered='';
     const terms=input.value.toLowerCase().trim().split(/\s+/).filter(Boolean);
     const local=root ? neighborhood(nodes,root,+fields.depth.value) : null;
-    const filtered=course?course.steps.map(id=>nodes.get(id).note):notes.filter(note=>(!local||local.has(note.id))
+    const candidates=course?course.steps.map(id=>nodes.get(id).note):notes.filter(note=>(!local||local.has(note.id))
       &&(!fields.folder.value||note.folder===fields.folder.value)
       &&(!fields.tag.value||note.tags.includes(fields.tag.value))
-      &&(fields.orphans.checked||nodes.get(note.id).neighbors.size)
       &&terms.every(term=>normalized.get(note.id).includes(term.replace(/^#/,''))));
+    const {notes:filtered,edges:shownEdges}=course
+      ? {notes:candidates,edges:edges.filter(edge=>edge.type==='prerequisite'&&courseIds.has(edge.source)&&courseIds.has(edge.target))}
+      : filterConnections(candidates,{nodes,edges},fields.connections.value);
     const requiresLayout=reflow||filtered.some(note=>!Number.isFinite(positions.get(note.id)?.x));
     const visible=new Set(filtered.map(note=>note.id));
     if (!visible.has(selected)) selected=filtered[0]?.id;
@@ -418,8 +443,6 @@ export function mountGraph(container,notes,targets,focusId,{relations=[],learnin
       positions.set(note.id,node);
       return node;
     });
-    const shownEdges=edges.filter(edge=>visible.has(edge.source)&&visible.has(edge.target)&&
-      (!learning||(edge.type==='prerequisite'&&courseIds.has(edge.source)&&courseIds.has(edge.target))));
     if(connection!==null&&!shownEdges.some(e=>e.id===connection)) connection=null;
     const counts=new Map();
     const edgePair=edge=>pair(...[edge.source,edge.target].sort());
@@ -484,8 +507,11 @@ export function mountGraph(container,notes,targets,focusId,{relations=[],learnin
     highlight();
     showNote();
     fields.depth.closest('label').hidden=!root||learning;
-    container.querySelector('[data-graph-action=global]').hidden=!root||learning;
-    container.querySelector('[data-graph-scope]').textContent=learning?'Prerequisite order':root?`Near ${noteDisplayTitle(nodes.get(root).note)}`:'Full vault';
+    const filtering=!!(terms.length||fields.tag.value||fields.folder.value||fields.connections.value);
+    const reset=container.querySelector('[data-graph-action=global]');
+    reset.hidden=learning||(!root&&!filtering);
+    reset.textContent=root?'Show full graph':'Reset filters';
+    container.querySelector('[data-graph-scope]').textContent=learning?'Prerequisite order':root?`Near ${noteDisplayTitle(nodes.get(root).note)}`:filtering?'Filtered graph':'Full vault';
     container.querySelector('.graph-empty').hidden=!!layout.length;
     status.textContent=`${layout.length} of ${notes.length} ${notes.length===1?'note':'notes'} · ${links.length} ${links.length===1?'connection':'connections'}`;
   }
@@ -525,7 +551,7 @@ export function mountGraph(container,notes,targets,focusId,{relations=[],learnin
     input.value='';
     fields.folder.value='';
     fields.tag.value='';
-    if(id&&!nodes.get(id).neighbors.size) fields.orphans.checked=true;
+    fields.connections.value='';
     history.replaceState(history.state,'',graphHref(root));
     rebuild({animate:true});
   }
@@ -556,7 +582,7 @@ export function mountGraph(container,notes,targets,focusId,{relations=[],learnin
       if (name==='spacing') simulation.force('links').distance(+field.value);
       if (name==='repulsion') simulation.force('charge').strength(-field.value);
       rebuild({animate:name==='depth',reflow:name==='spacing'||name==='repulsion',
-        preserve:name==='folder'||name==='tag'||name==='orphans'});
+        preserve:name==='folder'||name==='tag'});
     });
   }
   on(svg,'pointerover',event=>{

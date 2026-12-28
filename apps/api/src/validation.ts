@@ -10,6 +10,8 @@ export const workspaceInput = z.strictObject({
   name: z.string().trim().min(1).max(80),
 });
 
+export const appearance = z.strictObject({ theme: z.enum(['system', 'light', 'dark']) });
+
 export const releaseInput = z.strictObject({
   label: z.string().trim().min(1).max(80),
   manifest: releaseManifest,
