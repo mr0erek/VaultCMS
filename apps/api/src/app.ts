@@ -3,12 +3,13 @@ import session, { type Store } from 'express-session';
 import helmet from 'helmet';
 import type { ObjectId, WithId } from 'mongodb';
 import { fileURLToPath } from 'node:url';
+import { readFile } from 'node:fs/promises';
 import { objectId } from './auth.js';
 import { accountSecurity, sharedLimit } from './security.js';
 import type { SendMail } from './mail.js';
 import { isDuplicateKey, type openCollections, type Release } from './db.js';
 import { appearance, releaseInput, workspaceInput } from './validation.js';
-import { publicSite, vaultRouter } from './vaults.js';
+import { publicSite, siteSlug, vaultRouter } from './vaults.js';
 import { publishedMedia } from './media.js';
 import { scanFile, type Scan } from './uploads.js';
 import { sharedCanvas } from './canvas.js';
@@ -63,26 +64,75 @@ export function createApp({
   if (proxyHops) app.set('trust proxy', proxyHops);
   // Only the reader has click-to-load video embeds and GitHub cards.
   const security = { strictTransportSecurity: production };
-  const workspaceHeaders = helmet(security);
+  const workspaceHeaders = helmet({ ...security, contentSecurityPolicy: {
+    directives: { imgSrc: ["'self'", 'data:', 'blob:'] },
+  } });
   const readerHeaders = helmet({ ...security, contentSecurityPolicy: { directives: {
     connectSrc: ["'self'", 'https://api.github.com'],
     frameSrc: ["'self'", 'https://www.youtube-nocookie.com', 'https://player.bilibili.com'],
   } } });
   app.use((request, response, next) => {
-    const headers = request.path.startsWith('/reader/') ? readerHeaders : workspaceHeaders;
+    const headers = /^\/(reader|s)\//.test(request.path) ? readerHeaders : workspaceHeaders;
     headers(request, response, next);
   });
 
   const api = Router();
   const cookie = { path: API_PATH, httpOnly: true, sameSite: 'lax' as const, secure: production };
   const web = fileURLToPath(new URL('../../web/dist/', import.meta.url));
+  const readerHtml=production ? web+'reader/index.html' : new URL('../../web/public/reader/index.html',import.meta.url);
+  const cleanPaths=['/s/:slug','/s/:slug/n/:note'];
+  const sitemapPath='/s/:slug/sitemap.xml';
+  const escape=(s:string)=>s.replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;');
+  const sitemap:RequestHandler=async (req,res)=>{
+    res.set('Cache-Control','no-store');
+    const slug=siteSlug.safeParse(req.params.slug);
+    if(!slug.success) return res.sendStatus(404);
+    const row=await vaults.findOne({publicSlug:slug.data,'live.design.discovery':'sitemap'},
+      {projection:{'live.notes.id':1,'live.notes.unlisted':1}});
+    if(!row?.live) return res.sendStatus(404);
+    const base=`${publicOrigin ?? origin}/s/${slug.data}`;
+    const urls=[base,...row.live.notes.filter(n=>!n.unlisted).map(n=>`${base}/n/${n.id}`)];
+    res.type('application/xml').send(`<?xml version="1.0" encoding="UTF-8"?>
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+${urls.map(url=>`  <url><loc>${escape(url)}</loc></url>`).join('\n')}
+</urlset>`);
+  };
+  const cleanSite:RequestHandler=async (req,res)=>{
+    res.set('Cache-Control','no-store');
+    const value=siteSlug.safeParse(req.params.slug);
+    const note=req.params.note;
+    if (note && (typeof note!=='string' || !/^[a-f0-9-]{36}$/.test(note))) return res.sendStatus(404);
+    const row=value.success && await vaults.findOne({publicSlug:value.data,'live.title':{$exists:true}},
+      {projection:{'live.title':1,'live.design.description':1,'live.design.discovery':1,'live.design.language':1,
+        ...(note && {'live.notes.id':1,'live.notes.path':1,'live.notes.unlisted':1})}});
+    if (!row || !row.live || !value.success) return res.status(404).type('text').send('This site is not published.');
+    const page=note ? row.live.notes.find(n=>n.id===note) : undefined;
+    if (note && !page) return res.sendStatus(404);
+    if (page?.unlisted || row.live.design?.discovery==='noindex') res.set('X-Robots-Tag','noindex');
+    const html=await readFile(readerHtml,'utf8');
+    const address=`${publicOrigin ?? origin}/s/${value.data}${page?'/n/'+page.id:''}`;
+    const title=escape(page?`${page.path.split('/').pop()!.replace(/\.(md|markdown)$/i,'')} · ${row.live.title}`:row.live.title);
+    const description=escape(row.live.design?.description || row.live.title);
+    res.type('html').send(html.replaceAll('="./','="/reader/')
+      .replace('<html lang="en">',()=>`<html lang="${escape(row.live!.design?.language || 'en')}">`)
+      .replace('<title>VaultCMS</title>',()=>`<title>${title}</title>
+  <meta name="vault-site" content="${row._id.toHexString()}">
+  <link rel="canonical" href="${address}">
+  <meta property="og:url" content="${address}">
+  <meta property="og:title" content="${title}">
+  <meta property="og:description" content="${description}">`)
+      .replace('<meta name="description" content="">',()=>`<meta name="description" content="${description}">`));
+  };
   const anonymous = Router();
+  anonymous.use('/sites',(_req,res,next)=>{res.set('X-Robots-Tag','noindex');next();});
   anonymous.get('/sites/:siteId', publicSite(vaults));
   anonymous.get('/sites/:siteId/media/:fileId', publishedMedia(vaults, storage));
   if (publicOrigin) {
     const appHost = new URL(origin).host;
     const publicHost = new URL(publicOrigin).host;
     const published = Router();
+    published.get(sitemapPath,sitemap);
+    published.get(cleanPaths,cleanSite);
     published.use(API_PATH, anonymous);
     published.use('/reader', express.static(fileURLToPath(new URL('../../web/dist/reader/', import.meta.url)), { dotfiles: 'deny' }));
     published.use((_req, res) => res.sendStatus(404));
@@ -95,11 +145,15 @@ export function createApp({
         return published(req, res, next);
       }
       if (host !== appHost) return res.sendStatus(421);
+      if (/^\/s\/[a-z0-9-]+(?:\/n\/[a-f0-9-]{36}|\/sitemap\.xml)?\/?$/.test(req.path)) return res.redirect(307,publicOrigin+req.path);
       if (/^\/reader\/(?:index\.html)?\?site=[0-9a-f]{24}$/.test(req.originalUrl)) {
         return res.redirect(307, publicOrigin + req.originalUrl);
       }
       next();
     });
+  } else {
+    app.get(sitemapPath,sitemap);
+    app.get(cleanPaths,cleanSite);
   }
 
   api.use((request, response, next) => {

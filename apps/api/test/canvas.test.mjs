@@ -2,6 +2,48 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import test from 'node:test';
 import { fixture, hasDatabase } from './fixture.mjs';
+import { tsImport } from 'tsx/esm/api';
+
+test('design templates, practice solutions and reviewed AI changes preserve Canvas content', async () => {
+  const load=path=>tsImport(`../../web/src/design/${path}.ts`,import.meta.url);
+  const { append, checked, layout, reference, graph, proposal, analysis }=await load('model');
+  const { TEMPLATES }=await load('upstream/templates');
+  const { BRIEFS }=await load('upstream/briefs');
+  const { evaluateChecks }=await load('upstream/brief-checks');
+  const { toDesign }=await load('upstream/ai-format');
+  const card={id:'note',x:0,y:0,width:200,height:90,type:'text',text:'**Keep**',plugin:{foo:'private'},lessonTitle:'Intro'};
+  const board={nodes:[card],edges:[],extra:'keep'};
+  assert.equal(TEMPLATES.length,9);
+  for (const template of TEMPLATES) {
+    const next=checked(layout(append(board,template),'LR'));
+    assert.equal(next.nodes.length,template.nodes.length+1);
+    assert.equal(next.edges.length,template.edges.length);
+    assert.equal(next.extra,'keep');
+    assert.deepEqual(next.nodes[0].plugin,card.plugin);
+    const {nodes,edges}=graph(next);
+    const architecture=toDesign(nodes,edges);
+    assert.doesNotMatch(JSON.stringify(architecture),/private|Keep/);
+    const reviewed=proposal(next,JSON.stringify(architecture),'AI edits');
+    assert.deepEqual(reviewed.next.nodes[0],next.nodes[0]);
+    assert.equal(reviewed.next.edges.length,next.edges.length);
+  }
+  for (const brief of BRIEFS) {
+    const {nodes,edges}=graph(checked(append(board,reference(brief.reference))));
+    assert.ok(evaluateChecks(brief.checks,nodes,edges).every(c=>c.pass),brief.title);
+  }
+  const input=JSON.stringify({format:'sdc/design@1',nodes:[{id:'user',type:'client',label:'User'},
+    {id:'api',type:'service',label:'API',capacity:'100 req/s',instances:2}],
+    edges:[{from:'user',to:'api',protocol:'rest',latency:'42 ms',throughput:'300 req/s'}]});
+  const {next,diff}=proposal(board,input,'AI edits');
+  assert.equal(diff.addedNodes.length,2);
+  assert.equal(board.nodes.length,1);
+  assert.deepEqual(next.nodes[0],card);
+  const report=analysis(graph(next));
+  assert.match(report.metrics.get('api'),/150%.*42 ms/);
+  assert.ok(report.issues.some(issue=>issue.message.includes('over capacity')));
+  assert.throws(()=>proposal(board,'services: {}','Compose'));
+  assert.throws(()=>proposal(board,'{bad','AI edits'));
+});
 
 test('Canvas grants isolate files and revoke atomically; recovery never restores sharing', { skip: !hasDatabase }, async t => {
   const { origin, collections } = await fixture(t);

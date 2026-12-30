@@ -11,7 +11,7 @@ interface Props {
   busy: boolean;
   working: (value: boolean) => void;
   changed: (revision: number, files: Media[]) => void;
-  insert?: (file: Media) => void;
+  insert?: (file: Media, page?:number) => void;
 }
 
 export function MediaLibrary({ endpoint, vault, dropped, busy, working, changed, insert }: Props) {
@@ -97,7 +97,7 @@ export function MediaLibrary({ endpoint, vault, dropped, busy, working, changed,
     {disabled ? <p>Configure R2 on the API server to enable uploads.</p> :
       <label className={`drop-area ${dragging ? 'dragging' : ''}`}>
         <Upload /> Drop files or choose from device
-        <small>PNG, JPEG, GIF, WebP, PDF, MP3, WAV, M4A, MP4, WebM · {formatBytes(storage.fileLimit)} each</small>
+        <small>Samsung Notes (.sdocx), PNG, JPEG, GIF, WebP, PDF, MP3, WAV, M4A, MP4, WebM · {formatBytes(storage.fileLimit)} each</small>
         <input className="file-picker" aria-label="Upload media" type="file" multiple disabled={busy}
           accept={mediaExtensions}
           onChange={(event) => { void upload([...(event.target.files ?? [])]); event.target.value = ''; }} />
@@ -117,7 +117,8 @@ export function MediaLibrary({ endpoint, vault, dropped, busy, working, changed,
       </div>
       {active ? <div className="media-detail">
         <div className="row"><strong>{active.name}</strong><small>{formatBytes(active.size)}</small></div>
-        <MediaPreview key={active.id} file={active} endpoint={endpoint} />
+        <MediaPreview key={active.id} file={active} endpoint={endpoint} savePage={file=>void upload([file])}
+          insertPage={insert && !busy ? page=>insert(active,page) : undefined} />
         <div className="actions">
           {insert && <button disabled={busy} onClick={() => insert(active)}><Paperclip /> Insert into note</button>}
           <a href={mediaUrl(endpoint, active) + '?download=1'} download={active.name}><Download /> Download</a>

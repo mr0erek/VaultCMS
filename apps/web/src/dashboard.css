@@ -58,6 +58,11 @@
 .note-list > .row { padding: 1.3rem; }
 .note-list > p { padding: 0 1.3rem 1rem; }
 .note-row { padding: .85rem 1rem .85rem 1.3rem; border-top: 1px solid var(--line); }
+.note-row:is(:hover,:focus-within) { background: color-mix(in srgb, var(--raised) 65%, transparent) }
+.note-row:is(:hover,:focus-within) > a svg { color: var(--accent) }
+.dashboard .quick a { border-radius: .55rem; padding-inline: .65rem }
+.dashboard .heading h1 { text-wrap: balance }
+.dashboard .metrics a { background: linear-gradient(125deg,color-mix(in srgb, var(--tint) 24%,var(--surface)),var(--surface) 65%) }
 .note-row > a { color: inherit; min-width: 0; flex: 1; gap: .85rem; }
 .note-row > a:hover { color: var(--accent); text-decoration: none; }
 .note-row > a svg { color: var(--muted); width: 1.18rem; height: 1.18rem; }
@@ -91,8 +96,13 @@
 .first-vault p { max-width: 25rem; font-size: 1rem; }
 .mobile-menu { display: none; }
 @media (min-width: 851px) {
-  .dashboard.compact { grid-template-columns: minmax(0, 1fr); }
-  .compact .sidebar { display: none; }
+  .dashboard.compact { grid-template-columns: 0 minmax(0, 1fr); }
+  .compact .sidebar { visibility: hidden; opacity: 0; pointer-events: none }
+  .dashboard .sidebar { width: 238px; overflow-x: hidden }
+  @media (prefers-reduced-motion: no-preference) {
+    .dashboard { transition: grid-template-columns .21s ease }
+    .dashboard .sidebar { transition: opacity .14s, visibility .14s }
+  }
 }
 @media (max-width: 1100px) {
   .metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }

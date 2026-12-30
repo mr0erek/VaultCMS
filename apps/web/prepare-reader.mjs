@@ -9,6 +9,7 @@ const source = new URL('../../dist/', import.meta.url);
 const output = new URL('./public/reader/', import.meta.url);
 const manifest = JSON.parse(await readFile(new URL('../../studio/reader-files.json', import.meta.url), 'utf8'));
 const skip = new Set(['vault-recovery.js', 'vault-backup.js', 'vault-archive.js', 'obsidian-vaults.js', 'publication.js']);
+const scope = `(document.querySelector('meta[name="vault-site"]') ? '?site='+document.querySelector('meta[name="vault-site"]').content : location.search)`;
 const text = async (url) => (await readFile(url, 'utf8')).replaceAll('\r\n', '\n');
 async function emit(name, data) {
   const file = fileURLToPath(new URL(name, output));
@@ -22,6 +23,11 @@ function replace(content, pattern, replacement) {
 }
 
 await rm(output, { recursive: true, force: true });
+await emit('system-design-canvas-license.txt', await text(new URL('./src/design/upstream/LICENSE', import.meta.url)));
+// Worker-only dependencies are omitted by the main Vite license report.
+const workerPackages = ['@zip.js/zip.js', 'samsung-notes', 'perfect-freehand', 'pdfjs-dist'];
+await emit('worker-licenses.txt', (await Promise.all(workerPackages.map(async name =>
+  `${name}\n${await text(new URL(`../node_modules/${name}/LICENSE`,import.meta.url))}`))).join('\n\n'));
 for (const name of manifest) {
   if (skip.has(name)) continue;
   if (!/^(?:(?:assets|vendor)\/)?[\w.-]+\.(?:js|css|woff2|webp|svg|txt|md)$/.test(name) && name !== 'index.html') {
@@ -30,6 +36,7 @@ for (const name of manifest) {
   const url = new URL(name, source);
   if (name === 'index.html') {
     const html = (await text(url)).replace(/  <!-- studio-meta -->[\s\S]*?<!-- end-studio-meta -->\n/, '')
+      .replace('</head>', '  <link rel="stylesheet" href="./reading.css">\n</head>')
       .replace(/^  <link id="vault-hero"[^\n]*\n/m, '')
       .replace(/<title>.*?<\/title>/, '<title>VaultCMS</title>')
       .replace(/<meta name="description".*?>/, '<meta name="description" content="">')
@@ -48,8 +55,25 @@ for (const name of manifest) {
     app = replace(app, "recover:'Recover browser vaults'", '');
     app = replace(app, /    if \(page==='recover'\) \{[\s\S]*?\n    \}\n/, '');
     app = replace(app, "state.notes.find(n=>n.id==='code-changes')", "state.notes.find(n=>n.id===layout.diffNote)");
-    app = app.replaceAll("'vault-compact-nav'", "'vault-compact-nav:'+location.search");
-    await emit(name, `${app}\nreportPreview(state);\n`);
+    app = `import { currentFragment, readerPath } from './endpoint.js';\n`+app.replaceAll('location.hash','currentFragment()');
+    app = replace(app, "history.pushState({vaultEntry:entry},'',target)", "history.pushState({vaultEntry:entry},'',readerPath(target))");
+    app = replace(app, "history.replaceState(history.state,'',target)", "history.replaceState(history.state,'',readerPath(target))");
+    app = app.replaceAll("'vault-compact-nav'", "'vault-compact-nav:'+"+scope).replaceAll("'./assets/", "'/reader/assets/");
+    await emit(name, `${app}\nreportPreview(allContent);\n`);
+  } else if (name === 'site-profile.js') {
+    const profile=replace(await text(url),'export function projectImage(project) {',
+      `$&\n  if (project?.coverUrl) return publishedAssetUrl(project.coverUrl);`);
+    await emit(name,`import { publishedAssetUrl } from './endpoint.js';\n`+profile);
+  } else if (name === 'obsidian-diagrams.js') {
+    const engine=replace(await text(url),'flowchart:{padding:12,rankSpacing:38},',
+      '$&\n        sequence:{width:112,actorMargin:32,diagramMarginX:16,actorFontFamily:"system-ui, sans-serif",messageFontFamily:"system-ui, sans-serif"},');
+    await emit(name, `import { enhanceDiagram } from './diagram-tools.js';\n` +
+      replace(engine, "block.classList.add('diagram-drawn');", "$&\n        enhanceDiagram(block, variants);"));
+  } else if (name === 'files-workspace.js') {
+    let files = replace(await text(url), 'function mountPreview(root,entry,anchor)', 'function mountPreview(root,entry,anchor,files)');
+    files = replace(files, 'mountPreview(results,selected,anchor)', 'mountPreview(results,selected,anchor,files)');
+    files = replace(files, 'if(mediaTag&&size', `if(kind==='base') mountBase(body,item,files,anchor);\n  else if(mediaTag&&size`);
+    await emit(name, `import { mountBase } from './base-view.js';\n`+files);
   } else if (name === 'obsidian-media.js') {
     await emit(name, replace(await text(url), /export function publishedAssetUrl\(value\) \{[\s\S]*?\n\}/,
       `import { publishedAssetUrl } from './endpoint.js';\nexport { publishedAssetUrl };`));
@@ -69,13 +93,15 @@ for (const name of manifest) {
   } else if (name === 'legacy-namespace.js') {
     await emit(name, "export const legacyNamespace='obsidian-reader';\n");
   } else if (name === 'library.js' || name === 'reader-settings.js') {
-    await emit(name, replace(await text(url), /('(?:vault-bookmarks|portfolio-reader-preferences)-v1')/, "$1+':'+location.search"));
+    await emit(name, replace(await text(url), /('(?:vault-bookmarks|portfolio-reader-preferences)-v1')/, "$1+':'+"+scope));
   } else {
     await emit(name, await readFile(url));
   }
 }
 await emit('appearance-default.css', startupAppearanceCSS(cleanAppearance({ theme: 'dusk' })));
-for (const name of ['cloud.js', 'endpoint.js']) await emit(name, await text(new URL(`./reader/${name}`, import.meta.url)));
+await emit('reader-tags.js',await text(new URL('../reader-tags.mjs',import.meta.url)));
+for (const name of ['cloud.js', 'endpoint.js','base-view.js','diagram-tools.js']) await emit(name, await text(new URL(`./reader/${name}`, import.meta.url)));
+await emit('reading.css',await text(new URL('./reader/reading.css', import.meta.url))+'\n'+await text(new URL('./src/base-results.css', import.meta.url)));
 for (const name of ['graph-lessons', 'canvas-walkthrough']) {
   const module = await text(new URL(`../../scripts/${name}.mjs`, import.meta.url));
   await emit(`${name}.js`, module.replaceAll("from '../dist/", "from './"));

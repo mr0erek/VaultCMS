@@ -5,7 +5,8 @@ import { markdown } from '@codemirror/lang-markdown';
 import { ArrowLeft, Cloud, Command, Download, ExternalLink, FilePlus2, FileText, History as HistoryIcon, Maximize2, Minimize2, PanelLeft, PanelRight, PanelsTopLeft, Pencil, Search, Trash2, X } from 'lucide-react';
 import { ApiError, errorMessage, request, siteLink, vaultsPath, type Media, type Note, type Site, type StudioSettings, type TrashedNote, type Vault } from './api';
 import { Article, noteName } from './Reader';
-import { Deployments, privatePath, pruneDesign, SiteOptions, SitePreview } from './SiteStudio';
+import { privatePath, pruneDesign } from './SiteStudio';
+import Studio, { validStudio } from './Studio';
 import { downloadVault } from './files';
 import { Divider, Explorer, Inspector } from './Explorer';
 import { connections, today } from './knowledge';
@@ -15,6 +16,8 @@ import { MediaLibrary } from './MediaLibrary';
 import { Favorite } from './Favorite';
 import { Formatting, SavedItems, slashCommands } from './WritingTools';
 import { Workflow } from 'lucide-react';
+import { loadCanvas } from './useCanvasFiles';
+import { CanvasLoading } from './CanvasLoading';
 
 const Resources = lazy(() => import('./Resources'));
 const Graph = lazy(() => import('./Graph').then(({ Graph }) => ({ default: Graph })));
@@ -28,35 +31,42 @@ type Props = {
   id: string; workspaceId: string; dirty: RefObject<boolean>; onSessionEnd: () => void;
   theme: 'light' | 'dark'; target?: string;
 };
-type Change = { action: 'preview'; settings: StudioSettings } | { action: 'publish'; deployment?: number } | { action: 'unpublish' }
+type Change = { action: 'preview'|'saveStudio'; settings: StudioSettings } | { action: 'publish'; deployment?: number } | { action: 'unpublish' }
   | { action: 'reviewDeployment'; deployment: number }
   | { action: 'rename'; name: string }
   | { action: 'delete' | 'purge'; id: string } | { action: 'restore'; id: string; path: string }
   | { action: 'create'; note: { path: string; text: string } }
   | { action: 'edit'; id: string; note: { path: string; text: string } };
 interface Result {
-  revision: number; noteId?: string; preview?: Site; publishedAt?: string | null;
+  revision: number; noteId?: string; preview?: Site; publishedAt?: string | null; publicSlug?:string;
   restored?: Note; trash?: TrashedNote[];
 }
 const extensions = [markdown(), slashCommands, EditorView.lineWrapping, EditorView.contentAttributes.of({ 'aria-label': 'Markdown editor' })];
 
 export default function Workspace(props: Props) {
   const [vault, setVault] = useState<Vault>();
+  const [boards, setBoards] = useState<Awaited<ReturnType<typeof loadCanvas>>>();
+  const canvas = props.target === 'canvas';
   const [error, setError] = useState('');
   const endpoint = `${vaultsPath(props.workspaceId)}/${props.id}`;
   const { onSessionEnd } = props;
   useEffect(() => {
     const controller = new AbortController();
-    request<Vault>(endpoint, { signal: controller.signal }).then(setVault).catch((cause) => {
+    if (canvas) void import('./Resources').catch(()=>{ /* Suspense handles the module load. */ });
+    const signal = AbortSignal.any([controller.signal,AbortSignal.timeout(30000)]);
+    Promise.all([request<Vault>(endpoint, { signal }), canvas ? loadCanvas(`${endpoint}/canvas`,signal) : undefined])
+    .then(([data,files])=>{ if(!controller.signal.aborted) { setBoards(files); setVault(data); } }).catch((cause) => {
       if (controller.signal.aborted) return;
       if (cause instanceof ApiError && cause.status === 401) onSessionEnd();
-      else setError(errorMessage(cause));
+      else setError(cause instanceof DOMException && cause.name==='TimeoutError'?'The connection timed out.':errorMessage(cause));
     });
     return () => controller.abort();
-  }, [endpoint, onSessionEnd]);
-  if (!vault) return <main className="center"><a href="#/dashboard"><ArrowLeft /> My vaults</a><p>{error || 'Opening vault…'}</p></main>;
-  if (props.target === 'canvas') return <Suspense fallback={<p>Opening Canvas…</p>}>
-    <Resources endpoint={`${endpoint}/canvas`} dirty={props.dirty} vault={vault} home={`#/vault/${props.workspaceId}/${props.id}`} />
+  }, [endpoint, onSessionEnd,canvas]);
+  if (!vault && canvas && !error) return <CanvasLoading />;
+  if (!vault) return <main className="center"><a href="#/dashboard"><ArrowLeft /> My vaults</a><p>{error || 'Opening vault…'}</p>
+    {error && <button onClick={()=>location.reload()}>Retry</button>}</main>;
+  if (canvas) return <Suspense fallback={<CanvasLoading />}>
+    <Resources initial={boards} endpoint={`${endpoint}/canvas`} dirty={props.dirty} vault={vault} home={`#/vault/${props.workspaceId}/${props.id}`} />
   </Suspense>;
   return <Editor initial={vault} endpoint={endpoint} {...props} />;
 }
@@ -85,7 +95,9 @@ function Editor({ initial, endpoint, dirty, workspaceId, target, theme }: Props 
     target === 'new' || target === 'media' || target === 'trash' || (target === 'graph' && initial.notes.length) ? target : undefined);
   const [mode, setMode] = useState<'write' | 'split' | 'read' | 'studio'>(target === 'studio' ? 'studio' : 'write');
   const [settings, setSettings] = useState(vault.settings);
-  const [preview, setPreview] = useState<Site>();
+  const [preview, setPreview] = useState<{site:Site;revision:number;reviewed:boolean}>();
+  const [savingStudio,setSavingStudio]=useState(false);
+  const inFlight=useRef(false);
   const [rollback, setRollback] = useState<number>();
   const [notice, setNotice] = useState(target === 'canvas-saved' ? 'Files saved privately. Review changes in Site Studio before publishing.'
     : target?.length === 36 && target !== current ? 'This note is no longer available.' : '');
@@ -125,7 +137,9 @@ function Editor({ initial, endpoint, dirty, workspaceId, target, theme }: Props 
   }
 
   async function change(change: Change) {
-    if (busy) return;
+    if (inFlight.current) return;
+    inFlight.current=true;
+    setSavingStudio(change.action==='saveStudio');
     setBusy(true);
     setError('');
     setNotice('');
@@ -134,6 +148,8 @@ function Editor({ initial, endpoint, dirty, workspaceId, target, theme }: Props 
         method: 'PATCH', body: JSON.stringify({ ...change, revision: vault.revision }),
       });
       const next = { ...vault, revision: result.revision };
+      next.draftAvailable=change.action==='publish' && !change.deployment;
+      if (result.publicSlug) next.publicSlug=result.publicSlug;
       if (result.trash) next.trash = result.trash;
       if (result.publishedAt !== undefined) next.publishedAt = result.publishedAt;
       if (change.action === 'delete' || (change.action === 'edit' && privatePath(change.note.path))) {
@@ -143,7 +159,8 @@ function Editor({ initial, endpoint, dirty, workspaceId, target, theme }: Props 
         next.settings = exclude(vault.settings);
         setSettings(exclude);
       }
-      setPreview(result.preview);
+      if (result.preview) setPreview({site:result.preview,revision:result.revision,reviewed:change.action!=='saveStudio'});
+      else if (change.action!=='saveStudio') setPreview(undefined);
       setRollback(change.action === 'reviewDeployment' ? change.deployment : undefined);
       switch (change.action) {
         case 'rename': next.name = change.name.trim(); break;
@@ -167,9 +184,10 @@ function Editor({ initial, endpoint, dirty, workspaceId, target, theme }: Props 
           if (!next.notes.length) setFocus(false);
           setNotice('Moved to trash. Published sites keep their last snapshot.');
           break;
+        case 'saveStudio':
         case 'preview':
           next.settings = { ...change.settings, title: change.settings.title.trim() };
-          setSettings(next.settings);
+          setSettings(latest=>latest===change.settings?next.settings:latest);
           break;
         case 'publish': setNotice('Website published. Open View site to see your live notes.'); break;
         case 'reviewDeployment': setNotice(`Reviewing archived deployment #${change.deployment}. Check all files before making it public again.`); break;
@@ -180,6 +198,8 @@ function Editor({ initial, endpoint, dirty, workspaceId, target, theme }: Props 
     } catch (cause) {
       setError(errorMessage(cause));
     } finally {
+      inFlight.current=false;
+      setSavingStudio(false);
       setBusy(false);
     }
   }
@@ -220,8 +240,8 @@ function Editor({ initial, endpoint, dirty, workspaceId, target, theme }: Props 
     setSettings(prune);
     setPreview(undefined);
   }
-  function insert(file: Media) {
-    const embed = `![[Media/${file.name}]]`;
+  function insert(file: Media, page?:number) {
+    const embed = `![[Media/${file.name}${page?`#page=${page}`:''}]]`;
     const view = editor.current;
     setDialog(undefined);
     setPreview(undefined);
@@ -247,6 +267,24 @@ function Editor({ initial, endpoint, dirty, workspaceId, target, theme }: Props 
     }
   }
   const isStudio = mode === 'studio';
+  useEffect(()=>{
+    // Reopen a valid saved selection without issuing a write or restoring
+    // approval. An archived deployment always requires a new review.
+    if (!isStudio || !vault.draftAvailable || preview || busy || unsavedSettings) return;
+    const controller=new AbortController();
+    request<Site>(`${endpoint}/preview/${vault.revision}`,{signal:controller.signal}).then(site=>{
+      if (!controller.signal.aborted) setPreview({site,revision:vault.revision,reviewed:false});
+    }).catch(()=>{ /* The explicit preview action reports expired revisions. */ });
+    return ()=>controller.abort();
+  },[isStudio,vault,preview,busy,unsavedSettings,endpoint]);
+  useEffect(()=>{
+    if (!isStudio || busy || error || !unsavedSettings || !validStudio(settings)) return;
+    const timer=window.setTimeout(()=>void change({action:'saveStudio',settings}),900);
+    return ()=>window.clearTimeout(timer);
+  },[isStudio,busy,error,settings,unsavedSettings,vault.revision]);
+  function studioEdit(next:StudioSettings) {
+    setError('');setNotice('');setSettings(next);
+  }
   const canvas = () => { if (!locked) location.hash = `/vault/${workspaceId}/${initial.id}/canvas`; };
   useEffect(() => {
     // Keep refresh on the active note without adding a history entry for each tab.
@@ -293,10 +331,11 @@ function Editor({ initial, endpoint, dirty, workspaceId, target, theme }: Props 
   });
   const alert = error && <div className="error" role="alert">{error} {draft && <button onClick={save} disabled={busy}>Retry save</button>}</div>;
 
-  return <div className="workspace">
+  return <div className={`workspace${isStudio?' in-studio':''}`}>
     <header className="bar">
       <div className="actions"><a href={`#/dashboard/${workspaceId}`}><ArrowLeft /> My vaults</a>
-        <strong>{vault.name}</strong>
+        <strong>{isStudio?'Site Studio':vault.name}</strong>
+        {isStudio && <span className="studio-vault">{vault.name}</span>}
         {!isStudio && <>
           <button className="icon" aria-label="Toggle explorer" title="Toggle explorer" disabled={focus}
             aria-pressed={showLeft} onClick={() => setHideLeft(!hideLeft)}><PanelLeft /></button>
@@ -307,65 +346,26 @@ function Editor({ initial, endpoint, dirty, workspaceId, target, theme }: Props 
         </>}
       </div>
       <div className="actions">
-        <small aria-live="polite"><Cloud /> {busy ? 'Saving…' : draft ? 'Unsaved' : unsavedSettings ? 'Preview to save settings' : 'Saved'}</small>
-        <button className="icon" title="Export vault ZIP" aria-label="Export vault" onClick={exportNotes} disabled={exporting || (!note && !vault.media.length && !vault.resources?.length)}><Download />{exporting && 'Exporting…'}</button>
-        {vault.publishedAt && <a href={siteLink(vault.id)} target="_blank" rel="noopener">View site <ExternalLink /></a>}
+        <small aria-live="polite"><Cloud /> {busy ? 'Saving…' : draft || unsavedSettings ? 'Unsaved' : isStudio?'Draft saved':'Saved'}</small>
+        {!isStudio && <button className="icon" title="Export vault ZIP" aria-label="Export vault" onClick={exportNotes} disabled={exporting || (!note && !vault.media.length && !vault.resources?.length)}><Download />{exporting && 'Exporting…'}</button>}
+        {vault.publishedAt && <a href={siteLink(vault.id,vault.publicSlug)} target="_blank" rel="noopener">View site <ExternalLink /></a>}
         <button className="secondary" disabled={locked} onClick={canvas}><Workflow /> Canvas</button>
-        <button disabled={locked} onClick={() => { setError(''); setNotice(''); setMode(isStudio ? 'write' : 'studio'); }}>
+        <button disabled={locked || isStudio && unsavedSettings} onClick={() => { setError(''); setNotice(''); setMode(isStudio ? 'write' : 'studio'); }}>
           {isStudio ? <><Pencil /> Editor</> : <><PanelsTopLeft /> Site Studio</>}
         </button>
       </div>
     </header>
     {!dialog && alert}
     {notice && <p className="notice" role="status">{notice}</p>}
-    {isStudio ? <main className="studio-layout">
-      <aside className="tools">
-        <h2>Site Studio</h2>
-        <form onSubmit={(event) => { event.preventDefault(); void change({ action: 'preview', settings }); }}
-          onChange={() => { setPreview(undefined); setNotice(''); setError(''); }}>
-          <label>Site title<input value={settings.title} maxLength={80} required disabled={busy}
-            onChange={(e) => setSettings({ ...settings, title: e.target.value })} /></label>
-          <SiteOptions vault={vault} settings={settings} busy={busy}
-            update={value => { setSettings(value); setPreview(undefined); }} />
-          <fieldset disabled={busy}><legend>Include in website</legend>
-            {vault.notes.map((item) => <label className="check" key={item.id}>
-              <input type="checkbox" checked={settings.included.includes(item.id)}
-                disabled={privatePath(item.path) && !settings.included.includes(item.id)}
-                onChange={(event) => setSettings(pruneDesign({ ...settings, included: event.target.checked
-                  ? [...settings.included, item.id] : settings.included.filter((id) => id !== item.id) }))} />
-              {item.path}
-            </label>)}
-            {!vault.notes.length && <p>Create a note in the editor first.</p>}
-          </fieldset>
-          {!!vault.media.length && <fieldset disabled={busy}><legend>Public attachments</legend>
-            <small>Selected files are listed on the website, even if no note links to them.</small>
-            {vault.media.map((file) => <label className="check" key={file.id}>
-              <input type="checkbox" checked={settings.mediaIds?.includes(file.id) ?? false}
-                onChange={(event) => setSettings(pruneDesign({ ...settings, mediaIds: event.target.checked
-                  ? [...(settings.mediaIds ?? []), file.id] : settings.mediaIds?.filter((id) => id !== file.id) }))} />
-              {file.name}
-            </label>)}
-          </fieldset>}
-          <small>Drafts and private paths are excluded. Preview saves your selection privately.</small>
-          <button disabled={busy || !settings.included.length}><PanelsTopLeft /> Preview website</button>
-          {unsavedSettings && <button type="button" className="plain" disabled={busy} onClick={() => {
-            setSettings(vault.settings); setPreview(undefined); setError('');
-          }}>Discard settings changes</button>}
-        </form>
-        <Deployments key={vault.revision} endpoint={endpoint} busy={busy || unsavedSettings}
-          review={deployment => void change({ action: 'reviewDeployment', deployment })} />
-        {vault.publishedAt && <button className="plain danger" disabled={busy} onClick={() => {
-          if (confirm('Take this website offline?')) void change({ action: 'unpublish' });
-        }}>Unpublish site</button>}
-      </aside>
-      <section className="preview">
-        {preview ? <SitePreview key={vault.revision} workspaceId={workspaceId} vault={vault} preview={preview} busy={busy}
-          rollback={rollback} publish={() => {
-            if (!rollback || confirm(`Make the reviewed deployment #${rollback} public again?`)) void change({ action: 'publish', deployment: rollback });
-          }} /> : <div className="empty"><PanelsTopLeft size={36} /><h2>Preview your website</h2>
-          <p>Select notes and preview them before publishing. Changes to the vault won’t update a live site automatically.</p></div>}
-      </section>
-    </main> : <main className={`editor-layout${focus ? ' focused' : ''}${showLeft ? '' : ' no-left'}${showRight ? '' : ' no-right'}`}
+    {isStudio ? <Studio {...{vault,workspaceId,settings,endpoint,busy,preview,rollback,savingStudio,unsavedSettings}}
+      update={studioEdit} review={()=>void change({action:'preview',settings})}
+      save={()=>void change({action:'saveStudio',settings})}
+      restore={deployment=>void change({action:'reviewDeployment',deployment})}
+      publish={()=>{
+        if (!rollback || confirm(`Make the reviewed deployment #${rollback} public again?`)) void change({action:'publish',deployment:rollback});
+      }}
+      unpublish={()=>{if(confirm('Take this website offline?')) void change({action:'unpublish'});}}
+    /> : <main className={`editor-layout${focus ? ' focused' : ''}${showLeft ? '' : ' no-left'}${showRight ? '' : ' no-right'}`}
       style={{ '--left': `${left}px`, '--right': `${right}px` } as React.CSSProperties}>
       {showLeft && <>
         <Explorer notes={vault.notes} active={note?.id} locked={locked} query={query} search={setQuery}

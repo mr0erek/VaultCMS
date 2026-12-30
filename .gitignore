@@ -30,6 +30,7 @@ session-*.txt
 *.p12
 *.pfx
 *.log
+*.[sS][dD][oO][cC][xX]
 test-results/
 playwright-report/
 

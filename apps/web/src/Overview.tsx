@@ -78,7 +78,7 @@ function VaultList({ workspace, items, view }: Collection & { view: string }) {
     const path = vaultLink(workspace, v);
     return <article key={v.id} className="block vault-card">
       <div className="row"><span className="tile"><Icon /></span>
-        {!media && !trash && (v.publishedAt ? <a className="live" href={siteLink(v.id)} target="_blank" rel="noopener">View site <ArrowUpRight /></a>
+        {!media && !trash && (v.publishedAt ? <a className="live" href={siteLink(v.id,v.publicSlug)} target="_blank" rel="noopener">View site <ArrowUpRight /></a>
           : <small><LockKeyhole /> {site ? 'Not published' : 'Private vault'}</small>)}
       </div>
       <h2>{site ? v.siteTitle : v.name}</h2>

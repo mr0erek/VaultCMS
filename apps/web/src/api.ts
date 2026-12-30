@@ -20,7 +20,30 @@ export interface StorageInfo {
   vaultLimit: number;
   countLimit: number;
 }
+export interface StudioProject {
+  id:string; enabled:boolean; title:string; summary:string; type:string; status:string; tags:string[];
+  sections:[string,string][]; links:{label:string;url:string}[]; note?:string; board?:string;imageId?:string;
+}
+export type ShortcutTarget={note:string;kind?:never;target?:never} |
+  {kind:'folder'|'tag'|'resource'|'media';target:string;note?:never};
+export type Shortcut=ShortcutTarget & {label:string;position:'sidebar'|'header'|'footer';group?:string};
+export type HomeBlock={key:string;kind:'folders'|'folder'|'tag'|'pdf'|'button';label:string;target:string};
+export type GuideStep={node:string;evidence?:{source:string;label:string;page?:number}};
 export interface Design {
+  homeBlocks?:HomeBlock[];
+  boards?:{path:string;title:string;summary:string;guide:'inherit'|'off'|'cards';steps?:GuideStep[]}[];
+  discovery?:'default'|'noindex'|'sitemap';
+  projects?:StudioProject[];
+  aliases?:{path:string;label:string;hidden:boolean}[];
+  menuMode?:'automatic'|'hybrid'|'manual';
+  shortcuts?:Shortcut[];
+  featuredNote?:string;customBlock?:{label:string;text:string};
+  customBlocks?:{key:string;label:string;text:string}[];
+  featuredCanvas?:string;language?:string;
+  headlineAccent?:string; tagline?:string; location?:string; credit?:string; faviconId?:string;
+  headingFont?:string; codeFont?:string; lineHeight?:number; width?:number; motion?:boolean;
+  showMeta?:boolean; diagrams?:boolean; autoGuide?:boolean; homeCanvas?:string;
+  links?:{position:'profile'|'sidebar'|'header'|'footer';label:string;url:string}[];
   headline?: string; intro?: string; cover?: boolean; folders?: boolean; tags?: boolean;
   graph?: boolean; about?: boolean; walkthrough?: boolean; metadata?: boolean;
   homeNote?: string; diffNote?: string; font?: string; size?: number; accent?: string;
@@ -37,14 +60,21 @@ export interface Site {
   title: string;
   theme: keyof typeof themes;
   design?: Design;
-  notes: Note[];
-  media?: Media[];
-  resources?: NoteFile[];
+  notes: (Note & {unlisted?:boolean})[];
+  media?: (Media & {unlisted?:boolean})[];
+  resources?: (NoteFile & {unlisted?:boolean})[];
 }
+export type VisibilityRule = {path:string;state:'private'|'published'|'unlisted'};
 export interface StudioSettings extends Pick<Site, 'theme' | 'title' | 'design'> {
+  slug?:string;
+  unlisted?:string[];
+  unlistedResources?:string[];
+  unlistedMedia?:string[];
+  visibilityRules?:VisibilityRule[];
   included: string[]; mediaIds?: string[]; resourcePaths?: string[];
 }
 export interface VaultItem {
+  publicSlug?:string;
   id: string;
   name: string;
   updatedAt: string;
@@ -56,6 +86,7 @@ export interface Revision extends Note { savedAt: string; revision: number }
 export type SavedItem = { kind: 'search'; name: string; query: string } | { kind: 'collection'; name: string; ids: string[] };
 export interface Library { version: number; entries: SavedItem[] }
 export interface Vault extends VaultItem {
+  draftAvailable?:boolean;
   library: Library;
   favoriteIds?: string[];
   resources?: NoteFile[];
@@ -70,8 +101,8 @@ let siteOrigin = location.origin;
 export function setSiteOrigin(origin?: string) {
   siteOrigin = origin ?? location.origin;
 }
-export function siteLink(id: string) {
-  return `${siteOrigin}/reader/index.html?site=${id}`;
+export function siteLink(id: string,slug?:string) {
+  return slug ? `${siteOrigin}/s/${encodeURIComponent(slug)}` : `${siteOrigin}/reader/index.html?site=${id}`;
 }
 
 export interface Release extends Pick<ReleaseManifest, 'counts' | 'fingerprint'> {

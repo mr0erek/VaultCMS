@@ -1,7 +1,85 @@
 import { parse } from 'yaml';
 import { z } from 'zod';
 
+const font = z.enum(['inter','system','atkinson','serif','jetbrains','mono']);
+const blockKey=z.enum(['markdown2','markdown3','markdown4','markdown5','markdown6']);
+const homeKey=z.enum(['block1','block2','block3','block4','block5','block6','block7','block8']);
+const markdownBlock=z.strictObject({label:z.string().trim().max(90),text:z.string().max(8000)});
+export const studioLink = z.strictObject({
+  label:z.string().trim().min(1).max(55),
+  position:z.enum(['header','footer','sidebar','profile']),
+  url:z.httpUrl().max(1000).refine(value=>{
+    const url=URL.parse(value);
+    return !!url && !url.username && !url.password;
+  }),
+});
+const homeBlock=z.strictObject({key:homeKey,label:z.string().trim().max(90)});
+const shortcut=z.strictObject({
+  label:z.string().trim().min(1).max(80),position:z.enum(['sidebar','header','footer']),
+  group:z.string().trim().max(50).optional(),
+});
+const project=z.strictObject({
+  id:z.string().regex(/^project-[a-z0-9-]{1,70}$/), enabled:z.boolean(),
+  title:z.string().trim().max(150), summary:z.string().trim().max(550),
+  type:z.string().trim().max(85), status:z.string().trim().max(70),
+  tags:z.array(z.string().trim().max(70)).max(16),
+  sections:z.array(z.tuple([z.string().trim().max(90),z.string().max(2000)])).max(4),
+  links:z.array(studioLink.omit({position:true})).max(6),
+  note:z.uuid().optional(), board:z.string().max(240).regex(/\.canvas$/i).optional(),imageId:z.uuid().optional(),
+});
+const step=z.strictObject({
+  node:z.string().regex(/^[a-zA-Z0-9_-]{1,100}$/),
+  evidence:z.strictObject({
+    source:z.union([z.uuid(),z.string().max(240).regex(/\.base$/i)]),
+    label:z.string().trim().max(140),
+    page:z.number().int().min(1).max(999999).optional(),
+  }).optional(),
+});
 export const design = z.strictObject({
+  boards:z.array(z.strictObject({
+    path:z.string().max(240).regex(/\.canvas$/i),title:z.string().trim().max(160),summary:z.string().trim().max(600),
+    guide:z.enum(['inherit','off','cards']),
+    steps:z.array(step).min(1).max(60).refine(items=>new Set(items.map(s=>s.node)).size===items.length).optional(),
+  })).max(50).refine(items=>new Set(items.map(item=>item.path)).size===items.length &&
+    Buffer.byteLength(JSON.stringify(items.map(b=>b.steps)))<=256*1024).optional(),
+  discovery:z.enum(['default','noindex','sitemap']).optional(),
+  projects:z.array(project).max(10).refine(list=>new Set(list.map(p=>p.id)).size===list.length).optional(),
+  aliases:z.array(z.strictObject({path:z.string().min(1).max(240),label:z.string().trim().max(80),hidden:z.boolean()}))
+    .max(100).refine(a=>new Set(a.map(item=>item.path)).size===a.length).optional(),
+  menuMode:z.enum(['automatic','hybrid','manual']).optional(),
+  shortcuts:z.array(z.union([
+    shortcut.extend({note:z.uuid()}),
+    shortcut.extend({kind:z.enum(['tag','folder','resource']),target:z.string().min(1).max(240)}),
+    shortcut.extend({kind:z.literal('media'),target:z.uuid()}),
+  ])).max(30).optional(),
+  featuredNote:z.uuid().optional(),
+  customBlock:markdownBlock.optional(),
+  customBlocks:z.array(markdownBlock.extend({key:blockKey})).max(5)
+    .refine(items=>new Set(items.map(item=>item.key)).size===items.length).optional(),
+  homeBlocks:z.array(z.discriminatedUnion('kind',[
+    homeBlock.extend({kind:z.literal('folders'),target:z.literal('')}),
+    homeBlock.extend({kind:z.literal('folder'),target:z.string().min(1).max(240)}),
+    homeBlock.extend({kind:z.literal('tag'),target:z.string().min(1).max(240)}),
+    homeBlock.extend({kind:z.literal('pdf'),target:z.uuid()}),
+    homeBlock.extend({kind:z.literal('button'),target:studioLink.shape.url}),
+  ])).max(8).refine(items=>new Set(items.map(item=>item.key)).size===items.length).optional(),
+  featuredCanvas:z.string().max(240).regex(/\.canvas$/i).optional(),
+  language:z.string().max(35).regex(/^[A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,8})*$/).optional(),
+  links:z.array(studioLink).max(12).optional(),
+  headlineAccent:z.string().trim().max(90).optional(),
+  tagline:z.string().trim().max(100).optional(),
+  location:z.string().trim().max(100).optional(),
+  credit:z.string().trim().max(110).optional(),
+  headingFont:font.optional(),
+  codeFont:z.enum(['jetbrains','ibm','sourceCode','mono']).optional(),
+  width:z.number().int().min(45).max(105).optional(),
+  lineHeight:z.number().min(1.3).max(2.1).optional(),
+  motion:z.boolean().optional(),
+  diagrams:z.boolean().optional(),
+  showMeta:z.boolean().optional(),
+  autoGuide:z.boolean().optional(),
+  homeCanvas:z.string().max(240).regex(/\.canvas$/i).optional(),
+  faviconId:z.uuid().optional(),
   headline: z.string().trim().max(90).optional(),
   intro: z.string().trim().max(350).optional(),
   cover: z.boolean().optional(),
@@ -20,14 +98,14 @@ export const design = z.strictObject({
   footer: z.string().trim().max(160).optional(),
   palette: z.strictObject(Object.fromEntries(['bg','rail','surface','text'].map(key =>
     [key, z.string().regex(/^#[\da-f]{6}$/i).optional()]))).optional(),
-  sections: z.array(z.enum(['hero','notes','graph','canvas','diff','paths','search'])).min(1).max(7)
+  sections: z.array(z.enum(['hero','notes','graph','canvas','diff','paths','search','links','projects','examples','note','markdown',...blockKey.options,...homeKey.options])).min(1).max(25)
     .refine(list => new Set(list).size === list.length).optional(),
   navigation: z.array(z.enum(['portfolio','notes','canvas','graph','files','bookmarks'])).min(1).max(6)
     .refine(list => new Set(list).size === list.length).optional(),
   metadata: z.boolean().optional(),
   homeNote: z.uuid().optional(),
   diffNote: z.uuid().optional(),
-  font: z.enum(['inter', 'system', 'atkinson', 'serif', 'jetbrains', 'mono']).optional(),
+  font: font.optional(),
   size: z.number().int().min(13).max(24).optional(),
   accent: z.string().regex(/^#[\da-f]{6}$/i).optional(),
 });
@@ -42,6 +120,26 @@ export const resources = z.array(resource).max(50).refine((items) =>
   Buffer.byteLength(JSON.stringify(items)) <= 512 * 1024 &&
   new Set(items.map((file) => file.path.normalize().toLowerCase())).size === items.length);
 export type Resource = z.infer<typeof resource>;
+type BoardSettings=NonNullable<z.infer<typeof design>['boards']>;
+export function pruneEvidence(boards:BoardSettings,removed:(source:string)=>boolean) {
+  return boards.map(board=>board.steps?{...board,steps:board.steps.map(step=>
+    step.evidence && removed(step.evidence.source)?{node:step.node}:step)}:board);
+}
+
+// Only resolve custom steps against a sanitized, lesson-enabled board.
+// A changed card set requires an explicit review in Studio.
+export function publicSteps(steps:z.infer<typeof step>[],resource:Resource,sources:ReadonlyMap<string,boolean>) {
+  const data:{nodes:{type:string;id:string}[];edges:{toNode:string;lessonBranch?:string}[]}=JSON.parse(resource.text);
+  const cards=new Set(data.nodes.filter(n=>n.type!=='group').map(n=>n.id));
+  if(cards.size!==steps.length || steps.some(s=>!cards.delete(s.node)) ||
+    data.edges.some(edge=>edge.lessonBranch && edge.toNode===steps[0].node))
+    throw Error('Review guide order');
+  return steps.map(({node,evidence})=>{
+    if(!evidence || !sources.has(evidence.source)) return {node};
+    if(evidence.page && !sources.get(evidence.source)) throw Error('Page numbers require PDF evidence');
+    return {node,evidence};
+  });
+}
 
 // Private originals retain plugin fields for ZIP export. Only standard card
 // fields, bounded geometry and references in this selection cross the boundary.
@@ -125,7 +223,7 @@ function attachLesson(data: z.infer<typeof board>, raw: { nodes: unknown[]; edge
   for (const target of targets) if (counts.has(target)) throw Error('Nested branch');
 }
 
-export function publicResources(files: Resource[], paths: string[], approved: Set<string>, lessons = false) {
+export function publicResources(files: Resource[], paths: string[], approved: Set<string>, lessons: boolean | ReadonlySet<string> = false) {
   const selected = files.filter((file) => paths.includes(file.path));
   if (selected.length !== paths.length) throw Error('Invalid resource selection');
   return selected.map(({ path, text }) => {
@@ -137,7 +235,7 @@ export function publicResources(files: Resource[], paths: string[], approved: Se
     }
     const raw = JSON.parse(text);
     const data = board.parse(raw);
-    if (lessons) attachLesson(data, raw);
+    if (typeof lessons==='boolean'?lessons:lessons.has(path)) attachLesson(data, raw);
     const ids = new Set(data.nodes.map((node) => node.id));
     if (ids.size !== data.nodes.length || new Set(data.edges.map((edge) => edge.id)).size !== data.edges.length ||
         data.edges.some((edge) => !ids.has(edge.fromNode) || !ids.has(edge.toNode))) throw Error('Invalid Canvas');

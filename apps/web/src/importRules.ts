@@ -1,4 +1,4 @@
-export const mediaExtensions = '.png,.jpg,.jpeg,.gif,.webp,.pdf,.mp3,.wav,.m4a,.mp4,.webm';
+export const mediaExtensions = '.png,.jpg,.jpeg,.gif,.webp,.pdf,.mp3,.wav,.m4a,.mp4,.webm,.sdocx';
 const extensions = mediaExtensions.split(',');
 export interface Archive { entries: { path: string; file: File }[]; skipped: number }
 

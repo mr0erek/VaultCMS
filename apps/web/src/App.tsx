@@ -2,6 +2,7 @@ import { lazy, Suspense, useCallback, useEffect, useRef, useState, type FormEven
 import { ArrowLeft, ArrowRight, BookOpen, FileText, Layers, LockKeyhole, PanelsTopLeft, Waypoints } from 'lucide-react';
 import { errorMessage, request, setSiteOrigin, siteLink, type User } from './api';
 import { Dashboard } from './Dashboard';
+import { CanvasLoading } from './CanvasLoading';
 import { EmailAction, FactorInput } from './Security';
 
 const Workspace = lazy(() => import('./Workspace'));
@@ -145,7 +146,7 @@ export default function Cloud() {
 
   const editor = /^#\/vault\/([a-f0-9]{24})\/([a-f0-9]{24})(?:\/(studio|canvas|canvas-saved|new|media|trash|graph|[a-f0-9-]{36}))?$/.exec(route);
   const shared = /^#\/shared-canvas\/([a-f0-9-]{36})$/.exec(route);
-  const loading = <p className="center" role="status">Opening VaultCMS…</p>;
+  const loading = shared || editor?.[3]==='canvas' ? <CanvasLoading /> : <p className="center" role="status">Opening VaultCMS…</p>;
   if (site) return loading;
   if (error) return <main className="center"><p role="alert">{error}</p><button onClick={() => location.reload()}>Retry</button></main>;
   if (user === undefined) return loading;

@@ -7,13 +7,14 @@ import { chromium } from 'playwright';
 import { generateSync } from 'otplib';
 import { EventEmitter, once } from 'node:events';
 import { fixture } from '../api/test/fixture.mjs';
+import { inkNote } from './ink.mjs';
 
 const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64');
 const button = (scope, name) => scope.getByRole('button', { name, exact: true });
 const fits = (page) => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth);
 const mobile = { width: 390, height: 844 };
 
-async function openBrowser(t, registrationOpen = true, options = {}) {
+async function openBrowser(t, registrationOpen = true, options = {}, pageOptions = {}) {
   const browser = await chromium.launch({ executablePath: process.env.TEST_BROWSER_PATH || undefined });
   const errors = [];
   // Node runs after hooks in registration order. Close the browser (and any PDF
@@ -30,13 +31,13 @@ async function openBrowser(t, registrationOpen = true, options = {}) {
     page.on('pageerror', (error) => errors.push(error.message));
     return page;
   };
-  const page = await newPage();
+  const page = await newPage(pageOptions);
   await page.goto(origin);
   return { origin, page, newPage };
 }
 
-async function workspace(t) {
-  const { origin, page, newPage } = await openBrowser(t);
+async function workspace(t, pageOptions) {
+  const { origin, page, newPage } = await openBrowser(t,true,{},pageOptions);
   const click = (name) => button(page, name).click();
   const submit = (name) => button(page.getByRole('dialog'), name).click();
   const editor = page.locator('.cm-content');
@@ -152,14 +153,21 @@ test('private writing tools, saved library, visual Canvas and Base and authored 
   await page.getByRole('combobox', { name: 'Connect to', exact: true }).selectOption({ index: 1 });
   await click('Connect cards');
   await page.getByLabel('Optional branch choice').fill('Take the detour');
+  await click('File tools');
   await page.getByLabel('New file path').fill('Reading');
   await click('New Base');
+  await page.locator('.base-results tbody a',{hasText:'Guide'}).waitFor();
   await page.getByLabel('View name').fill('Course list');
   await page.getByLabel('Layout').selectOption('cards');
-  await page.getByLabel('View filter').fill('file.hasTag("lesson")');
+  await page.getByLabel('Filter by tag').selectOption({label:'#lesson'});
+  assert.equal(await page.getByLabel('View filter').inputValue(),'file.hasTag("lesson")');
+  await page.locator('.base-results .base-cards a',{hasText:'Guide'}).waitFor();
+  await page.getByLabel('Search records').fill('nothing');
+  await page.getByText('No matching notes.').waitFor();
+  await page.getByLabel('Search records').clear();
   await click('Add view');
   await page.getByLabel('View name').fill('Table view');
-  await click('Save files');
+  await click('Done');
   await page.getByText(/Files saved privately/).waitFor();
   await page.reload();
   await click('Searches & bookmarks');
@@ -182,6 +190,85 @@ test('private writing tools, saved library, visual Canvas and Base and authored 
   await preview.getByText('Where to start?').first().waitFor();
   await preview.locator('.guide-choice-reference', { hasText: 'Take the detour' }).first().click();
   await preview.locator('.guide-progress', { hasText: 'Optional branch' }).waitFor();
+});
+
+test('Canvas size recovery preserves source history, links and custom fields across a failed save',async t=>{
+  const {page,click,submit}=await workspace(t);
+  const board={nodes:[
+    {id:'group',type:'group',x:0,y:0,width:-12,height:22,label:'Team',plugin:{color:'sea'}},
+    {id:'one',type:'text',x:140,y:0,width:240,height:140,text:'One'},
+    {id:'two',type:'text',x:450,y:0,width:240,height:140,text:'Two'},
+  ],edges:[{id:'link',fromNode:'one',toNode:'two'}],other:42};
+  const source=JSON.stringify(board);
+  const zip=zipSync({'Guide.md':strToU8('# Guide'),'Work/Test.canvas':strToU8(source),'Other.base':strToU8('views: [{type: list}]')});
+  await click('Import vault');
+  await page.getByLabel('Vault name').fill('Sizes');
+  await page.locator('input[accept*="zip"]').setInputFiles({name:'sizes.zip',mimeType:'application/zip',buffer:Buffer.from(zip)});
+  await submit('Import vault');
+  await click('Canvas & Bases');
+  const switchTo=async name=>{
+    await click('Open file');
+    await page.getByLabel('Search Canvas and Base files').fill(name);
+    await page.keyboard.press('Enter');
+  };
+  await switchTo('Test.canvas');
+  assert.equal(await page.getByLabel('Canvas JSON').inputValue(),source);
+  let writes=0;
+  await page.route('**/canvas',async route=>{
+    if(route.request().method()==='PUT' && !writes++) return route.abort();
+    await route.continue();
+  });
+  await click('Repair sizes');
+  await page.locator('.react-flow__edge-path').waitFor({state:'attached'});
+  await page.getByText(/Retrying automatically/).waitFor();
+  await page.getByLabel('All changes saved').waitFor();
+  assert.equal(writes,2);
+  await click('File tools');
+  await click('File history');
+  await page.locator('dialog summary').first().click();
+  assert.equal(await page.getByLabel('Saved source').first().inputValue(),source);
+  await submit('Close');
+  await page.reload();
+  await page.locator('.react-flow__edge-path').waitFor({state:'attached'});
+  await click('File tools');
+  await click('Edit source');
+  board.nodes[0].width=110;
+  board.nodes[0].height=64;
+  assert.deepEqual(JSON.parse(await page.getByLabel('Canvas JSON').inputValue()),board);
+  await click('Visual editor');
+  await click('Card inspector');
+  await page.getByLabel('Selected card').selectOption('one');
+  await page.getByText('Position & size',{exact:true}).click();
+  const width=page.locator('.geometry').getByLabel('width');
+  await width.fill('-12');
+  await width.press('Control+s');
+  await page.getByLabel('All changes saved').waitFor();
+  assert.equal(await width.inputValue(),'110');
+  await page.reload();
+  await page.locator('.react-flow__node[data-id="one"]').waitFor();
+  assert.equal(await page.locator('.react-flow__node[data-id="one"]').evaluate(n=>n.offsetWidth),110);
+  await switchTo('Other.base');
+  await page.locator('.base-results li').waitFor();
+  await page.setViewportSize(mobile);
+  assert.ok(await fits(page));
+  await page.reload();
+  await page.locator('.base-results li').waitFor();
+  // Simulate a committed write whose response was lost. Preserve the newer
+  // value through the resulting revision mismatch, including on exit.
+  await page.route('**/canvas',async route=>{
+    if(route.request().method()!=='PUT') return route.continue();
+    assert.equal((await route.fetch()).status(),200);
+    await route.abort();
+  },{times:1});
+  await page.getByLabel('View name').fill('First save');
+  await page.keyboard.press('Control+s');
+  await page.getByText(/Retrying automatically/).waitFor();
+  await page.getByLabel('View name').fill('Later edit');
+  await click('Done');
+  await page.getByText(/Files saved privately/).waitFor();
+  await click('Canvas');
+  await page.getByLabel('View name').waitFor();
+  assert.equal(await page.getByLabel('View name').inputValue(),'Later edit');
 });
 
 test('Canvas workspace supports gestures, autosave, history, trash and scoped coediting', async t => {
@@ -219,7 +306,7 @@ test('Canvas workspace supports gestures, autosave, history, trash and scoped co
   await drag(cards.first().getByLabel('Connect right'), { x: handle.x + handle.width/2, y: handle.y + handle.height/2 });
   await page.locator('.react-flow__edge-path').waitFor();
   assert.match(await page.locator('.react-flow__edge-path').getAttribute('d'), /C/i);
-  await page.locator('.board-tools').click({ position: { x: 1, y: 1 } });
+  await click('Fit board');
   await page.keyboard.press('Control+a');
   await click('Align top');
   await click('Copy cards');
@@ -237,6 +324,7 @@ test('Canvas workspace supports gestures, autosave, history, trash and scoped co
   await page.getByLabel('Inline Markdown').fill('Revised');
   await page.keyboard.press('Escape');
   await saved(page);
+  await click('File tools');
   await click('File history');
   await page.locator('dialog summary').first().click();
   page.once('dialog', dialog => dialog.accept());
@@ -244,6 +332,7 @@ test('Canvas workspace supports gestures, autosave, history, trash and scoped co
   await cards.locator('strong', { hasText: 'Sketch' }).waitFor();
   await saved(page);
   page.once('dialog', dialog => dialog.accept());
+  await click('File tools');
   await click('Delete file');
   await click('File trash (1)');
   await submit('Restore file');
@@ -272,11 +361,13 @@ test('Canvas workspace supports gestures, autosave, history, trash and scoped co
   await guest.locator('.board-card').first().waitFor();
   assert.doesNotMatch(await guest.locator('body').innerText(), /Owner-only|Review partner/);
   assert.equal(await button(guest, 'Share').count(), 0);
-  await guest.getByLabel('Selected card').selectOption({ index: 1 });
+  await button(guest,'Card inspector').click();
+  await guest.locator('.board-index').getByText('Sketch',{exact:true}).click();
   await guest.getByRole('textbox', { name: 'Card text', exact: true }).fill('Shared update');
   await saved(guest);
   await cards.getByText('Shared update').waitFor();
-  await page.getByLabel('Selected card').selectOption({ index: 1 });
+  await click('Card inspector');
+  await page.getByLabel('Selected card').selectOption({label:'2. Shared update'});
   await text.fill('Owner edit');
   await saved(page);
   await guest.locator('.board-card').getByText('Owner edit').waitFor();
@@ -539,6 +630,153 @@ test('PDF drop, generated audio and video previews', async (t) => {
   await page.locator('.prose audio').waitFor();
 });
 
+test('Samsung Notes ink, page navigation, Markdown and private page extraction', async t => {
+  const {page,click,submit,newNote} = await workspace(t);
+  await click('Create vault');
+  await page.getByLabel('Vault name').fill('Ink');
+  await submit('Create vault');
+  await newNote('Handwriting','![[Media/Sketch.sdocx#page=2]]');
+  await click('Media library');
+  const upload=buffer=>page.getByLabel('Upload media').setInputFiles({name:'Sketch.sdocx',mimeType:'application/octet-stream',buffer});
+  await upload(Buffer.from(zipSync({'other.txt':strToU8('no pages')})));
+  await page.getByText(/Choose an unencrypted Samsung/).waitFor();
+  await upload(inkNote());
+  const ink=page.locator('.media-detail .ink-page img');
+  await ink.waitFor();
+  assert.ok(await ink.evaluate(async img=>{
+    await img.decode();
+    const canvas=document.createElement('canvas');
+    canvas.width=img.naturalWidth;canvas.height=img.naturalHeight;
+    const ctx=canvas.getContext('2d');ctx.drawImage(img,0,0);
+    return ctx.getImageData(0,0,canvas.width,canvas.height).data.some(x=>x<50);
+  }));
+  await click('Next page');
+  await page.getByAltText('Sketch.sdocx page 2').waitFor();
+  const download=page.waitForEvent('download');
+  await click('PDF');
+  assert.equal((await download).suggestedFilename(),'Sketch-page-2.pdf');
+  await click('Save page to Media');
+  await page.locator('.media-detail strong',{hasText:'Sketch-page-2.png'}).waitFor();
+  await page.keyboard.press('Escape');
+  await click('split');
+  await page.locator('.prose .ink-page img[alt="Sketch.sdocx page 2"]').waitFor();
+  await click('Site Studio');
+  await page.getByRole('checkbox',{name:'Sketch-page-2.png'}).waitFor();
+  assert.equal(await page.getByRole('checkbox',{name:'Sketch.sdocx'}).count(),0);
+  await click('Canvas');
+  await page.getByLabel('New file path').fill('Pages');
+  await click('New Canvas');
+  await click('Library');
+  await click('Media/Sketch.sdocx');
+  await page.getByLabel('Heading, block or page').fill('#page=2');
+  await page.locator('.board-card .ink-page img[alt="Sketch.sdocx page 2"]').waitFor();
+});
+
+test('Canvas touch controls, file search, card editing and responsive board fit', async t => {
+  const {page,click,submit,newNote}=await workspace(t,{hasTouch:true});
+  const tap=name=>button(page,name).tap();
+  await click('Create vault');
+  await page.getByLabel('Vault name').fill('Boards');
+  await submit('Create vault');
+  await newNote('Research','First reference');
+  await newNote('Sketch','Second reference');
+  await click('Canvas');
+  await page.setViewportSize(mobile);
+  await page.getByLabel('New file path').fill('Ideas');
+  await tap('New Canvas');
+  await tap('Templates');
+  await page.getByLabel('Search library').fill('monolith');
+  await button(page,'Monolith').waitFor();
+  await tap('Close tools');
+  await tap('Add file');
+  await page.getByLabel('Search commands').fill('Sketch');
+  await page.getByRole('menuitem',{name:'Sketch.md'}).tap();
+  await page.locator('.board-card').getByText('Second reference').waitFor();
+  await tap('Card actions');
+  await page.getByRole('menuitem',{name:'Copy',exact:true}).waitFor();
+  await tap('Close menu');
+  await tap('Add text');
+  const text=page.getByRole('textbox',{name:'Card text',exact:true});
+  await text.fill('My idea');
+  await tap('Hide details');
+  await tap('Fit board');
+  const card=page.locator('.board-card.text');
+  await card.getByText('My idea').waitFor();
+  await page.waitForFunction(()=>{
+    const card=document.querySelector('.board-card.text').getBoundingClientRect();
+    return card.bottom < document.querySelector('.selection-tools').getBoundingClientRect().top;
+  });
+  await tap('Edit');
+  assert.equal(await text.inputValue(),'My idea');
+  await tap('Hide details');
+  await tap('Pan');
+  assert.equal(await button(page,'Pan').getAttribute('aria-pressed'),'true');
+  await page.keyboard.press('v');
+  assert.equal(await button(page,'Select').getAttribute('aria-pressed'),'true');
+  await tap('File tools');
+  await page.getByLabel('New file path').fill('Ideas');
+  await tap('New Canvas');
+  await page.getByRole('alert').filter({hasText:/unique vault path/}).waitFor();
+  await tap('Close file tools');
+  for (const width of [320,390,768,1024]) {
+    await page.setViewportSize({width,height:740});
+    assert.ok(await fits(page));
+    assert.ok(await page.locator('.card-dock').evaluate(dock=>dock.scrollWidth<=dock.clientWidth));
+  }
+});
+
+test('Canvas commands, architecture, review, layout, presentation and exports', async t => {
+  const {page,click,submit}=await workspace(t);
+  await click('Create vault');
+  await page.getByLabel('Vault name').fill('Design');
+  await submit('Create vault');
+  await click('Canvas');
+  await page.getByLabel('New file path').fill('System');
+  await click('New Canvas');
+  await page.locator('.react-flow__pane').click({button:'right',position:{x:250,y:160}});
+  const action=name=>page.getByRole('menuitem',{name,exact:true}).click();
+  await action('Add Markdown');
+  await page.getByRole('textbox',{name:'Card text',exact:true}).fill('**Private Markdown**');
+  await page.locator('.board-card').click({button:'right'});
+  await action('Lock');
+  await click('Unlock selection');
+  await page.locator('.canvas-status',{hasText:/^Saved$/}).waitFor();
+  await page.locator('.board-card').click({button:'right'});
+  page.once('dialog',dialog=>dialog.accept('Architecture.md'));
+  await action('Convert to Markdown file');
+  await page.locator('.board-card.file strong',{hasText:'Private Markdown'}).waitFor();
+  await click('Library');
+  await click('Monolith');
+  await page.getByText(/6 cards · 4 connections/).waitFor();
+  await click('Library');
+  await click('Checks');
+  await page.getByText('Capacity & latency').waitFor();
+  await click('Practice');
+  assert.equal(await page.getByLabel('Design exercise').locator('option').count(),6);
+  await click('Import');
+  await page.getByLabel('Import format').selectOption('Compose');
+  await page.getByLabel('Design input').fill('services:\n  api:\n    depends_on: [db]\n  db:\n    image: postgres:16');
+  await click('Review changes');
+  await click('Apply reviewed changes');
+  await page.getByText(/8 cards · 5 connections/).waitFor();
+  await click('Commands');
+  await action('Auto-layout');
+  await click('Present');
+  await click('Next');
+  await click('End presentation');
+  await click('Export diagram');
+  for (const format of ['JSON','Mermaid','SVG','PNG','Canvas']) {
+    const wait=page.waitForEvent('download');
+    await click(`Download ${format}`);
+    const bytes=await readFile(await (await wait).path());
+    assert.ok(bytes.length>30);
+    if (format==='JSON') assert.ok(!bytes.includes('Private Markdown'));
+    if (format==='Canvas') assert.equal(JSON.parse(bytes).nodes[0].file,'Architecture.md');
+  }
+  await page.setViewportSize(mobile);
+  assert.ok(await fits(page));
+});
+
 test('private media, explicit publication, anonymous reading and revocation', async (t) => {
   const { origin, page, newPage, click, submit, editor, newNote } = await workspace(t);
   await click('Create vault');
@@ -564,7 +802,9 @@ test('private media, explicit publication, anonymous reading and revocation', as
   const privatePath = await page.locator('.prose img').getAttribute('src');
   await click('Site Studio');
   await page.getByLabel('Site title').fill('My published site');
+  await click('Design');
   await page.getByRole('combobox', { name: 'Theme', exact: true }).selectOption('paper');
+  await click('Content');
   await page.getByLabel('Folder/Start.md').check();
   await click('Preview website');
   const reader = page.frameLocator('iframe[title="Private website preview"]');
@@ -575,7 +815,7 @@ test('private media, explicit publication, anonymous reading and revocation', as
   await reader.locator('article.md .missing').waitFor();
   assert.equal(await reader.locator('article.md img').count(), 0);
   await page.getByRole('checkbox', { name: 'My image.png' }).check();
-  await page.getByText('Branding & typography').click();
+  await click('Design');
   await page.getByLabel('Cover image').selectOption({ label: 'My image.png' });
   await page.getByLabel('Logo and favicon').selectOption({ label: 'My image.png' });
   await click('Preview website');
@@ -633,6 +873,7 @@ test('private media, explicit publication, anonymous reading and revocation', as
   await click('Publish update');
   await page.getByText(/Website published/).waitFor();
   assert.equal((await visitor.request.get(origin + livePath)).status(), 404);
+  await click('History');
   await page.getByText('Deployment history', { exact: true }).click();
   await page.getByRole('button', { name: /^Review deployment #/ }).click();
   await reader.locator('.hero-image').waitFor();
@@ -641,12 +882,432 @@ test('private media, explicit publication, anonymous reading and revocation', as
   await page.getByRole('button', { name: /^Republish deployment #/ }).click();
   await page.getByText(/Website published/).waitFor();
   assert.equal((await visitor.request.get(origin + livePath)).status(), 200);
+  await click('Content');
   assert.equal(await page.getByRole('checkbox', { name: 'My image.png' }).isChecked(), false);
+  await click('History');
   page.once('dialog', (dialog) => dialog.accept());
   await click('Unpublish site');
   await page.getByText(/Site unpublished/).waitFor();
   await visitor.reload();
   await visitor.getByText(/not published/).waitFor();
+});
+
+test('Studio imports visibility safely, autosaves, restores and publishes clean mobile reader links',async t=>{
+  const {page,click,submit,newPage,origin}=await workspace(t);
+  await click('Import vault');
+  await page.getByLabel('Vault name').fill('Trails');
+  const zip=zipSync({
+    'Guide/First.md':strToU8('# First hike\n\n[[Other]]'),
+    'Guide/Draft.md':strToU8('---\ndraft: true\n---\nPrivate material'),
+    'Guide/Hidden.md':strToU8('Private exception'),
+    'Other.md':strToU8('Unselected text'),
+  });
+  await page.locator('input[accept*="zip"]').setInputFiles({name:'notes.zip',mimeType:'application/zip',buffer:Buffer.from(zip)});
+  await page.getByText(/4 notes selected/).waitFor();
+  await submit('Import vault');
+  await click('Site Studio');
+  await page.getByLabel('Filter paths').fill('First');
+  await page.getByLabel('Select visible files in Guide/').check();
+  await page.getByLabel('Filter paths').clear();
+  assert.equal(await page.getByLabel('Guide/Draft.md').isDisabled(),true);
+  assert.equal(await page.getByLabel('Guide/Hidden.md').isChecked(),false);
+  await click('Undo change');
+  assert.equal(await page.getByLabel('Guide/First.md').isChecked(),false);
+  await click('Redo change');
+  await page.getByText('Excluded references · 1').waitFor();
+  await click('Transfer');
+  const preset=`---
+profile: {title: Trail maps, name: Trail Team, unknown: private-extra}
+appearance: {theme: paper, width: 75}
+studio:
+  version: 1
+  visibility:
+    - {path: Guide, state: published}
+    - {path: Guide/Hidden.md, state: private}
+    - {path: Other.md, state: unlisted}
+  css: private-extra
+projects: []
+---
+Private body`;
+  await page.getByLabel('Import settings or theme').setInputFiles({name:'_Site.md',mimeType:'text/markdown',buffer:Buffer.from(preset)});
+  await page.getByText('1 matching files').waitFor();
+  await page.getByLabel('Replace selection and start page').check();
+  await page.getByLabel('Replace saved rules for future review').check();
+  await click('Apply to private draft');
+  await click('Address');
+  await page.getByLabel('Custom path').fill('trail-maps');
+  await page.getByLabel('Search engines').selectOption('sitemap');
+  await page.getByText('Draft saved',{exact:true}).waitFor();
+  const preview=page.frameLocator('iframe[title="Private website preview"]');
+  await preview.locator('.hero h1',{hasText:'Trail maps'}).waitFor();
+  assert.equal(await button(page,'Publish website').count(),0);
+  const url=origin+'/s/trail-maps';
+  const visitor=await newPage({viewport:mobile});
+  assert.equal((await visitor.request.get(url)).status(),404);
+  assert.equal((await visitor.request.get(url+'/sitemap.xml')).status(),404);
+  await page.reload();
+  assert.ok(page.url().endsWith('/studio'));
+  await preview.locator('.hero h1',{hasText:'Trail maps'}).waitFor();
+  assert.equal(await button(page,'Publish website').count(),0);
+  assert.equal(await page.getByLabel('Site title').inputValue(),'Trail maps');
+  assert.equal(await page.getByLabel('Guide/First.md').isChecked(),true);
+  assert.equal(await page.getByLabel('Other.md',{exact:true}).isChecked(),false);
+  await page.getByText('Saved rules · 3 · 1 to review').click();
+  await page.locator('.studio-rules .rule-list label',{hasText:'Other.md'}).waitFor();
+  await click('Navigation');
+  await page.getByText('Directory labels · 0').click();
+  await page.getByLabel('Directory entry').selectOption('Guide');
+  await page.getByLabel('Sidebar label').fill('Walks nearby');
+  await click('Set directory label');
+  await page.getByLabel('Navigation mode').selectOption('hybrid');
+  await page.getByLabel('Shortcut destination').selectOption({label:'Guide/First.md'});
+  await page.getByLabel('Shortcut label').fill('Trailhead');
+  await page.getByLabel('Group (optional)').fill('Hikes');
+  await click('Add shortcut');
+  await click('Homepage');
+  await page.getByLabel('Markdown block',{exact:true}).check();
+  await page.getByLabel('Public Markdown').fill('Welcome to **the hills**');
+  await click('Add Markdown block');
+  await page.getByLabel('Public Markdown 2').fill('Remember **water**');
+  await click('Identity');
+  await page.getByLabel('Site language').selectOption('hi');
+  await page.setViewportSize(mobile);
+  await click('Transfer');
+  const download=page.waitForEvent('download');
+  await click('Export _Site.md');
+  const exported=await readFile(await (await download).path(),'utf8');
+  assert.match(exported,/Guide\/First.md/);
+  assert.match(exported,/Walks nearby/);
+  assert.match(exported,/Remember \*\*water\*\*/);
+  assert.doesNotMatch(exported,/private-extra|Other\.md|Hidden\.md|Draft\.md|Private body/);
+  await page.getByLabel('Import settings or theme').setInputFiles({name:'_Site.md',mimeType:'text/markdown',buffer:Buffer.from(exported)});
+  await page.getByText('1 matching files').waitFor();
+  await page.getByLabel('Replace selection and start page').check();
+  await click('Apply to private draft');
+  await page.getByLabel('Other.md',{exact:true}).check();
+  await page.getByText('Unlisted notes · 0').click();
+  await page.getByLabel('Make unlisted: Other.md').check();
+  await click('Preview website');
+  await preview.locator('.hero h1',{hasText:'Trail maps'}).waitFor();
+  await preview.locator('.home-block strong',{hasText:'the hills'}).waitFor();
+  await preview.locator('.home-block strong',{hasText:'water'}).waitFor();
+  assert.equal(await fits(page),true);
+  await click('Publish website');
+  assert.equal(await page.getByText('View site',{exact:true}).getAttribute('href'),url);
+  await visitor.goto(url);
+  await visitor.locator('.hero h1',{hasText:'Trail maps'}).waitFor();
+  assert.ok(await visitor.locator('.hero-image').evaluate(async img=>{await img.decode();return img.naturalWidth;}));
+  const id=await visitor.locator('meta[name=vault-site]').getAttribute('content');
+  const live=await (await visitor.request.get(`${origin}/api/v1/sites/${id}`)).json();
+  assert.equal(await visitor.locator('html').getAttribute('lang'),'hi');
+  assert.equal(await visitor.locator('#rail').getByText('Walks nearby',{exact:true}).count(),1);
+  assert.equal(live.visibilityRules,undefined);
+  assert.doesNotMatch(JSON.stringify(live),/private-extra|Private material|Private body|Private exception/);
+  const unlisted=live.notes.find(n=>n.path==='Other.md');
+  assert.equal(unlisted.unlisted,true);
+  const sitemap=await visitor.request.get(url+'/sitemap.xml');
+  assert.equal(sitemap.status(),200);
+  assert.ok((await sitemap.text()).includes(live.notes[0].id));
+  assert.ok(!(await sitemap.text()).includes(unlisted.id));
+  assert.equal(await visitor.locator('.shelf-list a').count(),1);
+  assert.equal(await visitor.locator('#rail a',{hasText:'Trailhead'}).count(),1);
+  const direct=await visitor.request.get(`${url}/n/${unlisted.id}`);
+  assert.equal(direct.headers()['x-robots-tag'],'noindex');
+  await visitor.locator('.shelf-list a').first().click();
+  await visitor.locator('article.md').waitFor();
+  assert.equal(visitor.url(),`${url}/n/${live.notes[0].id}`);
+  await visitor.reload();
+  await visitor.locator('article.md').waitFor();
+  assert.equal(await visitor.locator('link[rel=canonical]').getAttribute('href'),visitor.url());
+  assert.equal(await fits(visitor),true);
+  await visitor.goto(`${url}/n/${unlisted.id}`);
+  await visitor.locator('article.md',{hasText:'Unselected text'}).waitFor();
+  await visitor.goto(`${origin}/reader/index.html?site=${id}`);
+  await visitor.locator('.hero h1',{hasText:'Trail maps'}).waitFor();
+});
+
+test('Studio presets restore reviewed selections and homepage collections in private and public readers',async t=>{
+  const {page,newPage,click,submit,origin}=await workspace(t);
+  const doc=await newPage();
+  await doc.setContent('<p>Map of the river</p>');
+  const pdf=await doc.pdf();
+  await doc.close();
+  await click('Import vault');
+  await page.getByLabel('Vault name').fill('Journeys');
+  await page.getByLabel(/Include supported media/).check();
+  const zip=zipSync({
+    'Walks/River.md':strToU8('# River route\n\n#outdoors'),
+    'Walks/Side.md':strToU8('# Side trail\n\n#secret-tag'),
+    'Private/Hidden.md':strToU8('Hidden entry'),
+    'Media/Map.pdf':pdf,
+    'Media/Trail.png':png,
+    'Map.canvas':strToU8(JSON.stringify({nodes:[{type:'text',id:'start',text:'Trailhead',lessonTitle:'Hidden answer',
+      x:0,y:0,width:200,height:120}],edges:[]})),
+    'Routes.base':strToU8('views: [{type: table, name: Routes}]'),
+  });
+  await page.locator('input[accept*="zip"]').setInputFiles({name:'walks.zip',mimeType:'application/zip',buffer:Buffer.from(zip)});
+  await page.getByText(/3 notes selected · 2 media/).waitFor();
+  await submit('Import vault');
+  await click('Site Studio');
+  const file=path=>page.getByLabel(path,{exact:true});
+  for(const path of ['Walks/River.md','Walks/Side.md','Media/Map.pdf','Media/Trail.png','Map.canvas','Routes.base']) await file(path).check();
+  await page.getByText('Unlisted notes · 0').click();
+  await page.getByLabel('Make unlisted: Walks/Side.md').check();
+  await click('Navigation');
+  await page.getByLabel('Navigation mode').selectOption('hybrid');
+  const shortcuts=[
+    ['Walks/','Trail folder','#files/Walks'],['#outdoors','Adventure','#tags/outdoors'],
+    ['Map.canvas','Journey board','#canvas/Map.canvas'],['Routes.base','Trip index','#files/Routes.base'],
+    ['Media/Map.pdf','Guide PDF','#files/Media%2FMap.pdf'],
+  ];
+  assert.doesNotMatch(await page.getByLabel('Shortcut destination').innerText(),/secret-tag|Hidden|Side\.md/);
+  for(const [label,name] of shortcuts) {
+    await page.getByLabel('Shortcut destination').selectOption({label});
+    await page.getByLabel('Shortcut label').fill(name);
+    await click('Add shortcut');
+  }
+  await click('Projects');
+  await click('Add project');
+  await page.getByLabel('Project name').fill('Weekend trip');
+  await page.getByLabel('Project cover').selectOption({label:'Media/Trail.png'});
+  await page.getByLabel('Include project in website').check();
+  await click('Homepage');
+  await click('Portfolio');
+  for(const [kind,label,target] of [
+    ['folders','Collections'],['folder','Featured walks','Walks'],['tag','In nature','#outdoors'],
+    ['pdf','Field map','Media/Map.pdf'],['button','Visitor centre','https://example.org/centre'],
+  ]) {
+    await click('Add homepage block');
+    await page.getByLabel('Block type').selectOption(kind);
+    if(kind==='button') {
+      await page.getByLabel('Button URL').fill('https://user:pass@example.org');
+      assert.ok(await button(page,'Add to homepage').isDisabled());
+      await page.getByLabel('Button URL').fill(target);
+    } else if(target) {
+      const options=page.getByLabel('Block destination');
+      assert.doesNotMatch(await options.innerText(),/Private|secret-tag/);
+      await options.selectOption({label:target});
+    }
+    await page.getByLabel('Block label').fill(label);
+    await click('Add to homepage');
+  }
+  await click('Move Featured walks up');
+  await click('Presets');
+  await page.getByLabel('New preset name').fill('Weekend collection');
+  await click('Save preset');
+  await click('Rename');
+  await page.getByLabel('Rename preset').fill('Private preset name');
+  await click('Save name');
+  await page.getByText('Private preset name',{exact:true}).waitFor();
+  await click('Content');
+  await page.getByLabel('Site title').fill('Another edition');
+  await file('Walks/Side.md').uncheck();
+  await file('Media/Map.pdf').uncheck();
+  await file('Map.canvas').uncheck();
+  await click('Homepage');
+  await click('Blog');
+  await page.getByText('Draft saved',{exact:true}).waitFor();
+  await page.reload();
+  await click('Presets');
+  await click('Review preset');
+  assert.equal(await page.getByLabel('Replace current file selection').isChecked(),false);
+  await click('Apply preset to draft');
+  assert.equal(await page.getByLabel('Site title').inputValue(),'Journeys');
+  assert.equal(await file('Media/Map.pdf').isChecked(),false);
+  await click('Undo change');
+  assert.equal(await page.getByLabel('Site title').inputValue(),'Another edition');
+  await page.setViewportSize(mobile);
+  await click('Presets');
+  await click('Review preset');
+  await page.getByLabel('Replace current file selection').check();
+  assert.equal(await fits(page),true);
+  await click('Apply preset to draft');
+  assert.equal(await file('Media/Map.pdf').isChecked(),true);
+  await page.getByText('Unlisted notes · 1').waitFor();
+  await page.getByText('Canvas display settings').click();
+  assert.equal(await page.getByLabel('Guide for this board').inputValue(),'off');
+  await page.getByLabel('Guide readers through cards in file order').check();
+  await page.getByLabel('Publish authored lessons').check();
+  await click('Transfer');
+  const download=page.waitForEvent('download');
+  await click('Export settings JSON');
+  const buffer=await readFile(await (await download).path());
+  const exported=JSON.parse(buffer.toString()).data;
+  assert.deepEqual(exported.studio.sections.slice(-5).map(b=>b.kind),['folder','folders','tag','pdf','button']);
+  assert.equal(exported.studio.sections.at(-2).target,'Media/Map.pdf');
+  assert.equal(exported.projects[0].coverPath,'Media/Trail.png');
+  assert.doesNotMatch(buffer.toString(),/Private preset name|secret-tag|Hidden\.md/);
+  await page.getByLabel('Import settings or theme').setInputFiles({name:'settings.json',mimeType:'application/json',buffer});
+  await page.getByLabel('Replace projects with private drafts').check();
+  await click('Apply to private draft');
+  await click('Projects');
+  assert.equal(await page.getByLabel('Include project in website').isChecked(),false);
+  assert.equal(await page.getByLabel('Project cover').locator('option:checked').innerText(),'Media/Trail.png');
+  await page.getByLabel('Include project in website').check();
+  const reviewed=page.waitForResponse(r=>r.request().method()==='PATCH' && r.request().postDataJSON().action==='preview');
+  await click('Preview website');
+  assert.equal((await reviewed).status(),200);
+  const verify=async scope=>{
+    const image=scope.locator('.project-card img');
+    await image.scrollIntoViewIfNeeded();
+    await image.evaluate(img=>img.decode());
+    for(const [,name,href] of shortcuts)
+      assert.equal(await scope.locator('#rail .site-menu a',{hasText:name}).getAttribute('href'),href);
+    const walks=scope.locator('.folder-cards',{hasText:'Featured walks'});
+    await walks.locator('.site-cards a',{hasText:'River route'}).waitFor();
+    assert.doesNotMatch(await walks.innerText(),/Side trail/);
+    assert.equal(await scope.locator('.folder-cards').count(),2);
+    await scope.getByText('In nature',{exact:true}).waitFor();
+    const viewer=scope.locator('.home-block .pdf-preview');
+    await viewer.scrollIntoViewIfNeeded();
+    await viewer.locator('iframe').waitFor();
+    assert.equal(await scope.getByText('Visitor centre',{exact:true}).getAttribute('href'),'https://example.org/centre');
+  };
+  await verify(page.frameLocator('iframe[title="Private website preview"]'));
+  await click('Publish website');
+  const link=await page.getByText('View site',{exact:true}).getAttribute('href');
+  const visitor=await newPage();
+  await visitor.goto(link);
+  await verify(visitor);
+  const live=await visitor.request.get(`${origin}/api/v1/sites/${new URL(link).searchParams.get('site')}`);
+  assert.doesNotMatch(await live.text(),/Private preset name|Hidden entry|Hidden answer/);
+  await click('Back to settings');
+  await click('Presets');
+  await click('Delete');
+  await click('Confirm deletion');
+  await page.getByText('Private presets · 0/10').waitFor();
+  await visitor.reload();
+  await verify(visitor);
+});
+
+test('Studio reviews new files against saved rules and publishes only included projects and listed bookmarks',async t=>{
+  const {page,click,newNote,submit,newPage}=await workspace(t);
+  await click('Create vault');
+  await page.getByLabel('Vault name').fill('Research');
+  await submit('Create vault');
+  await newNote('Work/Guide','# Field guide');
+  await click('Searches & bookmarks');
+  await page.getByLabel('Save as').fill('Fieldwork');
+  await submit('Bookmark in new collection');
+  await page.getByText('Fieldwork',{exact:true}).waitFor();
+  await submit('Close');
+  await click('Site Studio');
+  await page.getByText('Saved rules · 0').click();
+  await page.getByLabel('Rule target').selectOption('Work');
+  await click('Save rule');
+  assert.equal(await page.getByLabel('Work/Guide.md',{exact:true}).isChecked(),false);
+  await click('Apply 1 to draft');
+  await page.getByText('Draft saved',{exact:true}).waitFor();
+  await click('Editor');
+  await newNote('Work/Later','Keep this private');
+  await click('Site Studio');
+  await page.getByText('Saved rules · 1 · 1 to review').waitFor();
+  assert.equal(await page.getByLabel('Work/Later.md',{exact:true}).isChecked(),false);
+  await click('Navigation');
+  await page.getByLabel('Navigation mode').selectOption('hybrid');
+  await page.getByText('Import bookmarks').click();
+  await page.getByLabel('Bookmark collection').selectOption('Fieldwork');
+  await click('Add 1 shortcuts');
+  await click('Projects');
+  await click('Add project');
+  await page.getByLabel('Project name').fill('Mountain survey');
+  await page.getByLabel('Related note').selectOption({label:'Work/Guide.md'});
+  await click('Add section');
+  await page.getByLabel('Section heading').fill('Findings');
+  await page.getByLabel('Section text').fill('Upper ridge');
+  await page.getByLabel('Include project in website').check();
+  await click('Add project');
+  await page.getByLabel('Project name').fill('Private project');
+  await click('Homepage');
+  await click('Portfolio');
+  await click('Transfer');
+  const download=page.waitForEvent('download');
+  await click('Export settings JSON');
+  const preset=await readFile(await (await download).path());
+  assert.doesNotMatch(preset.toString(),/Private project|Later\.md/);
+  await page.getByLabel('Import settings or theme').setInputFiles({name:'preset.json',mimeType:'application/json',buffer:preset});
+  await page.getByLabel('Replace projects with private drafts').check();
+  await click('Apply to private draft');
+  await click('Projects');
+  assert.equal(await page.getByLabel('Include project in website').isChecked(),false);
+  assert.equal(await page.getByLabel('Project name').inputValue(),'Mountain survey');
+  await page.getByLabel('Include project in website').check();
+  await click('Preview website');
+  await click('Publish website');
+  const url=await page.getByText('View site',{exact:true}).getAttribute('href');
+  const visitor=await newPage();
+  await visitor.goto(url);
+  await visitor.locator('.project-card',{hasText:'Mountain survey'}).click();
+  await visitor.locator('.detail-body',{hasText:'Upper ridge'}).waitFor();
+  await visitor.locator('.detail-body .note-row').click();
+  await visitor.locator('article.md',{hasText:'Field guide'}).waitFor();
+  assert.equal(await visitor.locator('#rail').getByText('Fieldwork',{exact:true}).count(),1);
+  const data=await (await visitor.request.get(new URL('/api/v1/sites/'+new URL(url).searchParams.get('site'),url).href)).text();
+  assert.doesNotMatch(data,/Later\.md|Keep this private|Private project|visibilityRules/);
+});
+
+test('Studio unlisted boards, Bases and images open by link and stay out of the directory',async t=>{
+  const {page,click,submit,newPage,origin}=await workspace(t);
+  await click('Import vault');
+  await page.getByLabel('Vault name').fill('Drawings');
+  await page.getByLabel(/Include supported media/).check();
+  const zip=zipSync({
+    'Start.md':strToU8('# Welcome'),
+    'Media/Map.png':png,
+    'Index.base':strToU8('views: [{type: table, name: Summary, order: [file.name]}]'),
+    'Trip.canvas':strToU8(JSON.stringify({nodes:[{type:'text',id:'x',text:'A detour',lessonTitle:'Private lesson',x:0,y:0,width:210,height:120}],edges:[]})),
+  });
+  await page.locator('input[accept*="zip"]').setInputFiles({name:'site.zip',mimeType:'application/zip',buffer:Buffer.from(zip)});
+  await page.getByText(/1 notes selected · 1 media · 0 skipped · 2 Canvas/).waitFor();
+  await submit('Import vault');
+  await click('Site Studio');
+  await click('Transfer');
+  const preset={profile:{title:'Drawings'},projects:[],canvases:{'Trip.canvas':{draft:true,title:'Do not use'}},
+    studio:{version:1,visibility:[{path:'/',state:'published'},{path:'Index.base',state:'unlisted'}]}};
+  await page.getByLabel('Import settings or theme').setInputFiles({name:'boards.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(preset))});
+  await page.getByText('Excluded disabled or unsupported board: Trip.canvas').waitFor();
+  await page.getByText('2 matching files').waitFor();
+  await page.getByLabel('Replace selection and start page').check();
+  await page.getByLabel(/Include unlisted matches/).check();
+  await click('Apply to private draft');
+  assert.equal(await page.getByLabel('Trip.canvas',{exact:true}).isChecked(),false);
+  await page.getByText('Unlisted files · 1').click();
+  await page.getByLabel('Make unlisted: Index.base').uncheck();
+  await page.getByText('Unlisted files · 0').click();
+  const files=['Media/Map.png','Trip.canvas','Index.base'];
+  for(const file of ['Start.md',...files]) await page.getByLabel(file,{exact:true}).check();
+  await page.getByLabel('Guide readers through cards in file order').check();
+  await page.getByLabel('Publish authored lessons').check();
+  await page.getByText('Canvas display settings').click();
+  await page.getByLabel('Canvas display title').fill('Detours');
+  await page.getByLabel('Canvas summary').fill('River crossing');
+  await page.getByLabel('Guide for this board').selectOption('off');
+  await click('Homepage');
+  await page.getByLabel('Featured Canvas').selectOption('Trip.canvas');
+  await click('Content');
+  await page.getByText('Unlisted files · 0').click();
+  for(const file of files) await page.getByLabel(`Make unlisted: ${file}`).check();
+  await click('Preview website');
+  await click('Publish website');
+  const url=await page.getByText('View site',{exact:true}).getAttribute('href');
+  const visitor=await newPage();
+  const site=await (await visitor.request.get(`${origin}/api/v1/sites/${new URL(url).searchParams.get('site')}`)).json();
+  assert.deepEqual([...site.resources,...site.media].map(f=>f.unlisted),[true,true,true]);
+  assert.equal(site.design.featuredCanvas,undefined);
+  assert.doesNotMatch(JSON.stringify(site),/Private lesson|Do not use/);
+  await visitor.goto(url+'#files');
+  await visitor.locator('#rail a[href="#notes"]').waitFor();
+  assert.doesNotMatch(await visitor.locator('body').innerText(),/Trip|Index\.base|Map\.png/);
+  assert.equal(await visitor.locator('#rail a[href="#canvas"]').count(),0);
+  await visitor.goto(url+'#files/Index.base');
+  await visitor.locator('.base-results tbody tr',{hasText:'Welcome'}).waitFor();
+  await visitor.goto(url+'#files/Media%2FMap.png');
+  await visitor.locator('.file-preview-body img').waitFor();
+  await visitor.goto(url+'#canvas/Trip.canvas');
+  await visitor.getByText('A detour',{exact:true}).first().waitFor();
+  await visitor.locator('.board-title h1',{hasText:'Detours'}).waitFor();
+  await visitor.locator('.board-title p',{hasText:'River crossing'}).waitFor();
+  assert.equal(await visitor.locator('[data-guide-mode]').count(),0);
 });
 
 test('Knowledge Explorer publishes only the reviewed library, graph, guided Canvas and Base', async (t) => {
@@ -659,7 +1320,7 @@ test('Knowledge Explorer publishes only the reviewed library, graph, guided Canv
     edges: [{ id: 'path', fromNode: 'start', toNode: 'finish' }],
   });
   const files = {
-    'Start.md': '---\ntags: [coast]\naliases: [Portside]\nkey: private-key\n---\n# Lighthouse\n\nTry [[Walk]]\n\n![[List.base]]\n\n```js\nconst flag = true;\n```',
+    'Start.md': '---\ntags: [coast]\naliases: [Portside]\nkey: private-key\n---\n# Lighthouse\n\nTry [[Walk]]\n\n![[List.base]]\n\n```js\nconst flag = true;\n```\n\n```mermaid\nsequenceDiagram\n  autonumber\n  Browser->>Server: Send request\n  Server-->>Browser: Return rows\n  Note over Browser,Server: Complete\n```',
     'Walk.md': '---\nprerequisites: [Start.md, Secret.md]\nwriteup: Guide\nwriteup_canvas: Boards/Map.canvas\n---\n# Walking route\n\nFrom the shore',
     'Secret.md': 'Hidden-cabin',
     'session-notes.md': 'private-transcript',
@@ -685,9 +1346,17 @@ test('Knowledge Explorer publishes only the reviewed library, graph, guided Canv
   for (const label of ['Start.md', 'List.base', 'Publish reader metadata', 'Guide readers through cards in file order']) {
     await page.getByLabel(label, { exact: true }).check();
   }
-  await page.getByText('Branding & typography').click();
+  await page.getByLabel('Publish authored lessons').check();
+  await page.getByText('Canvas display settings').click();
+  await page.getByText('Lesson order and evidence · 2').click();
+  await page.getByLabel('Lesson card').selectOption('finish');
+  await click('Earlier');
+  assert.doesNotMatch(await page.getByLabel('Evidence source').innerText(),/Secret\.md|Private\.base/);
+  await page.getByLabel('Evidence source').selectOption({label:'Walk.md'});
+  await page.getByLabel('Evidence label').fill('Route information');
+  await click('Design');
   await page.getByRole('textbox', { name: 'Headline' }).fill('Field guide');
-  await page.getByText('Homepage & navigation').click();
+  await click('Homepage');
   await page.getByLabel('Code comparison example links to').selectOption({ label: 'Start.md' });
   await click('Preview website');
   const preview = page.frameLocator('iframe[title="Private website preview"]');
@@ -709,6 +1378,11 @@ test('Knowledge Explorer publishes only the reviewed library, graph, guided Canv
   await visitor.locator('.diff-mode:visible').getByText(/Draft site/).first().waitFor();
   await visitor.locator('.board-preview .text-link').click();
   await visitor.locator('.guide-progress', { hasText: 'Step 1 of 2' }).waitFor();
+  await visitor.locator('.guide-description:visible',{hasText:'Read the map'}).first().waitFor();
+  const published=await response.json();
+  const walk=published.notes.find(n=>n.path==='Walk.md');
+  assert.deepEqual(JSON.parse(published.resources.find(r=>r.path==='Boards/Map.canvas').text).nodes.map(n=>n.id),['start','finish']);
+  assert.equal(await visitor.locator('.guide-evidence-link:visible',{hasText:'Route information'}).first().getAttribute('href'),`#notes/${walk.id}`);
   await visitor.locator('[data-guide-move="next"]').click();
   await visitor.locator('.guide-progress', { hasText: 'Step 2 of 2' }).waitFor();
   await visitor.locator('#rail a[href="#graph"]').click();
@@ -723,6 +1397,18 @@ test('Knowledge Explorer publishes only the reviewed library, graph, guided Canv
   await visitor.locator('.vault-search-results .result').first().click();
   await visitor.locator('article.md .code-frame').waitFor();
   assert.equal(await visitor.locator('article.md .query-output tbody tr').count(), 2);
+  const diagram=visitor.locator('.diagram-frame');
+  await diagram.locator('text.actor').first().waitFor();
+  assert.equal(await diagram.locator('text.actor').first().evaluate(el=>getComputedStyle(el).textAnchor),'middle');
+  assert.equal(await diagram.locator('svg style,svg foreignObject,svg a').count(),0);
+  await button(diagram,'Fullscreen diagram').click();
+  await button(diagram,'Zoom in').click();
+  assert.equal(await button(diagram,'Reset zoom').textContent(),'125%');
+  await button(diagram,'Reset zoom').click();
+  const image=visitor.waitForEvent('download');
+  await button(diagram,'Download diagram as PNG').click();
+  assert.equal((await readFile(await (await image).path())).subarray(1,4).toString(),'PNG');
+  await button(diagram,'Close diagram').click();
   await visitor.locator('.reader-tools [data-bookmark]').click();
   await visitor.locator('[data-action="reader-settings"]').click();
   await visitor.locator('#reader-settings [value="paper"]').check();
@@ -732,6 +1418,14 @@ test('Knowledge Explorer publishes only the reviewed library, graph, guided Canv
   assert.equal(await visitor.locator('html').evaluate(el => el.style.getPropertyValue('--theme-bg')), '#f9f7f2');
   await visitor.locator('#rail a[href="#bookmarks"]').click();
   await visitor.locator('#main').getByText('Lighthouse').first().waitFor();
+  await visitor.goto(`${live}#files/List.base`);
+  await visitor.locator('.file-preview-body .base-results tbody').waitFor();
+  assert.equal(await visitor.locator('.base-results tbody tr').count(),2);
+  await visitor.getByLabel('Result layout').selectOption('cards');
+  await visitor.getByLabel('Search records').fill('Lighthouse');
+  assert.equal(await visitor.locator('.base-results .base-cards li').count(),1);
+  await visitor.locator('.base-results a').click();
+  await visitor.locator('article.md .diagram-drawn').waitFor();
   await visitor.goto(`${live}#recover`);
   await visitor.getByText('Unavailable', { exact: true }).first().waitFor();
 });

@@ -1,15 +1,17 @@
 import { useEffect, useMemo, useRef, useState, type RefObject } from 'react';
-import { ArrowLeft, Code2, FolderOpen, History, Maximize2, Minimize2, Share2, Trash2, Workflow } from 'lucide-react';
+import { ArrowLeft, Check, ChevronDown, Code2, FileX2, FolderOpen, History, Maximize2, Minimize2, Share2, Trash2, Workflow, Table2, X } from 'lucide-react';
 import { errorMessage, request, type NoteFile, type Vault } from './api';
 import { Modal } from './Picker';
 import CanvasBoard from './CanvasBoard';
 import { baseDocument, BaseEditor } from './BaseEditor';
-import { readBoard } from './canvasModel';
+import { readBoard, repairDimensions } from './canvasModel';
+import { CanvasLoading } from './CanvasLoading';
 import { useCanvasFiles } from './useCanvasFiles';
 import './resources.css';
+import { CanvasIllustration } from './CanvasChrome';
 
 type Version = NoteFile & { id: string; at: string; revision: number };
-type Props = { endpoint: string; dirty: RefObject<boolean>; vault?: Vault; home?: string };
+type Props = { endpoint: string; dirty: RefObject<boolean>; vault?: Vault; home?: string; initial?: Parameters<typeof useCanvasFiles>[2] };
 const panels = { history: 'File history', trash: 'File trash', share: 'Share canvas' };
 const timestamp = (at: string) => new Date(at).toLocaleString();
 
@@ -35,32 +37,108 @@ function Conflicts({ store }: { store: ReturnType<typeof useCanvasFiles> }) {
   </Modal>;
 }
 
-export default function Resources({ endpoint, dirty, vault, home }: Props) {
-  const store = useCanvasFiles(endpoint, dirty);
+function recentFiles(key: string): string[] {
+  try {
+    const data = JSON.parse(sessionStorage.getItem(key) ?? '[]');
+    if (Array.isArray(data)) return data.filter(path=>typeof path==='string').slice(0,4);
+  } catch { /* Optional per-tab preference. */ }
+  return [];
+}
+
+function SwitchFile({files, recent, select, close}:{
+  files: NoteFile[]; recent: string[]; select:(path:string)=>void; close:()=>void;
+}) {
+  const [query,search] = useState('');
+  const paths = files.map(f=>f.path).filter(path=>path.toLowerCase().includes(query.trim().toLowerCase())).sort();
+  const groups = new Map<string,string[]>();
+  for (const path of paths) {
+    const folder = path.split('/').slice(0,-1).join('/') || 'Vault root';
+    groups.set(folder,[...(groups.get(folder)??[]),path]);
+  }
+  const item=(path:string,full=false)=><button type="button" className="plain" key={path} title={path} onClick={()=>select(path)}>
+    {/\.base$/i.test(path)?<Table2 />:<Workflow />}{full?path:path.split('/').pop()}</button>;
+  return <Modal title="Open file" busy={false} close={close}>
+    <input type="search" aria-label="Search Canvas and Base files" placeholder="Search by file or folder" value={query}
+      onChange={e=>search(e.target.value)} onKeyDown={e=>{if(e.key==='Enter' && paths.length) select(paths[0]);}} />
+    <div className="resource-results">
+      {!query && recent.length>1 && <><small>Recently opened</small>{recent.slice(1).map(path=>item(path,true))}</>}
+      {Array.from(groups,([folder,list])=><section key={folder}><small>{folder}</small>{list.map(path=>item(path))}</section>)}
+      {!paths.length && <p>No matching files.</p>}
+    </div>
+  </Modal>;
+}
+
+export default function Resources({ endpoint, dirty, vault, home, initial }: Props) {
+  const store = useCanvasFiles(endpoint, dirty, initial);
   const { files, saved, busy, error, setError, change, sync, closed, conflict } = store;
-  const [path, setPath] = useState('');
+  const recentKey = `vaultcms:recent:${endpoint}`;
+  const [path, setPath] = useState(()=>recentFiles(recentKey)[0] ?? '');
+  const [switching,setSwitching] = useState(false);
+  const [destination, setDestination] = useState('');
   const [name, setName] = useState('');
+  const [nameError,setNameError]=useState('');
   const [source, setSource] = useState(false);
   const [focus, setFocus] = useState(false);
   const [panel, setPanel] = useState<keyof typeof panels>();
   const [versions, setVersions] = useState<Version[]>();
-  const [choicesOpen, setChoicesOpen] = useState(true);
+  const [choicesOpen, setChoicesOpen] = useState(false);
+  const fileTrigger = useRef<HTMLButtonElement>(null);
+  const filePanel = useRef<HTMLDivElement>(null);
+  useEffect(()=>{
+    if (!choicesOpen) return;
+    const dismiss = (e:PointerEvent) => {
+      const el=e.target as Node;
+      if (!filePanel.current?.contains(el) && !fileTrigger.current?.contains(el)) setChoicesOpen(false);
+    };
+    const escape = (e:KeyboardEvent) => {
+      if (e.key==='Escape' && !document.querySelector('dialog[open]')) {
+        setChoicesOpen(false);
+        fileTrigger.current?.focus();
+      }
+    };
+    document.addEventListener('pointerdown',dismiss);
+    document.addEventListener('keydown',escape);
+    return ()=>{ document.removeEventListener('pointerdown',dismiss);document.removeEventListener('keydown',escape); };
+  },[choicesOpen]);
+  const [converting, setConverting] = useState(false);
+  const [addedNotes, setAddedNotes] = useState<Vault['notes']>([]);
+  const currentVault = useMemo(() => vault && addedNotes.length ? { ...vault, notes: [...vault.notes, ...addedNotes] } : vault, [vault, addedNotes]);
   const file = files.find(item => item.path === path) ?? files[0];
   const canvas = /\.canvas$/i.test(file?.path);
   const board = useMemo(() => file && canvas && readBoard(file.text), [file, canvas]);
+  const repair = useMemo(()=>file && canvas && !board ? repairDimensions(file.text) : undefined,[file,canvas,board]);
   const base = useMemo(() => file && !canvas && baseDocument(file.text), [file, canvas]);
   const editors = saved?.editors?.filter(item => item.path === file?.path) ?? [];
   // A remote deletion can switch the selected file. Never carry a pending
   // recipient code or a history selection over to the replacement.
-  useEffect(() => { setPanel(undefined); }, [file?.path]);
+  useEffect(() => {
+    setPanel(undefined);
+    if (!file) return;
+    setPath(file.path);
+    const next = [file.path,...recentFiles(recentKey).filter(p=>p!==file.path && files.some(f=>f.path===p))].slice(0,4);
+    try { sessionStorage.setItem(recentKey,JSON.stringify(next)); } catch { /* Optional. */ }
+  }, [file?.path,recentKey]);
   const stack = useMemo(() => ({ past: [] as string[], future: [] as string[], group: '', last: 0 }), [file?.path, store.epoch]);
   const editor = useRef<HTMLElement>(null);
   const back = home ?? '#/dashboard';
   const pending = dirty.current;
   const locked = busy || pending;
+  useEffect(()=>{
+    if (!destination) return;
+    if (closed || (error && pending) || conflict) { setDestination(''); return; }
+    if (busy) return;
+    if (pending) { void sync('save'); return; }
+    location.hash=destination;
+  },[destination,busy,pending,error,closed,conflict]);
+  function leave(target:string) {
+    if (closed || conflict) return;
+    setDestination(target);
+    if (pending && !busy) { setError(''); void sync('save'); }
+  }
   function select(value: string) {
-    setPath(value); setSource(false); setPanel(undefined);
-    if (matchMedia('(max-width: 760px)').matches) setChoicesOpen(false);
+    setSwitching(false);
+    setPath(value); setSource(false); setPanel(undefined); setNameError('');
+    setChoicesOpen(false);
   }
   function replace(text: string) { change(files.map(item => item === file ? { ...item, text } : item)); }
   function update(text: string, group = '') {
@@ -83,7 +161,7 @@ export default function Resources({ endpoint, dirty, vault, home }: Props) {
     const next = name.trim().replace(/\.(canvas|base)$/i, '') + ext;
     if (next === ext || next.length > 240 || next.split('/').some(part => !part || /^[._]|[. ]$|[\\:*?"<>|\x00-\x1f]/.test(part)) ||
       files.some(item => item.path.normalize().toLowerCase() === next.normalize().toLowerCase())) {
-      setError('Enter a valid, unique vault path.'); return;
+      setNameError('Enter a valid, unique vault path.'); return;
     }
     const text = ext === '.canvas' ? '{"nodes":[],"edges":[]}' : 'views:\n  - name: Notes\n    type: table\n    order: [file.name, file.tags]\n';
     change([...files, { path: next, text }]); select(next); setName('');
@@ -121,48 +199,65 @@ export default function Resources({ endpoint, dirty, vault, home }: Props) {
       .then(data => setVersions(data.entries)).catch(cause => { if (!controller.signal.aborted) setError(errorMessage(cause)); });
     return () => controller.abort();
   }, [endpoint, panel, file?.path, saved?.revision]);
+  if (!saved && !error && !closed) return <CanvasLoading />;
   if (!saved || closed) return <main className="center">
     <a href={back}><ArrowLeft /> Back</a><p role="status">{error || 'Opening Canvas…'}</p>
     {closed && pending && <p>Access ended. Copy your unsaved source before leaving.</p>}
     {closed && pending && files.map(item => <label key={item.path}>{item.path}<textarea readOnly value={item.text} /></label>)}
     {error && !closed && <button onClick={() => void sync()}>Retry</button>}
   </main>;
-  return <main className={`resource-editor${focus ? ' focused' : ''}`} ref={editor} inert={store.deleting}>
+  const newFile = vault && <form className="create-resource" onSubmit={e=>{e.preventDefault();if(name.trim() && files.length<50) create('.canvas');}}>
+    <label>File name<input aria-label="New file path" aria-invalid={!!nameError} placeholder="e.g. Projects/Research" maxLength={240} value={name} onChange={e=>{setName(e.target.value);setNameError('');}} /></label>
+    {nameError && <small className="danger" role="alert">{nameError}</small>}
+    {files.length>=50 && <small>This vault has reached the 50-file limit.</small>}
+    <div>
+      <button type="submit" disabled={!name.trim() || files.length>=50}><Workflow />New Canvas</button>
+      <button type="button" className="secondary" disabled={!name.trim() || files.length>=50} onClick={()=>create('.base')}><Table2 />New Base</button>
+    </div>
+  </form>;
+  const trashButton = vault && <button className="plain" disabled={locked} onClick={()=>{setChoicesOpen(false);setPanel('trash');}}><Trash2 /> File trash ({saved.trash?.length ?? 0})</button>;
+  return <main className={`resource-editor${focus ? ' focused' : ''}`} ref={editor} inert={store.deleting || converting}>
     <header className="canvas-bar">
-      {!focus && <a href={back} title={vault?.name ?? 'Dashboard'} aria-label="Back"><ArrowLeft /></a>}
-      <button className="icon" aria-label="File tools" title="File tools" aria-pressed={choicesOpen && !focus} onClick={() => {
+      {!focus && <a href={back} title={vault?.name ?? 'Dashboard'} aria-label="Back" onClick={e=>{
+        if(e.metaKey || e.ctrlKey || e.shiftKey) return;
+        e.preventDefault();
+        leave(back);
+      }}><ArrowLeft /></a>}
+      {file && <button ref={fileTrigger} className="plain file-trigger" aria-label="File tools" title="Create, manage or restore files" aria-expanded={choicesOpen && !focus} onClick={() => {
         if (focus) void fullscreen();
         setChoicesOpen(!choicesOpen || focus);
-      }}><FolderOpen /></button>
-      {file ? <select aria-label="Open file" value={file.path} onChange={e => select(e.target.value)}>
-        {files.map(item => <option key={item.path}>{item.path}</option>)}
-      </select> : <strong>Canvas &amp; Bases</strong>}
-      <small className="canvas-status" role="status">{pending ? busy ? 'Saving…' : 'Unsaved' : 'Saved'}</small>
-      {!focus && <>
+      }}><FolderOpen /><span>Files</span></button>}
+      {file ? <button className="plain resource-picker" aria-label="Open file" title={file.path} onClick={()=>setSwitching(true)}>
+        {canvas?<Workflow />:<Table2 />}<b>{file.path.split('/').pop()}</b><ChevronDown /></button> : <strong>Canvas &amp; Bases</strong>}
+      {file && !vault && <small className="shared-status">Shared board</small>}
+      <small className="canvas-status" role="status" aria-label={error?'Save needs attention':pending?'Changes pending':'All changes saved'} title={error?'Save needs attention':pending?'Changes pending':'All changes saved'}>
+        {file && <><i className={error?'failed':pending?'pending':''} /><span>{error?'Check save':pending ? store.saving ? 'Saving…' : 'Unsaved' : 'Saved'}</span></>}
+      </small>
+      {!focus && file && <>
         {vault && canvas && <button className="secondary" disabled={locked} onClick={() => setPanel('share')} aria-label="Share"><Share2 /><span>Share{editors.length ? ` (${editors.length})` : ''}</span></button>}
-        <button disabled={busy || !!conflict} onClick={async () => {
-          if (await sync('save')) location.hash = home ? `${home}/canvas-saved` : back;
-        }}>Save files</button>
+        <button aria-label="Done" title="Save and return" disabled={!!destination || !!conflict} onClick={()=>leave(home ? `${home}/canvas-saved` : back)}>
+          <Check /><span>Done</span></button>
       </>}
       <button className="icon" aria-label={focus ? 'Exit fullscreen' : 'Fullscreen'} title="Toggle fullscreen" onClick={fullscreen}>
         {focus ? <Minimize2 /> : <Maximize2 />}
       </button>
     </header>
-    {!focus && (choicesOpen || !file) && <div className="canvas-bar file-tools">
+    {switching && !conflict && <SwitchFile files={files} recent={recentFiles(recentKey).filter(p=>files.some(f=>f.path===p))} select={select} close={()=>setSwitching(false)} />}
+    {!focus && choicesOpen && file && <div className="file-tools" ref={filePanel}>
+      <div className="row"><strong>{vault?'Files':'Shared canvas'}</strong><button className="icon" aria-label="Close file tools" onClick={()=>setChoicesOpen(false)}><X /></button></div>
+      {newFile}
       {vault ? <>
-        <input aria-label="New file path" placeholder="Folder / file name" maxLength={240} value={name} onChange={e => setName(e.target.value)} />
-        <button className="secondary" disabled={!name.trim() || files.length >= 50} onClick={() => create('.canvas')}>New Canvas</button>
-        <button className="secondary" disabled={!name.trim() || files.length >= 50} onClick={() => create('.base')}>New Base</button>
-        {file && <button className="plain" disabled={locked} onClick={() => setPanel('history')}><History /> File history</button>}
-        <button className="plain" disabled={locked} onClick={() => setPanel('trash')}><Trash2 /> File trash ({saved.trash?.length ?? 0})</button>
+        <button className="plain" disabled={locked} onClick={() => {setChoicesOpen(false);setPanel('history');}}><History /> File history</button>
+        {trashButton}
         {file && <button className="plain danger" disabled={locked} onClick={async () => {
           if (confirm(`Move ${file.path} to trash? This revokes editing access. The live site keeps its snapshot.`)) {
             if (await sync({ action: 'delete', path: file.path })) select('');
           }
-        }}>Delete file</button>}
+        }}><FileX2 />Delete file</button>}
       </> : <small>Shared canvas · Editing access to this file only</small>}
-      {file && <button className="plain" aria-pressed={source} onClick={() => setSource(!source)}><Code2 /> Edit source</button>}
+      <button className="plain" aria-pressed={source} onClick={() => {setChoicesOpen(false);setSource(!source);}}><Code2 />{source?'Visual editor':'Edit source'}</button>
     </div>}
+    {source && (board || base) && <button className="plain source-return" onClick={()=>setSource(false)}><Workflow />Visual editor</button>}
     {error && !panel && <div className="error" role="alert">{error} <button className="plain" onClick={() => {
       setError(''); void sync(pending ? 'save' : undefined);
     }}>Retry</button>
@@ -170,18 +265,47 @@ export default function Resources({ endpoint, dirty, vault, home }: Props) {
         if (confirm('Discard all unsaved Canvas and Base changes?')) { dirty.current = false; location.reload(); }
       }}>Discard unsaved edits</button>}
     </div>}
-    {!file ? <div className="empty"><Workflow /><h2>Create your first canvas</h2>
-      <p>Enter a file name above and choose New Canvas. Add notes, media and connections on the board.</p></div>
+    {!file ? <div className="resource-welcome"><section>
+      <CanvasIllustration /><h2>Create your first canvas</h2>
+      <p>Connect notes and ideas on a canvas, or create a Base to organize them in a table.</p>
+      {newFile}{!!saved.trash?.length && trashButton}
+    </section></div>
       : source || (!board && !base) ? <div className="file-source">
-        {!board && !base && <small>Visual editing unavailable. Check the file format. Source edits still autosave.</small>}
+        {repair ? <div className="repair-banner"><div><strong>Invalid size on {repair.count} {repair.count===1?'card':'cards'}</strong>
+          <p>Repair sizes and reopen the board. Cards, connections and custom fields are kept. The repair will autosave.</p></div>
+          <button disabled={busy} onClick={()=>{update(repair.text);setSource(false);}}>Repair sizes</button></div>
+          : !board && !base && <small>Visual editing unavailable. Check the file format. Source edits still autosave.</small>}
         <label>{canvas ? 'Canvas JSON' : 'Base YAML'}<textarea spellCheck={false} value={file.text} onChange={e => update(e.target.value, 'source')} /></label>
-      </div> : board ? <CanvasBoard key={file.path} board={board} update={(value, group) => update(JSON.stringify(value), group)}
-        vault={vault} endpoint={endpoint.replace(/\/canvas$/, '')} openNote={home ? id => { location.hash = `${home}/${id}`; } : undefined}
+      </div> : board ? <CanvasBoard key={file.path} viewKey={`${recentKey}:viewport:${file.path}`} board={board} update={(value, group) => {
+        const text = JSON.stringify(value);
+        if (!readBoard(text)) return setError('That edit exceeds the board limits. Your previous board is intact.');
+        update(text, group);
+      }}
+        vault={currentVault} endpoint={endpoint.replace(/\/canvas$/, '')} openNote={home ? id => leave(`${home}/${id}`) : undefined}
+        convert={vault ? async card => {
+          const name = prompt('New Markdown path (visible to board editors)', 'Untitled.md')?.trim();
+          if (!name) return;
+          const path = /\.(md|markdown)$/i.test(name) ? name : name + '.md';
+          const note = { path, text: card.text ?? '' };
+          const text = JSON.stringify({ ...board, nodes: board.nodes.map(n => n === card ? { ...n, type:'file', file:path, text:undefined, architecture:undefined } : n) });
+          setConverting(true);
+          try {
+            if (!await sync('save')) return setError('Wait for saving to finish, then convert again.');
+            const resources = files.map(item=>item===file ? { ...file, text } : item);
+            const result = await request<{noteId:string}>(endpoint.replace(/\/canvas$/, ''), {
+              method:'PATCH', body:JSON.stringify({ action:'create', note, resources, revision:store.revision() }),
+            });
+            setAddedNotes(old=>[...old,{...note,id:result.noteId}]);
+            await sync();
+          } catch (err) { setError(errorMessage(err)); }
+          finally { setConverting(false); }
+        } : undefined}
         undo={stack.past.length ? () => step(stack.past, stack.future) : undefined}
         redo={stack.future.length ? () => step(stack.future, stack.past) : undefined}
-        paths={vault ? [...vault.notes.map(item => item.path), ...vault.media.map(item => `Media/${item.name}`),
+        paths={currentVault ? [...currentVault.notes.map(item => item.path), ...currentVault.media.map(item => `Media/${item.name}`),
           ...files.filter(item => /\.base$/i.test(item.path)).map(item => item.path)] : []} />
-        : base && <div className="base-editor"><BaseEditor key={`${file.path}:${store.epoch}`} data={base} update={update} /></div>}
+        : base && <div className="base-editor"><BaseEditor key={`${file.path}:${store.epoch}`} data={base} update={update}
+          notes={currentVault?.notes} home={home} leave={leave} /></div>}
     {conflict ? <Conflicts store={store} /> : panel && <Modal title={panels[panel]} busy={busy} close={() => setPanel(undefined)}>
       <div className="resource-panel">
         {error && <p className="error" role="alert">{error}</p>}

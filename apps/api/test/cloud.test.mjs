@@ -13,10 +13,13 @@ import { S3Client } from '@aws-sdk/client-s3';
 import { API_PATH } from '../dist/app.js';
 import { hashPassword } from '../dist/auth.js';
 import { readConfig } from '../dist/config.js';
-import { publicProperties, publicResources } from '../dist/publication.js';
+import { publicProperties, publicResources, publicSteps } from '../dist/publication.js';
 import { bucketStore, configureStorage } from '../dist/storage.js';
 import { retryRemovals, trackObject } from '../dist/uploads.js';
 import { fixture, hasDatabase } from './fixture.mjs';
+import { inkNote } from '../../test/ink.mjs';
+import { zipSync } from 'fflate';
+import { samsungArchive } from '../dist/samsungArchive.js';
 
 const exec = promisify(execFile);
 const databaseTest = { skip: hasDatabase ? false : 'Set TEST_MONGODB_URI to run integration tests' };
@@ -41,6 +44,7 @@ test('reader metadata and resources only include supported public fields', () =>
   assert.throws(() => canvas({ type: 'link', url: 'https://name:password@example.com' }));
   assert.throws(() => canvas({ type: 'file', file: 'Secret.md' }));
   assert.throws(() => canvas({ type: 'group', background: 'Private.png' }));
+  assert.doesNotMatch(canvas({ type:'text', text:'Visible', architecture:{owner:'private'}, locked:true })[0].text,/private|locked/);
   assert.doesNotMatch(canvas({ type: 'file', file: 'Trail.md', plugin: 'private' })[0].text, /private/);
   const lesson = { path: 'Map.canvas', text: JSON.stringify({
     nodes: ['a','b','c'].map(id => ({ id, type: 'text', text: id, width: 10, height: 10, x: 0, y: 0,
@@ -50,9 +54,48 @@ test('reader metadata and resources only include supported public fields', () =>
   assert.doesNotMatch(publicResources([lesson], [lesson.path], approved)[0].text, /lesson|Choice|hidden/);
   assert.match(publicResources([lesson], [lesson.path], approved, true)[0].text, /Choice/);
   assert.doesNotMatch(publicResources([lesson], [lesson.path], approved, true)[0].text, /hidden/);
+  const both=publicResources([lesson,{...lesson,path:'Quiet.canvas'}],[lesson.path,'Quiet.canvas'],approved,new Set([lesson.path]));
+  assert.match(both[0].text,/Optional lesson/);
+  assert.doesNotMatch(both[1].text,/lesson|Choice|hidden/);
+  const sources=new Map([['Table.base',false],['pdf',true]]);
+  const order=[{node:'c',evidence:{source:'pdf',label:'Reference',page:2}},
+    {node:'a',evidence:{source:'Table.base',label:'Results'}},{node:'b',evidence:{source:'secret',label:'Hidden'}}];
+  assert.deepEqual(publicSteps(order,both[0],sources),[order[0],order[1],{node:'b'}]);
+  assert.throws(()=>publicSteps(order.slice(1),both[0],sources));
+  assert.throws(()=>publicSteps([...order].reverse(),both[0],sources));
+  assert.throws(()=>publicSteps(order,both[0],new Map([['pdf',false]])));
   const invalid = JSON.parse(lesson.text);
   invalid.edges.push({ id: 'nested', fromNode: 'b', toNode: 'c', lessonBranch: 'Nested' });
   assert.throws(() => publicResources([{ ...lesson, text: JSON.stringify(invalid) }], [lesson.path], approved, true));
+});
+
+test('Samsung originals reject malformed archives and cannot be explicitly published', databaseTest, async t => {
+  const files = {'note.note':new Uint8Array(80),'a.page':new Uint8Array(120)};
+  for (const extra of ['../bad','A.page','nested/note.note','__proto__/entry']) {
+    await assert.rejects(samsungArchive(new Blob([zipSync({...files,[extra]:new Uint8Array(90)})])));
+  }
+  const { origin, collections }=await fixture(t);
+  const headers = { Origin:origin, 'Content-Type':'application/json' };
+  const call=(path,method,body)=>fetch(origin+API_PATH+path,{method,headers,body:JSON.stringify(body)});
+  const res=await call('/auth/register','POST',{email:`${randomUUID()}@example.com`,password:randomUUID()});
+  headers.Cookie=res.headers.get('set-cookie').split(';')[0];
+  const workspace=await collections.workspaces.findOne({});
+  const base=`/workspaces/${workspace._id}/vaults`;
+  const {id}=await (await call(base,'POST',{name:'Ink',notes:[{path:'Start.md',text:'Hello'}]})).json();
+  const path=`${base}/${id}`;
+  const bytes=inkNote();
+  const uploaded=await fetch(`${origin}${API_PATH}${path}/media?name=ink.sdocx&revision=1`,{
+    method:'POST',headers:{...headers,'Content-Type':'application/octet-stream'},body:bytes,
+  });
+  assert.equal(uploaded.status,201);
+  const {file}=await uploaded.json();
+  const original=await call(`${path}/media/${file.id}`,'GET');
+  assert.match(original.headers.get('content-disposition'),/^attachment/);
+  assert.deepEqual(Buffer.from(await original.arrayBuffer()),bytes);
+  const vault=await (await call(path,'GET')).json();
+  const settings={theme:'dusk',title:'Ink',included:[vault.notes[0].id],mediaIds:[file.id]};
+  assert.equal((await call(path,'PATCH',{action:'preview',revision:2,settings})).status,400);
+  assert.equal((await fetch(`${origin}${API_PATH}/sites/${id}/media/${file.id}`)).status,404);
 });
 
 test('upload staging enforces scanner decisions, shared quotas and cleanup without deleting referenced files', databaseTest, async t => {
@@ -119,11 +162,163 @@ test('production registration is opt-in and invalid configuration is rejected', 
   assert.equal(readConfig({ ...production, PUBLIC_ORIGIN: 'https://sites.example.net/' }).publicOrigin, 'https://sites.example.net');
 });
 
+test('Studio presets are private, revision checked and independent of live content and publication approval',databaseTest,async t=>{
+  const {origin}=await fixture(t);
+  const call=(cookie,path,body,method=body?'POST':'GET')=>fetch(origin+API_PATH+path,{
+    method,headers:{Origin:origin,'Content-Type':'application/json',...(cookie && {Cookie:cookie})},body:JSON.stringify(body),
+  });
+  const signup=async()=>{
+    const response=await call('','/auth/register',{email:`${randomUUID()}@example.org`,password:randomUUID()});
+    return response.headers.get('set-cookie').split(';')[0];
+  };
+  const owner=await signup(),visitor=await signup();
+  const workspace=(await (await call(owner,'/workspaces')).json()).workspaces[0];
+  const base=`/workspaces/${workspace.id}/vaults`;
+  const {id}=await (await call(owner,base,{name:'Library',notes:[
+    {path:'Guides/Start.md',text:'---\ntags: [private-tag]\n---\n# First\n\n#river'},
+    {path:'Other/Unlisted.md',text:'Secret body #unlisted'},{path:'Private/Hidden.md',text:'Excluded content #never'},
+  ],resources:['Guided.canvas','Restricted.canvas'].map(path=>({path,text:JSON.stringify({
+    nodes:[{id:'first',type:'text',text:'Start',x:0,y:0,width:160,height:120,lessonTitle:'Lesson'}],edges:[],
+  })}))})).json();
+  const path=`${base}/${id}`,url=path+'/presets';
+  const vault=await (await call(owner,path)).json();
+  const [first,second]=vault.notes;
+  const blocks=[
+    {kind:'folder',target:'Guides'},{kind:'tag',target:'river'},{kind:'folder',target:'Other'},
+    {kind:'tag',target:'unlisted'},{kind:'tag',target:'private-tag'},{kind:'folder',target:'Private'},
+    {kind:'pdf',target:randomUUID()},{kind:'button',target:'https://hidden.example.org'},
+  ].map((b,i)=>({...b,key:`block${i+1}`,label:`Label ${i+1}`}));
+  const shortcuts=[
+    {kind:'folder',target:'Guides'},{kind:'tag',target:'river'},{kind:'folder',target:'Other'},
+    {kind:'tag',target:'unlisted'},{kind:'resource',target:'Private.canvas'},{kind:'media',target:randomUUID()},
+  ].map((item,i)=>({...item,label:`Shortcut ${i+1}`,position:'header',group:'Unused group'}));
+  const boards=vault.resources.map(({path},index)=>({path,title:'',summary:'',guide:index?'cards':'inherit',
+    steps:[{node:'first',evidence:{source:index?first.id:second.id,label:'Omit evidence'}}]}));
+  const settings={...vault.settings,slug:'library',included:[first.id,second.id],unlisted:[second.id],resourcePaths:boards.map(b=>b.path),
+    visibilityRules:[{path:'Private',state:'private'}],design:{metadata:false,discovery:'noindex',lessons:true,walkthrough:true,boards,
+      sections:['hero',...blocks.slice(0,7).map(b=>b.key)],homeBlocks:blocks,menuMode:'hybrid',shortcuts}};
+  const review=config=>call(owner,path,{revision:1,action:'preview',settings:config},'PATCH');
+  for(const target of ['javascript:alert(1)','https://name:pass@example.org']) {
+    const bad={...settings,design:{homeBlocks:[{...blocks[7],target}]}};
+    assert.equal((await review(bad)).status,400);
+  }
+  const preview=(await (await review(settings)).json()).preview;
+  assert.deepEqual(preview.design.homeBlocks,blocks.slice(0,2));
+  assert.deepEqual(preview.design.shortcuts,shortcuts.slice(0,2).map(({group,...item})=>item));
+  assert.deepEqual(preview.design.boards[0].steps,[{node:'first'}]);
+  assert.equal(preview.design.boards[1].steps,undefined);
+  assert.doesNotMatch(JSON.stringify(preview),/Omit evidence/);
+  assert.doesNotMatch(JSON.stringify(preview),/private-tag|hidden\.example|Label [3-8]|Excluded content/);
+  const save={action:'save',revision:2,version:0,name:'My private layout'};
+  for(const [cookie,status] of [['',401],[visitor,404]]) {
+    assert.equal((await call(cookie,url)).status,status);
+    assert.equal((await call(cookie,url,save)).status,status);
+  }
+  assert.deepEqual(await (await call(owner,url)).json(),{version:0,entries:[]});
+  assert.equal((await call(owner,url,{...save,revision:1})).status,409);
+  assert.equal((await call(owner,url,{...save,settings:{title:'Arbitrary settings'}})).status,400);
+  assert.equal((await call(owner,url,{...save,settings:{text:'x'.repeat(2048)}})).status,413);
+  const writes=await Promise.all([call(owner,url,save),call(owner,url,save)]);
+  assert.deepEqual(writes.map(r=>r.status).sort(),[200,409]);
+  const result=await (await call(owner,url)).json();
+  const [preset]=result.entries;
+  assert.equal(result.version,1);
+  assert.equal(preset.settings.slug,undefined);
+  assert.equal(preset.settings.design.boards,undefined);
+  assert.deepEqual(preset.settings.visibilityRules,settings.visibilityRules);
+  assert.deepEqual(preset.settings.design.homeBlocks,blocks);
+  assert.doesNotMatch(JSON.stringify(result),/Secret body|Excluded content|discovery|lessons|metadata/);
+  assert.equal((await call(owner,url,{...save,version:1,name:' MY PRIVATE LAYOUT '})).status,400);
+  assert.equal((await call(owner,path,{revision:2,action:'publish'},'PATCH')).status,200);
+  const live=await (await call('',`/sites/${id}`)).json();
+  assert.deepEqual(live,preview);
+  assert.doesNotMatch(JSON.stringify(live),/My private layout|visibilityRules/);
+  const change=(action,version,extra={})=>call(owner,url,{action,version,id:preset.id,...extra});
+  assert.equal((await change('update',1,{revision:2})).status,409);
+  assert.equal((await change('update',1,{revision:3})).status,200);
+  assert.equal((await change('rename',2,{name:'Renamed'})).status,200);
+  assert.equal((await change('delete',2)).status,409);
+  assert.deepEqual(await (await change('delete',3)).json(),{entries:[],version:4});
+  assert.equal((await (await call(owner,path)).json()).revision,3);
+  assert.deepEqual(await (await call('',`/sites/${id}`)).json(),live);
+});
+
+test('Studio autosaves stay private, expire approval and reserve a clean path only on publication',databaseTest,async t=>{
+  const {origin,collections}=await fixture(t);
+  const headers={Origin:origin,'Content-Type':'application/json'};
+  const call=(path,method='GET',body)=>fetch(origin+API_PATH+path,{method,headers,body:JSON.stringify(body)});
+  const signup=await call('/auth/register','POST',{email:`${randomUUID()}@example.com`,password:randomUUID()});
+  headers.Cookie=signup.headers.get('set-cookie').split(';')[0];
+  const base=`/workspaces/${(await collections.workspaces.findOne({}))._id}/vaults`;
+  const create=async name=>{
+    const {id}=await (await call(base,'POST',{name,notes:[{path:'Page.md',text:'Shared'},{path:'Other.md',text:'Private'}]})).json();
+    return (await call(`${base}/${id}`)).json();
+  };
+  const vault=await create('First');
+  const path=`${base}/${vault.id}`;
+  const patch=(revision,action,settings)=>call(path,'PATCH',{revision,action,settings});
+  const address=origin+'/s/first-site';
+  const draft={...vault.settings,slug:'first-site',title:'A <guide> & "more" $&'};
+  assert.equal((await patch(1,'saveStudio',draft)).status,200);
+  assert.deepEqual((await (await call(path)).json()).settings,draft);
+  assert.equal((await call(`${path}/preview/2`)).status,409);
+  const settings={...draft,included:[vault.notes[0].id],visibilityRules:[{path:'/',state:'published'},{path:'Private Folder',state:'private'}]};
+  const shortcut={note:vault.notes[1].id,label:'Private link',position:'sidebar'};
+  const project={id:'project-draft',title:'Private project',enabled:false,type:'',status:'',tags:[],sections:[],summary:'',links:[]};
+  for (const invalid of [
+    {slug:'trails/other'}, {unlisted:[vault.notes[1].id]},
+    {visibilityRules:[{path:'../private',state:'published'}]},
+    {visibilityRules:[{path:'Guide',state:'published'},{path:'Guide',state:'private'}]},
+    {unlistedResources:['Private.base']},{unlistedMedia:[randomUUID()]},
+    {design:{projects:[{...project,enabled:true,note:vault.notes[1].id}]}},
+    {design:{projects:[{...project,enabled:true,board:'Private.canvas'}]}},
+    {design:{projects:[{...project,links:[{label:'Test',url:'javascript:alert(1)'}]}]}},
+    {design:{customBlocks:[{key:'markdown2',label:'',text:''},{key:'markdown2',label:'',text:''}]}},
+    {design:{menuMode:'hybrid',shortcuts:[shortcut]}},
+    {design:{links:[{label:'Unsafe',position:'footer',url:'https://name:pass@example.org'}]}},
+    {design:{faviconId:randomUUID()}},
+  ]) assert.equal((await patch(2,'preview',{...settings,...invalid})).status,400);
+  assert.equal((await patch(2,'preview',settings)).status,200);
+  assert.equal((await patch(3,'saveStudio',settings)).status,200);
+  assert.equal((await patch(3,'saveStudio',draft)).status,409);
+  assert.equal((await call(`${path}/preview/3`)).status,409);
+  assert.equal((await call(`${path}/preview/4`)).status,200);
+  assert.equal((await fetch(origin+API_PATH+path+'/preview/4')).status,401);
+  assert.equal((await patch(4,'publish')).status,400);
+  assert.equal((await fetch(address)).status,404);
+  const reviewed=await patch(4,'preview',{...settings,design:{menuMode:'automatic',shortcuts:[shortcut],
+    aliases:[{path:'Other.md',label:'Private label',hidden:false},{path:'Page.md',label:'Private hidden',hidden:true}],
+    projects:[project,{...project,id:'project-main',title:'Main project',enabled:true,sections:[['','Private text']]}],
+    boards:[{path:'Private.canvas',title:'Private title',summary:'Private description',guide:'inherit'}],
+    customBlocks:[{key:'markdown2',label:'Unused',text:'Private paragraph'}],
+    customBlock:{label:'Unused',text:'Private Markdown'}}});
+  assert.equal(reviewed.status,200);
+  const preview=(await reviewed.json()).preview;
+  assert.doesNotMatch(JSON.stringify(preview),/Private|Other\.md|visibilityRules/);
+  assert.equal(preview.design.projects[0].title,'Main project');
+  assert.equal(preview.notes.length,1);
+  const other=await create('Second');
+  const claim=()=>call(`${base}/${other.id}`,'PATCH',{revision:1,action:'preview',settings:{...settings,included:[other.notes[0].id]}});
+  assert.equal((await patch(5,'publish')).status,200);
+  assert.equal((await claim()).status,409);
+  const html=await (await fetch(address)).text();
+  assert.ok(html.includes('<title>A &lt;guide&gt; &amp; &quot;more&quot; $&amp;</title>'));
+  assert.doesNotMatch(html,/Other\.md|<guide>/);
+  assert.equal((await fetch(`${address}/n/${vault.notes[0].id}`)).status,200);
+  assert.equal((await fetch(`${address}/n/${vault.notes[1].id}`)).status,404);
+  assert.equal((await patch(6,'saveStudio',{...draft,title:'Private edit'})).status,200);
+  assert.equal(await (await fetch(address)).text(),html);
+  assert.equal((await (await fetch(`${origin}${API_PATH}/sites/${vault.id}`)).json()).title,draft.title);
+  assert.equal((await patch(7,'unpublish')).status,200);
+  assert.equal((await fetch(address)).status,404);
+  assert.equal((await claim()).status,409);
+});
+
 test('dedicated public hostname only serves published snapshots and reader assets', databaseTest, async t => {
   const publicOrigin = 'https://sites.example.net';
   const { origin, collections } = await fixture(t, { publicOrigin, production: true });
   const live = { title: 'Public', theme: 'paper', notes: [], media: [] };
-  const { insertedId } = await collections.vaults.insertOne({ live, notes: [{ text: 'private' }] });
+  const { insertedId } = await collections.vaults.insertOne({ live, publicSlug:'guides', notes: [{ text: 'private' }] });
   const host = new URL(publicOrigin).host;
   const call = (path, name = host, method = 'GET') => new Promise((resolve, reject) => {
     httpRequest(origin + path, { method, headers: { Host: name } }, async response => {
@@ -145,9 +340,36 @@ test('dedicated public hostname only serves published snapshots and reader asset
   const path = `/reader/index.html?site=${insertedId}`;
   const redirect = await fetch(origin + path, { redirect: 'manual' });
   assert.equal(redirect.headers.get('location'), publicOrigin + path);
+  assert.equal((await fetch(origin+'/s/guides',{redirect:'manual'})).headers.get('location'),publicOrigin+'/s/guides');
+  const clean=await call('/s/guides');
+  assert.equal(clean.headers['set-cookie'],undefined);
+  assert.ok(clean.text.includes(`<link rel="canonical" href="${publicOrigin}/s/guides">`));
+  const map='/s/guides/sitemap.xml';
+  assert.equal((await call(map)).status,404);
+  assert.equal((await fetch(origin+map,{redirect:'manual'})).headers.get('location'),publicOrigin+map);
+  const id=randomUUID(),hidden=randomUUID();
+  await collections.vaults.updateOne({_id:insertedId},{$set:{
+    'live.design':{discovery:'sitemap',language:'hi'},
+    'live.notes':[{id,path:'Start.md'},{id:hidden,path:'Hidden.md',unlisted:true}],
+  }});
+  const sitemap=await call(map);
+  assert.equal(sitemap.status,200);
+  assert.equal(sitemap.headers['set-cookie'],undefined);
+  assert.match(sitemap.headers['content-type'],/^application\/xml/);
+  assert.deepEqual([...sitemap.text.matchAll(/<loc>(.*?)<\/loc>/g)].map(m=>m[1]),
+    [`${publicOrigin}/s/guides`,`${publicOrigin}/s/guides/n/${id}`]);
+  assert.doesNotMatch(sitemap.text,/private|Hidden|\.md/);
+  assert.match((await call('/s/guides')).text,/<html lang="hi">/);
+  assert.equal((await call(`/s/guides/n/${hidden}`)).headers['x-robots-tag'],'noindex');
+  await collections.vaults.updateOne({_id:insertedId},{$set:{'live.design.discovery':'noindex'}});
+  assert.equal((await call(map)).status,404);
+  assert.equal((await call('/s/guides')).headers['x-robots-tag'],'noindex');
+  assert.equal((await call(`/s/guides/n/${id}`)).headers['x-robots-tag'],'noindex');
   assert.equal((await fetch(origin + API_PATH + '/ready')).status, 200);
   await collections.vaults.updateOne({ _id: insertedId }, { $set: { live: null } });
   assert.equal((await call(site)).status, 404);
+  assert.equal((await call('/s/guides')).status,404);
+  assert.equal((await call(map)).status,404);
 });
 
 test('closed registration preserves existing logins with secure cookies', databaseTest, async (t) => {
@@ -494,9 +716,16 @@ test('accounts isolate workspaces and recording the same release is idempotent',
     assert.deepEqual(Buffer.from(await range.arrayBuffer()), png.subarray(1, 6));
     assert.equal((await fetch(`${api}${privatePath}`, { headers: { Cookie: owner, Range: 'bytes=9999-' } })).status, 416);
     const selection = { ...settings, included: [notes[1].id], mediaIds: [file.id] };
+    const project={id:'project-map',enabled:true,title:'Map',summary:'',type:'',status:'',sections:[],links:[],tags:[],imageId:file.id};
+    selection.design={projects:[project],menuMode:'hybrid',shortcuts:[{kind:'media',target:file.id,label:'Map',position:'sidebar'}]};
+    assert.equal((await update({action:'preview',revision:12,settings:{...selection,unlistedMedia:[file.id]}})).status,400);
+    for(const key of ['coverId','logoId','faviconId']) {
+      assert.equal((await update({action:'preview',revision:12,settings:{...selection,unlistedMedia:[file.id],design:{[key]:file.id}}})).status,400);
+    }
     assert.equal((await update({ action: 'preview', revision: 12, settings: { ...selection, mediaIds: [randomUUID()] } })).status, 400);
     const review = await update({ action: 'preview', revision: 12, settings: selection });
     assert.deepEqual(review.data.preview.media, [file]);
+    assert.equal(review.data.preview.design.projects[0].imageId,file.id);
     assert.equal((await call(publicPath)).status, 404);
     assert.equal((await update({ action: 'publish', revision: 13 })).status, 200);
     assert.deepEqual((await call(site)).data.media, [file]);
@@ -513,7 +742,10 @@ test('accounts isolate workspaces and recording the same release is idempotent',
     assert.equal((await remove(14)).status, 409);
     assert.equal((await remove(15)).status, 200);
     assert.equal((await call(privatePath, { cookie: owner })).status, 404);
-    assert.deepEqual((await call(draft, { cookie: owner })).data.settings.mediaIds, []);
+    const afterRemoval=(await call(draft, { cookie: owner })).data.settings;
+    assert.deepEqual(afterRemoval.mediaIds, []);
+    assert.equal(afterRemoval.design.projects[0].imageId,undefined);
+    assert.deepEqual(afterRemoval.design.shortcuts,[]);
     await assert.rejects(readFile(path.join(mediaRoot, 'vaultcms', imported.data.id, file.id)), { code: 'ENOENT' });
     assert.equal((await update({ action: 'reviewDeployment', deployment: 14, revision: 16 })).status, 409);
     const reviewOld = await update({ action: 'reviewDeployment', deployment: 4, revision: 16 });

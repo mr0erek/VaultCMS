@@ -41,6 +41,12 @@ export async function openCollections(db: Db) {
   const workspaces = db.collection<Workspace>('workspaces');
   const releases = db.collection<Release>('releases');
   const vaults = db.collection<Vault>('vaults');
+  // Keep the private Studio library outside the vault's bounded content and
+  // release document. Its _id is the vault id, with one version per library.
+  const studioPresets = db.collection<{
+    _id:ObjectId; workspaceId:ObjectId; version:number;
+    entries:{id:string;name:string;savedAt:Date;settings:Vault['settings']}[];
+  }>('studioPresets');
   const deployments = db.collection<{
     workspaceId: ObjectId; vaultId: ObjectId; revision: number; publishedAt: Date; archivedAt: Date; site: Site;
   }>('siteDeployments');
@@ -62,13 +68,14 @@ export async function openCollections(db: Db) {
     removals.createIndex({ retryAt: 1 }),
     workspaces.createIndex({ ownerId: 1, nameKey: 1 }, { unique: true }),
     vaults.createIndex({ workspaceId: 1, nameKey: 1 }, { unique: true }),
+    vaults.createIndex({ publicSlug: 1 }, { unique: true, sparse: true }),
     deployments.createIndex({ vaultId: 1, revision: -1 }, { unique: true }),
     deployments.createIndex({ archivedAt: 1 }, { expireAfterSeconds: 30 * 86400 }),
     releases.createIndex({ workspaceId: 1, fingerprint: 1 }, { unique: true }),
     releases.createIndex({ workspaceId: 1, createdAt: -1, _id: -1 }),
   ]);
 
-  return { users, workspaces, releases, vaults, deployments, tickets, limits, events, uploads, removals };
+  return { users, workspaces, releases, vaults, studioPresets, deployments, tickets, limits, events, uploads, removals };
 }
 
 export function isDuplicateKey(error: unknown) {

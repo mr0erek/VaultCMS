@@ -4,7 +4,7 @@ import type { ObjectId, WithId } from 'mongodb';
 import { z } from 'zod';
 import { objectId } from './auth.js';
 import type { openCollections } from './db.js';
-import { resources, type Resource } from './publication.js';
+import { pruneEvidence, resources, type Resource } from './publication.js';
 import type { Vault } from './vaults.js';
 
 type Collections = Awaited<ReturnType<typeof openCollections>>;
@@ -46,10 +46,32 @@ export function resourceChanges(vault: Vault, files: Resource[]) {
     remaining -= bytes(item) + 1;
     return remaining >= 0;
   });
+  const settings={...vault.settings,resourcePaths:vault.settings.resourcePaths?.filter(path=>paths.has(path)) ?? []};
+  if (settings.unlistedResources) settings.unlistedResources=settings.unlistedResources.filter(path=>paths.has(path));
+  if(settings.design?.boards) settings.design={...settings.design,boards:pruneEvidence(
+    settings.design.boards.filter(b=>paths.has(b.path)),source=>/\.base$/i.test(source) && !paths.has(source))};
+  if(settings.design?.shortcuts) settings.design={...settings.design,shortcuts:settings.design.shortcuts.filter(s=>
+    !('kind' in s) || s.kind!=='resource' || paths.has(s.target))};
+  if (settings.design?.homeCanvas && !paths.has(settings.design.homeCanvas)) {
+    settings.design={...settings.design};
+    delete settings.design.homeCanvas;
+  }
+  if (settings.design?.featuredCanvas && !paths.has(settings.design.featuredCanvas)) {
+    settings.design={...settings.design};
+    delete settings.design.featuredCanvas;
+  }
+  if (settings.design?.projects) {
+    settings.design={...settings.design,projects:settings.design.projects.map(project=>{
+      if(!project.board || paths.has(project.board)) return project;
+      const copy={...project};
+      delete copy.board;
+      return copy;
+    })};
+  }
   return {
     resources: files, fileHistory, fileTrash,
     canvasEditors: (vault.canvasEditors ?? []).filter(item => paths.has(item.path)),
-    settings: { ...vault.settings, resourcePaths: vault.settings.resourcePaths?.filter(path => paths.has(path)) ?? [] },
+    settings,
   };
 }
 

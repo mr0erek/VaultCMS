@@ -4,28 +4,53 @@ import { cleanBoard } from './canvas-data.js';
 import { publishWalkthroughs } from './canvas-walkthrough.js';
 import { publishGraphRelations } from './graph-lessons.js';
 import { fileIndex } from './files-workspace.js';
+import { listed } from './site-layout.js';
 import { fileHref, noteUrl, withoutMarkdown } from './obsidian-paths.js';
 import { renderMarkdown } from './markdown.js';
 import { Lexer } from './vendor/marked.js';
+import { readerTags } from './reader-tags.js';
+import { tagUrl } from './library.js';
 
 const filename = path => path.split('/').at(-1);
 const issues = [];
-const branding = new Set();
+const siteAssets = new Set();
 
-function noteFromSnapshot({ id, path, text, properties = {} }) {
+function noteFromSnapshot({ id, path, text, properties = {}, unlisted = false }) {
   const title = properties.title || Lexer.lex(text).find(token => token.type === 'heading' && token.depth === 1)?.text
     || withoutMarkdown(filename(path));
-  const tags = properties.tags ?? [];
-  const inline = text.matchAll(/(?:^|\s)#([\p{L}\p{N}_/-]+)/gu);
   return {
-    id, path, title, body: text, folder: path.split('/').slice(0, -1).join('/') || 'Notes',
-    tags: [...new Set([...tags.map(tag => tag.replace(/^#/, '')), ...Array.from(inline, m => m[1])])].slice(0, 100),
+    id, path, title, unlisted, body: text, folder: path.split('/').slice(0, -1).join('/') || 'Notes',
+    tags: readerTags(text,properties.tags),
     aliases: properties.aliases ?? [], summary: properties.summary ?? '', date: properties.date ?? '', properties,
   };
 }
 
-function navigation(state, design, projects) {
-  const page = (label, icon, href) => ({ label, icon, href });
+const page = (label, icon, href) => ({ label, icon, href });
+function directory(state,design) {
+  const { folders, files } = fileIndex(state);
+  const aliases=new Map((design.aliases ?? []).map(a=>[a.path,a]));
+  const visible=path=>!aliases.get(path)?.hidden;
+  function children(path,depth=0,foldersOnly=false) {
+    const branch=folders.get(path);
+    if(!branch || depth>=30) return [];
+    return [
+      ...branch.folders.filter(visible).map(folder=>({
+        ...page(aliases.get(folder)?.label || filename(folder),'folder',fileHref(folder)),
+        ...(depth<29 && {children:children(folder,depth+1)}),
+      })),
+      ...(foldersOnly?[]:branch.files.filter(visible).map(file=>{
+        const {kind,item}=files.get(file);
+        const label=aliases.get(file)?.label;
+        if(kind==='note') return page(label || item.title,'file',noteUrl(item));
+        if(kind==='canvas') return page(label || item.title,'board',`#canvas/${encodeURIComponent(item.id)}`);
+        return page(label || filename(file),'file',fileHref(file));
+      })),
+    ];
+  }
+  return children;
+}
+
+function navigation(state, design, projects, children) {
   const nav = [page('Home', 'home', '#portfolio'), page('Notes', 'file', '#notes')];
   if (state.boards.length) nav.push(page('Canvas', 'board', '#canvas'));
   if (design.graph !== false) nav.push(page('Graph view', 'network', '#graph'));
@@ -34,23 +59,8 @@ function navigation(state, design, projects) {
     const ordered = design.navigation.map(key => nav.find(item => item.href === '#' + key)).filter(Boolean);
     nav.splice(0, nav.length, ...ordered);
   }
+  if (design.menuMode==='manual') return nav;
   if (design.folders !== false) {
-    const { folders, files } = fileIndex(state);
-    function children(path, depth = 0) {
-      if (depth >= 30) return [];
-      const branch = folders.get(path);
-      return [
-        ...branch.folders.map(folder => ({
-          ...page(filename(folder), 'folder', fileHref(folder)), children: children(folder, depth + 1),
-        })),
-        ...branch.files.map(file => {
-          const { kind, item } = files.get(file);
-          if (kind === 'note') return page(item.title, 'file', noteUrl(item));
-          if (kind === 'canvas') return page(item.title, 'board', `#canvas/${encodeURIComponent(item.id)}`);
-          return page(filename(file), 'file', fileHref(file));
-        }),
-      ];
-    }
     nav.push({ label: 'Vault folders', items: children('') });
   }
   const explore = [];
@@ -67,12 +77,68 @@ function siteConfig({ title, theme, design = {}, media = [] }, state) {
   if (state.boards.length) sections.push('canvas');
   if (design.diffNote) sections.push('diff');
   if (state.graphRelations.length) sections.push('paths');
-  const visibleSections = design.sections?.filter(kind => kind === 'search' || sections.includes(kind)) ?? sections;
-  const projects = state.notes.filter(note => note.properties.project).map(note => ({
+  const projects = [...(design.projects ?? []).filter(p=>p.enabled), ...state.notes.filter(note => note.properties.project).map(note => ({
     id: note.id, title: note.title, summary: note.summary, tags: note.tags, note: note.id,
     sections: [['Overview', note.properties.project]],
-  }));
+  }))];
   const forest = theme === 'forest';
+  const links=position=>{
+    const items=(design.links ?? []).filter(item=>item.position===position)
+      .map(({label,url})=>({label,href:url,icon:'link'}));
+    const groups=new Map();
+    if(design.menuMode!=='automatic') for(const entry of design.shortcuts ?? []) {
+      if(entry.position!==position) continue;
+      const {label,target}=entry;
+      let link;
+      if(entry.kind==='folder') link=page(label,'folder',fileHref(target));
+      else if(entry.kind==='tag') link=page(label,'hash',tagUrl(target));
+      else if(entry.kind==='resource') {
+        if(state.boards.some(b=>b.path===target)) link=page(label,'board',`#canvas/${encodeURIComponent(target)}`);
+        else if(state.bases.some(b=>b.path===target)) link=page(label,'file',fileHref(target));
+      } else if(entry.kind==='media') {
+        const file=media.find(f=>f.id===target && !f.unlisted);
+        if(file) {
+          siteAssets.add(`Media/${file.name}`);
+          link=page(label,'file',fileHref(`Media/${file.name}`));
+        }
+      } else {
+        const note=state.notes.find(item=>item.id===entry.note);
+        if(note) link=page(label,'file',noteUrl(note));
+      }
+      if(!link) continue;
+      if(position!=='sidebar' || !entry.group) {items.push(link);continue;}
+      if(!groups.has(entry.group)) {
+        groups.set(entry.group,[]);
+        items.push({label:entry.group,items:groups.get(entry.group)});
+      }
+      groups.get(entry.group).push(link);
+    }
+    return items;
+  };
+  const allowed=[...sections,'search'];
+  if (projects.length) allowed.push('projects');
+  if (state.notes.some(n=>n.properties.writeup)) allowed.push('examples');
+  if (links('profile').length) allowed.push('links');
+  if (design.featuredNote) allowed.push('note');
+  if (design.customBlock?.text.trim()) allowed.push('markdown');
+  const blocks=new Map((design.customBlocks ?? []).map(({key,label,text})=>[key,{kind:'markdown',label,text}]));
+  const children=directory(state,design);
+  for(const {key,kind,label,target} of design.homeBlocks ?? []) {
+    if(kind==='folders' || kind==='folder') {
+      const items=children(target,29,kind==='folders');
+      if(items.length) blocks.set(key,{kind,label,items,href:target?fileHref(target):'#files'});
+    } else if(kind==='tag') blocks.set(key,{kind,label,tag:target});
+    else if(kind==='button') blocks.set(key,{kind,label,href:target});
+    else if(kind==='pdf') {
+      const file=media.find(f=>f.id===target && !f.unlisted && f.mime==='application/pdf');
+      if(file) {
+        siteAssets.add(`Media/${file.name}`);
+        blocks.set(key,{kind,label,path:`Media/${file.name}`});
+      }
+    }
+  }
+  allowed.push(...blocks.keys());
+  const visibleSections=design.sections?.filter(kind=>allowed.includes(kind)) ?? sections;
   const colors = forest ? { bg: '#0a1b19', rail: '#102722', surface: '#18312b', text: '#e7fff3', accent: '#78e0b7' } : {};
   Object.assign(colors, design.palette);
   if (design.accent) colors.accent = design.accent;
@@ -81,25 +147,43 @@ function siteConfig({ title, theme, design = {}, media = [] }, state) {
       title, name: design.name || title, headline: design.headline || title, intro: design.intro || '', role: design.role || '',
       description: design.description || design.intro || title, bio: design.bio || design.intro || '', favicon: './assets/fold.svg',
       hero: design.cover === false ? '' : './assets/alpine-dusk.webp',
+      headlineAccent:design.headlineAccent, tagline:design.tagline, location:design.location, credit:design.credit,
+      links:design.links?.filter(item=>item.position==='profile'),
     },
     appearance: { theme: forest ? 'midnight' : theme, colors, size: design.size ?? 17,
-      bodyFont: design.font ?? 'inter', lineHeight: 1.72, width: 74 },
+      bodyFont: design.font ?? 'inter', lineHeight: design.lineHeight ?? 1.72, width: design.width ?? 74,
+      headingFont:design.headingFont ?? 'inter',codeFont:design.codeFont ?? 'jetbrains',motion:design.motion!==false },
     projects,
     layout: {
-      version: 1, nav: navigation(state, design, projects), header: [], footerLinks: [], footer: design.footer || 'Published with VaultCMS',
-      redirect: design.homeNote ? `#notes/${design.homeNote}` : '', sections: (visibleSections.length ? visibleSections : ['notes']).map(kind => ({ kind })),
-      tags: design.tags !== false, diagrams: true, showGraph: design.graph !== false, diffNote: design.diffNote,
+      version: 1, nav: [...navigation(state, design, projects, children),...links('sidebar')], header: links('header'), footerLinks: links('footer'), footer: design.footer || 'Published with VaultCMS',
+      redirect: design.homeNote ? `#notes/${design.homeNote}` : design.homeCanvas ? `#canvas/${encodeURIComponent(design.homeCanvas)}` : '',
+      sections: (visibleSections.length ? visibleSections : ['notes']).map(kind =>
+        kind==='note'?{kind,id:design.featuredNote}:kind==='markdown'?{kind,...design.customBlock}:blocks.get(kind) ?? {kind}),
+      featured:design.featuredCanvas,language:design.language || 'en',
+      tags: design.tags !== false, diagrams: design.diagrams!==false, showGraph: design.graph !== false, diffNote: design.diffNote,
+      showMeta:design.showMeta!==false,autoGuide:design.autoGuide===true,
     },
   });
   // Build branding URLs only from validated files in this snapshot. The
   // desktop profile parser deliberately rejects arbitrary remote image URLs.
-  for (const [key, id] of [['hero', design.coverId], ['logo', design.logoId]]) {
-    const file = media.find(file => file.id === id && file.mime.startsWith('image/'));
+  for (const key of ['hero','favicon']) if (config.profile[key]?.startsWith('./assets/')) {
+    config.profile[key]='/reader/'+config.profile[key].slice(2);
+  }
+  for (const [key, id] of [['hero', design.coverId], ['logo', design.logoId], ['favicon',design.faviconId]]) {
+    const file = media.find(file => file.id === id && !file.unlisted && file.mime.startsWith('image/'));
     if (!file) continue;
     const image = asset(file);
-    branding.add(image.path);
+    siteAssets.add(image.path);
     config.profile[key] = image.url;
     if (key === 'logo') config.profile.favicon = image.url;
+  }
+  for(const project of config.projects ?? []) {
+    const id=design.projects?.find(p=>p.id===project.id)?.imageId;
+    const file=id && media.find(f=>f.id===id && !f.unlisted && f.mime.startsWith('image/'));
+    if(!file) continue;
+    const image=asset(file);
+    siteAssets.add(image.path);
+    project.coverUrl=image.url;
   }
   return config;
 }
@@ -115,46 +199,69 @@ export async function loadSnapshot() {
   });
   if (!response.ok) fail(privateView ? 'Sign in and rebuild this preview in Site Studio.' : 'This site is not published.');
   const site = await response.json();
+  document.documentElement.lang=site.design?.language || 'en';
+  if(privateView || site.design?.discovery==='noindex') {
+    const robots=document.createElement('meta');
+    robots.name='robots';
+    robots.content='noindex';
+    document.head.append(robots);
+  }
   const state = {
     version: 1, notes: site.notes.map(noteFromSnapshot), assets: (site.media ?? []).map(asset),
     boards: [], bases: [], graphRelations: [],
   };
   const guides = {};
-  for (const { path, text } of site.resources ?? []) {
+  const evidencePaths=new Map();
+  for(const n of state.notes) if(!n.unlisted) evidencePaths.set(n.id,n.path);
+  for(const m of site.media ?? []) if(!m.unlisted) evidencePaths.set(m.id,`Media/${m.name}`);
+  for(const r of site.resources ?? []) if(!r.unlisted && /\.base$/i.test(r.path)) evidencePaths.set(r.path,r.path);
+  for (const { path, text, unlisted=false } of site.resources ?? []) {
     if (/\.base$/i.test(path)) {
-      state.bases.push({ path, text });
+      state.bases.push({ path, text, unlisted });
       continue;
     }
-    const board = { ...cleanBoard(JSON.parse(text)), path, id: path, title: filename(path).replace(/\.canvas$/i, '') };
+    const details=site.design?.boards?.find(b=>b.path===path);
+    const board = { ...cleanBoard(JSON.parse(text)), path, id: path, unlisted,
+      title:details?.title || filename(path).replace(/\.canvas$/i, ''),summary:details?.summary || '' };
     state.boards.push(board);
-    if (!site.design?.walkthrough) continue;
-    const cards = board.nodes.filter(node => node.type !== 'group').slice(0, 60);
+    if (!site.design?.walkthrough || details?.guide==='off') continue;
+    const order=details?.steps;
+    const cards=order?order.map(s=>board.nodes.find(n=>n.id===s.node)):
+      board.nodes.filter(node => node.type !== 'group').slice(0, 60);
     if (cards.length) guides[path] = { walkthrough: cards.map((node, index) => {
       const incoming = board.edges.find(edge => edge.toNode === node.id && edge.lessonBranch);
       const edge = incoming ?? board.edges.find(edge => edge.fromNode === node.id && edge.toNode === cards[index + 1]?.id);
       const branches = board.edges.filter(edge => edge.fromNode === node.id && edge.lessonBranch)
         .map(edge => ({ label: edge.lessonBranch, step: `step-${cards.findIndex(card => card.id === edge.toNode) + 1}` }));
       const title = node.lessonTitle || (node.file ? filename(node.file).slice(0, 100) : `Card ${index + 1}`);
+      const evidence=node.file?[{file:node.file,label:title}]:[];
+      const ref=order?.[index].evidence;
+      const file=ref && evidencePaths.get(ref.source);
+      if(file) {
+        if(file===node.file) evidence.length=0;
+        evidence.push({file,label:ref.label || filename(file).slice(0,140),page:ref.page});
+        siteAssets.add(file);
+      }
       return {
         id: `step-${index + 1}`, node: node.id, title,
         description: node.lessonDescription || node.text?.trim().slice(0, 1500) || node.file || node.url?.slice(0, 1500) || 'View card',
         ...(branches.length && { branches }),
         ...(node.lessonQuestion && { check: { question: node.lessonQuestion, answer: node.lessonAnswer } }),
-        evidence: node.file ? [{ file: node.file, label: title }] : [],
+        evidence,
         ...(edge && { trace: { edge: edge.id, caption: edge.label?.trim().slice(0, 360) || 'Follow the connection' } }),
       };
     }) };
   }
   publishWalkthroughs(state, guides, message => issues.push(message));
   publishGraphRelations(state, message => issues.push(message));
-  return { defaults: siteConfig(site, state), allContent: state };
+  return { defaults: siteConfig(site, listed(state)), allContent: state };
 }
 
 // Run the original Markdown resolver against the actual selection, inside
 // the authenticated preview only. The live site never receives the report.
 export async function reportPreview(state) {
   if (!privateView || parent === window) return;
-  const used = new Set(branding);
+  const used = new Set(siteAssets);
   const connected = new Set();
   const seen = new Set();
   const duplicates = [];

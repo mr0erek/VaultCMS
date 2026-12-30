@@ -6,9 +6,13 @@ On **Home**, jump back into recent notes, star favorites, check which sites are 
 
 **Site Studio** uses the `vol1` Knowledge Explorer v3.1 reader for both signed-in previews and published websites. Review the selection at desktop, tablet or phone widths, check unresolved links and unused files, then publish. The reader includes search, graph filters, bookmarks, code and diff views, and support for selected Canvas and Base files. [Cloud publishing and import limits](./apps/README.md#knowledge-explorer).
 
+Studio autosaves private drafts. Save a named layout in **Presets**, review folder rules, add project covers, arrange folder and tag collections, embed PDFs, and customize Canvas lesson order and evidence. **Transfer** exchanges supported settings with `_Site.md`. **Address** offers permanent `/s/<path>` links, indexing preferences and an optional sitemap. Existing reader URLs continue to work. **Preview website** prepares a revision for explicit publication. Unlisted notes, boards, Bases and media are public by direct link and through the site API.
+
 In the private editor, use the Markdown toolbar or type `/` on a new line. Save searches, bookmark notes, compare revisions and author Canvas lessons and Base views. In Site Studio you can inspect exactly what will be public and review previous deployments before republishing.
 
 Open **Canvas** from the vault toolbar to arrange Markdown, file and link cards, connect them with arrows and edit groups on a zoomable board. Canvas and Base files autosave with history and trash. [Share a single Canvas](./apps/README.md#share-a-canvas) with another signed-in editor while keeping linked files and publishing controls private.
+
+Right-click a card or the board for actions. Open **Library** for [architecture diagrams](./apps/README.md#architecture-diagrams), templates, design checks and practice exercises. Press `?` for shortcuts. For handwritten notes, upload a Samsung Notes `.sdocx` in **Media library** and embed a page with `![[Media/Sketch.sdocx#page=2]]`. The experimental viewer keeps originals private. To publish a page, save it to Media as a PNG and select the PNG in Site Studio.
 
 See the [cloud setup and verification guide](./apps/README.md). Production registration defaults to closed. Configure SMTP for verified signup and recovery, a persistent MFA key for authenticator enrollment, ClamAV for production uploads and a separate publishing hostname for public sites. Keep beta deployments access-controlled until staging and recovery drills pass.
 

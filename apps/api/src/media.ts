@@ -1,8 +1,11 @@
 import { randomUUID } from 'node:crypto';
+import { openAsBlob } from 'node:fs';
+import { samsungArchive } from './samsungArchive.js';
 import { pipeline } from 'node:stream/promises';
 import { Router, type Request, type RequestHandler, type Response } from 'express';
 import { fileTypeFromFile } from 'file-type';
 import { stageUpload, trackObject, type Collections, type UploadOptions } from './uploads.js';
+import { pruneEvidence } from './publication.js';
 import type { Collection, WithId } from 'mongodb';
 import { z } from 'zod';
 import { objectId } from './auth.js';
@@ -12,7 +15,9 @@ import type { Vault } from './vaults.js';
 const fileLimit = 25 * 1024 * 1024;
 const vaultLimit = 250 * 1024 * 1024;
 const countLimit = 200;
+const samsung = 'application/vnd.samsung.sdocx';
 const supported = new Map([
+  ['sdocx', samsung],
   ['png', 'image/png'], ['jpg', 'image/jpeg'], ['jpeg', 'image/jpeg'], ['gif', 'image/gif'],
   ['webp', 'image/webp'], ['pdf', 'application/pdf'], ['mp3', 'audio/mpeg'], ['wav', 'audio/wav'],
   ['m4a', 'audio/mp4'], ['mp4', 'video/mp4'], ['webm', 'video/webm'],
@@ -52,7 +57,7 @@ async function sendFile(request: Request, response: Response, vault: WithId<Vaul
     return response.status(416).set('Content-Range', `bytes */${file.size}`).end();
   }
   const { start, end } = partial ? ranges[0] : { start: 0, end: file.size - 1 };
-  const mode = request.query.download === '1' ? 'attachment' : 'inline';
+  const mode = request.query.download === '1' || file.mime===samsung ? 'attachment' : 'inline';
   try {
     const body = request.method === 'HEAD' ? null : await store.read(keyFor(vault, file.id), start, end);
     response.set({
@@ -120,14 +125,18 @@ export function mediaRouter(db: Collections, storage: Storage, options: UploadOp
     const file = { id: randomUUID(), name, size, mime, backend } satisfies StoredMedia;
     const key = keyFor(vault, file.id);
     const outcome = await stageUpload(db, options, request, response.locals.ownerId, size, async (source, stillActive) => {
-      const detected = await fileTypeFromFile(source).catch(() => undefined);
-      if (!detected || (detected.ext === 'm4a' ? 'audio/mp4' : detected.mime) !== mime) {
+      const detected = mime===samsung ? undefined : await fileTypeFromFile(source).catch(() => undefined);
+      if (mime!==samsung && (!detected || (detected.ext === 'm4a' ? 'audio/mp4' : detected.mime) !== mime)) {
         return { status: 415, body: { error: 'Unsupported media or file contents do not match the extension.' } };
       }
       if (options.scan) {
         const clean = await options.scan(source).catch(() => undefined);
         if (clean === undefined) return { status: 503, body: { error: 'Upload scanner unavailable. Retry later.' } };
         if (!clean) return { status: 422, body: { error: 'File rejected by the upload scanner.' } };
+      }
+      if (mime===samsung) {
+        try { await samsungArchive(await openAsBlob(source)); }
+        catch { return { status:415, body:{ error:'Choose an unencrypted Samsung Notes archive with 1–200 pages and at most 48 MiB expanded.' } }; }
       }
       const done = await trackObject(db, vault._id, file.id, backend);
       try { await store.put(key, source, mime, size); }
@@ -160,13 +169,24 @@ export function mediaRouter(db: Collections, storage: Storage, options: UploadOp
     const revision = Number(request.query.revision);
     if (revision !== vault.revision) return response.status(409).json({ error: conflict });
     const done = await trackObject(db, vault._id, id, file.backend);
+    const design=vault.settings?.design;
+    const projects=design?.projects?.map(project=>{
+      if(project.imageId!==id) return project;
+      const {imageId,...rest}=project;
+      return rest;
+    });
+    const shortcuts=design?.shortcuts?.filter(s=>!('kind' in s) || s.kind!=='media' || s.target!==id);
+    const boards=design?.boards && pruneEvidence(design.boards,source=>source===id);
     const result = await vaults.updateOne({ _id: vault._id, workspaceId: vault.workspaceId, revision }, {
-      $pull: { media: { id }, 'settings.mediaIds': id },
+      $pull: { media: { id }, 'settings.mediaIds': id, 'settings.unlistedMedia': id },
       $unset: {
         ...(vault.settings?.design?.coverId === id && { 'settings.design.coverId': '' as const }),
         ...(vault.settings?.design?.logoId === id && { 'settings.design.logoId': '' as const }),
+        ...(vault.settings?.design?.faviconId === id && { 'settings.design.faviconId': '' as const }),
       },
-      $inc: { revision: 1 }, $set: { updatedAt: new Date(), previewed: false },
+      $inc: { revision: 1 }, $set: { updatedAt: new Date(), previewed: false,
+        ...(projects && {'settings.design.projects':projects}),...(shortcuts && {'settings.design.shortcuts':shortcuts}),
+        ...(boards && {'settings.design.boards':boards}) },
     });
     if (!result.matchedCount) return response.status(409).json({ error: conflict });
     try {

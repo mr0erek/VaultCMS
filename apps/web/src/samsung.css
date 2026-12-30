@@ -1,0 +1,11 @@
+.samsung-note { display: grid; grid-template-columns: minmax(0,1fr); gap: .45rem; background: var(--base); color: inherit; padding: .45rem; border-radius: .6rem; overflow-wrap: anywhere; }
+.samsung-note:fullscreen { height: 100dvh; align-content: start; overflow: auto; }
+.ink-actions, .ink-thumbs { display: flex; align-items: center; gap: .3rem; flex-wrap: wrap; }
+.ink-actions button, .ink-thumbs button { font-size: .8rem; margin: 0; padding: .35rem .5rem; }
+.ink-thumbs { flex-wrap: nowrap; overflow: auto; }
+.ink-thumbs button { padding: .15rem; flex: none; width: 3rem; background: var(--surface); }
+.ink-thumbs button[aria-pressed=true] { background: var(--accent); }
+.ink-page { display: block; max-height: 52dvh; overflow: auto; cursor: grab; }
+.ink-page:active { cursor: grabbing; }
+.samsung-note:fullscreen .ink-page { max-height: 72dvh; }
+.samsung-note img { display: block; height: auto; max-height: none; margin: auto; }

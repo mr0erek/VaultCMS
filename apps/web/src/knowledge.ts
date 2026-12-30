@@ -10,7 +10,9 @@ import { findNote, wikiLinks } from './Reader';
 const parser = unified().use(remarkParse).use(remarkFrontmatter).use(remarkGfm).use(wikiLinks);
 
 interface Metadata {
+  propertyTags?:string[];
   links: string[];
+  embeds: string[];
   tags: string[];
   properties: [string, string][];
   headings: { title: string; line: number; depth: number }[];
@@ -20,12 +22,13 @@ const cache = new WeakMap<Note, Metadata>();
 export function metadata(note: Note): Metadata {
   const cached = cache.get(note);
   if (cached) return cached;
-  const info: Metadata = { links: [], tags: [], properties: [], headings: [] };
+  const info: Metadata = { links: [], embeds: [], tags: [], properties: [], headings: [] };
   const tags = new Set<string>();
   const tree = parser.parse(note.text);
   parser.runSync(tree);
   visit(tree, (node) => {
     if (node.type === 'link' && !/^[a-z]+:/i.test(node.url)) info.links.push(node.url);
+    if (node.type === 'image' && !/^[a-z]+:/i.test(node.url)) info.embeds.push(node.url);
     if (node.type === 'heading') {
       let title = '';
       visit(node, (child) => {
@@ -41,6 +44,9 @@ export function metadata(note: Note): Metadata {
         if (node.value.length > 16384) throw Error('Frontmatter too long');
         const fields = parse(node.value, { maxAliasCount: 0 });
         if (fields && typeof fields === 'object' && !Array.isArray(fields)) {
+          const source=fields.tags ?? fields.tag;
+          info.propertyTags=(Array.isArray(source)?source:[source]).slice(0,45)
+            .filter((tag):tag is string=>typeof tag==='string').map(tag=>tag.trim().slice(0,240)).filter(Boolean);
           for (const [key, value] of Object.entries(fields)) {
             if (key === 'tags') {
               const list = Array.isArray(value) ? value : String(value).split(/[,\s]+/);

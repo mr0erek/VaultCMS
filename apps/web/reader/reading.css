@@ -1,0 +1,57 @@
+.diagram-frame, .base-results .query-output {
+  margin: 1.3em 0; border: 1px solid var(--theme-line); border-radius: 14px;
+  background: var(--theme-bg); overflow: hidden; min-width: 0;
+}
+.diagram-tools, .base-toolbar {
+  display: flex; align-items: center; flex-wrap: wrap; gap: .35rem;
+  font: 500 .82rem/1.4 system-ui, sans-serif;
+}
+.diagram-tools {
+  background: var(--theme-surface); padding: .5rem .65rem;
+  border-bottom: 1px solid var(--theme-line); color: var(--theme-soft);
+}
+.diagram-tools strong { margin-right: auto; padding-inline: .45rem; font-size: .78rem }
+.diagram-tools button, .base-toolbar :is(input,select) {
+  background: var(--theme-bg); border: 1px solid var(--theme-line); border-radius: 8px;
+  color: var(--theme-text); font: inherit; min-height: 34px; padding: .35rem .6rem; cursor: pointer;
+}
+.diagram-tools button { min-width: 34px }
+.diagram-tools button:hover, .base-toolbar :is(input,select):focus { border-color: var(--theme-accent); color: var(--theme-accent) }
+.diagram-tools button:disabled { opacity: .45; cursor: default }
+.diagram-focus { width: 98vw; height: 96dvh; max-width: none; max-height: none; padding: 0; margin: auto;
+  background: var(--theme-bg); border: 1px solid var(--theme-line); color: var(--theme-text); border-radius: 14px }
+.diagram-focus[open] { display: flex; flex-direction: column }
+.diagram-focus::backdrop { background: #080b16b3; backdrop-filter: blur(5px) }
+.diagram-focus .mermaid-block { flex: 1; display: grid; align-items: safe center; grid-template-columns: minmax(0,1fr) }
+.diagram-frame .mermaid-block { padding-block: .85rem; overscroll-behavior-inline: contain; max-height: 78dvh }
+.diagram-focus .mermaid-block { max-height: none }
+.diagram-frame .mermaid-block > svg {
+  font: 400 16px system-ui, sans-serif; letter-spacing: normal; padding: 0;
+  width: calc(clamp(var(--natural, 100%) * .8, 100%, var(--natural, 100%)) * var(--scale, 1));
+  max-width: none; min-width: 0;
+}
+.mermaid-block svg rect.actor, .mermaid-block svg .labelBox, .mermaid-block svg rect.note {
+  fill: color-mix(in srgb,var(--theme-accent) 10%,var(--theme-surface));
+  stroke: var(--theme-accent); rx: 8px; ry: 8px;
+}
+.mermaid-block svg text.actor { text-anchor: middle; font-weight: 600 }
+.mermaid-block svg .actor-line { stroke-dasharray: 5 5; opacity: .52; stroke-width: 1px }
+.mermaid-block svg .messageLine1 { stroke-dasharray: 5 4 }
+.mermaid-block svg .loopLine { stroke: var(--theme-soft); stroke-dasharray: 3 3; opacity: .65 }
+.mermaid-block svg .messageText, .mermaid-block svg .noteText { font-size: 15px }
+.mermaid-block svg .labelText, .mermaid-block svg .loopText { font-size: 14px; font-weight: 600 }
+.mermaid-block svg .step-dot { fill: var(--theme-accent) }
+.mermaid-block svg .sequenceNumber { fill: var(--theme-bg); font-weight: 700 }
+.mermaid-block svg rect[class^=activation] { fill: var(--theme-surface); stroke: var(--theme-accent) }
+@media (max-width: 600px) {
+  .diagram-tools strong { display: none }
+  .diagram-tools { justify-content: center; gap: .2rem; padding: .42rem .2rem }
+  .diagram-tools button { padding-inline: .42rem }
+}
+.base-toolbar :is(input,select) { min-width: 0; max-width: 100%; flex: 1 1 8rem; height: 2.6rem }
+.base-toolbar input { flex-grow: 2; cursor: text }
+@media (prefers-reduced-motion: no-preference) {
+  .diagram-tools button, .base-results :is(tbody tr,li) { transition: background-color .16s, color .16s, border-color .16s }
+  .diagram-focus[open] { animation: diagram-enter .16s ease-out }
+  @keyframes diagram-enter { from { opacity: 0; transform: scale(.985) } }
+}

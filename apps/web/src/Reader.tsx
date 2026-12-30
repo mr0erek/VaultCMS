@@ -19,7 +19,8 @@ export function wikiLinks() {
         const [dest, label] = match[2].split('|');
         children.push({ type: 'text', value: node.value.slice(start, match.index) });
         const url = encodeURIComponent(dest.split('#')[0].trim());
-        children.push(match[1] ? { type: 'image', url, alt: label || dest } : {
+        const page = dest.match(/\.sdocx(#page=\d+)$/i)?.[1] ?? '';
+        children.push(match[1] ? { type: 'image', url:url+page, alt: label || dest } : {
           type: 'link', url: `#wiki/${url}`,
           children: [{ type: 'text', value: label || dest }],
         });
@@ -56,7 +57,7 @@ export function Article({ note, notes, open, media = [], endpoint }: {
     <Markdown skipHtml remarkPlugins={[remarkFrontmatter, remarkGfm, wikiLinks]} components={{
       img: ({ alt, src }) => {
         const file = typeof src === 'string' && findMedia(media, src);
-        return file ? <MediaPreview file={file} endpoint={endpoint} alt={alt} />
+        return file ? <MediaPreview file={file} endpoint={endpoint} alt={alt} fragment={src?.match(/#page=\d+$/i)?.[0]} />
           : <span className="unresolved">{alt || 'Attachment'} · unavailable</span>;
       },
       a: ({ href, children }) => {

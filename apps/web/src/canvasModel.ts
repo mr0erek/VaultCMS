@@ -1,19 +1,45 @@
 import type { NoteFile } from './api';
+import type { SystemNodeData, SystemEdgeData } from './design/upstream/types';
 
 export type Card = {
   id: string; type: 'text' | 'file' | 'link' | 'group'; x: number; y: number; width: number; height: number;
   text?: string; file?: string; url?: string; label?: string; color?: string;
+  subpath?: string; background?: string; locked?: boolean; architecture?: SystemNodeData;
   lessonTitle?: string; lessonQuestion?: string; lessonAnswer?: string; lessonDescription?: string;
 };
 export type Side = 'left' | 'right' | 'top' | 'bottom';
 export type Link = {
   id: string; fromNode: string; toNode: string; label?: string; lessonBranch?: string; color?: string;
+  protocol?: SystemEdgeData;
   fromSide?: Side; toSide?: Side; fromEnd?: 'none' | 'arrow'; toEnd?: 'none' | 'arrow';
 };
 export type Board = { nodes: Card[]; edges: Link[] };
 export const caption = (card: Card) => (card.text || card.file || card.url || card.label || card.type).slice(0, 80);
 export const uid = () => crypto.randomUUID().replaceAll('-', '').slice(0, 16);
 export const point = (n: number) => Math.round(Math.max(-1000000, Math.min(n, 1000000)));
+export const minimum = { width: 110, height: 64 };
+export const dimension = (key: keyof typeof minimum, value: number) =>
+  Math.max(minimum[key], Math.min(20000, Math.round(value)));
+
+// Only offer a repair when dimensions alone prevent visual editing. Opening
+// a file must never rewrite source or drop unsupported nodes or connections.
+export function repairDimensions(text: string) {
+  try {
+    const data = JSON.parse(text);
+    if (!Array.isArray(data?.nodes) || data.nodes.length > 500) return;
+    let count = 0;
+    for (const card of data.nodes) {
+      if (![card.width, card.height].every(Number.isSafeInteger)) return;
+      if ([card.width, card.height].every(n => n > 0 && n <= 20000)) continue;
+      for (const key of ['width','height'] as const) {
+        card[key] = dimension(key, Math.abs(card[key]));
+      }
+      count++;
+    }
+    const next = JSON.stringify(data);
+    if (count && readBoard(next)) return { text: next, count };
+  } catch { /* Keep the original in the source editor. */ }
+}
 export const colors = ['#dd595e','#e78c39','#d5ae3a','#45af83','#379dc8','#9870de'];
 export function color(value?: string) {
   if (!value) return;
@@ -32,7 +58,7 @@ export function readBoard(text: string): Board | undefined {
         ![card.x,card.y,card.width,card.height].every(Number.isSafeInteger) ||
         card.width <= 0 || card.height <= 0 || card.width > 20000 || card.height > 20000 ||
         Math.abs(card.x) > 1000000 || Math.abs(card.y) > 1000000 ||
-        !['text','file','label','url','color','lessonTitle','lessonQuestion','lessonAnswer','lessonDescription']
+        !['text','file','label','url','color','subpath','background','lessonTitle','lessonQuestion','lessonAnswer','lessonDescription']
           .every(key => card[key] === undefined || typeof card[key] === 'string')) return;
       ids.add(card.id);
     }

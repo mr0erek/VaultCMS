@@ -12,7 +12,7 @@ const privatePaths = [
   /(^|\/)session-[^/]+\.(md|json|jsonl|txt)$/i,
   /(^|\/)\.opencode\/sessions?\//i,
   /(^|\/)(vault-release\.json|Vault-Site-Studio\.zip|Obsidian-Vault-Template\.zip)$/i,
-  /\.(pem|key|p12|pfx|log)$/i,
+  /\.(pem|key|p12|pfx|log|sdocx)$/i,
 ];
 const blocked = paths.filter((file) => file !== 'apps/api/.env.example'
   && privatePaths.some((pattern) => pattern.test(file)));

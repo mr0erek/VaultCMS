@@ -1,0 +1,14 @@
+.base-results .query-output h4 { display: flex; align-items: baseline; gap: .8rem; justify-content: space-between; margin: 0; padding: 1rem; background: var(--theme-surface) }
+.base-results h4 small { font-size: .8rem; color: var(--theme-soft); white-space: nowrap; font-weight: 500 }
+.base-results .query-table { overflow: auto; max-height: 65dvh }
+.base-results .query-output table { width: 100%; font-size: .92rem }
+.base-results .query-output :is(th,td) { padding: .75rem 1rem; border: 0; border-top: 1px solid var(--theme-line); min-width: 7rem }
+.base-results th { position: sticky; top: 0; background: var(--theme-surface); color: var(--theme-soft); text-transform: capitalize }
+.base-results :is(tbody tr,li):hover { background: var(--theme-surface) }
+.base-results .query-output a { color: var(--theme-accent,var(--accent)); font-weight: 550 }
+.base-results .query-output a:hover { text-decoration: underline; text-underline-offset: .2em }
+.base-results :is(ul,p) { list-style: none; padding: 1rem; margin: 0 }
+.base-results .base-cards { grid-template-columns: repeat(auto-fit,minmax(min(190px,100%),1fr)); gap: .8rem }
+.base-results li { padding: .8rem; border-bottom: 1px solid var(--theme-line) }
+.base-results .base-cards li { padding: 1rem; border-radius: 10px }
+.base-results li span { display: block; font-size: .86rem; color: var(--theme-soft); margin-top: .3rem }
