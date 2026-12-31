@@ -1,6 +1,6 @@
 import { Zip, ZipPassThrough, strToU8 } from 'fflate';
 import { mediaUrl, type NoteFile, type Vault } from './api';
-import { selection, type Archive } from './importRules';
+import { selection, mediaLimits, type Archive } from './importRules';
 import {mediaPath} from '../../vault-paths.mjs';
 export const importedPath=new WeakMap<File,string>();
 export { mediaExtensions } from './importRules';
@@ -16,7 +16,7 @@ async function unzip(file: File, includeMedia: boolean): Promise<Archive> {
       timer = window.setTimeout(() => reject(Error('ZIP processing timed out. Try importing a folder.')), 60000);
       worker.onerror = () => reject(Error('Could not open this ZIP. Try importing a folder.'));
       worker.onmessage = ({ data }) => data.error ? reject(Error(data.error)) : resolve(data);
-      worker.postMessage({ file, includeMedia });
+      worker.postMessage({ file, includeMedia, mediaLimits });
     });
   } finally {
     window.clearTimeout(timer);

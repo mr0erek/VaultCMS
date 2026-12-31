@@ -1,42 +1,35 @@
-import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { createWriteStream } from 'node:fs';
 import { mkdtemp, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pipeline } from 'node:stream/promises';
-import { promisify } from 'node:util';
 import type { Request } from 'express';
 import type { ObjectId } from 'mongodb';
 import { isDuplicateKey, type openCollections } from './db.js';
 import type { Storage } from './storage.js';
+import { activeOwner } from './owner.js';
 
 export type Collections = Awaited<ReturnType<typeof openCollections>>;
 export type Scan = (path: string) => Promise<boolean>;
-export interface UploadOptions { scan?: Scan; production: boolean; accountMediaBytes: number }
-const execute = promisify(execFile);
-export const scanFile = (executable: string): Scan => async file => {
-  try {
-    await execute(executable, ['--no-summary', '--infected', '--alert-exceeds-max=yes', file], {
-      timeout: 90000, maxBuffer: 65536, windowsHide: true,
-    });
-    return true;
-  } catch (error) {
-    if ((error as { code?: number }).code === 1) return false;
-    throw Error('Scanner unavailable');
-  }
-};
+export interface UploadOptions {
+  scan: Scan; driver:keyof Storage;
+  fileLimit:number; vaultLimit:number; countLimit:number; accountMediaBytes:number;
+}
 
-const leaseMs = 10 * 60000;
+const leaseMs = 60000;
+const heartbeatMs = 15000;
+const newExpiry = { $add: ['$$NOW',leaseMs] };
 let active = 0;
 // One writer per account across replicas. Recount committed storage inside
 // the lease so older vaults count too, without a separate quota migration.
 type UploadResult = { status: number; body: object };
 export async function stageUpload(db: Collections, options: UploadOptions, request: Request, ownerId: ObjectId,
-  size: number, commit: (source: string, stillActive: () => Promise<boolean>) => Promise<UploadResult>): Promise<UploadResult> {
-  if (!options.scan && options.production) return { status: 503, body: { error: 'Upload scanning is not configured.' } };
+  size: number, commit: (source: string, stillActive: () => Promise<Date | undefined>) => Promise<UploadResult>): Promise<UploadResult> {
   const lease = randomUUID();
-  const expires = new Date(Date.now() + leaseMs);
+  const live = { _id:ownerId, lease, $expr:{$gt:['$expires','$$NOW']} };
+  let heartbeat:NodeJS.Timeout | undefined;
+  const abort=new AbortController();
   const busy = () => ({ status: 429, body: { error: 'An upload is in progress. Retry shortly.' } });
   if (active >= 4) return busy();
   active++;
@@ -44,8 +37,21 @@ export async function stageUpload(db: Collections, options: UploadOptions, reque
   let acquired = false;
   try {
     try {
-      await db.uploads.updateOne({ _id: ownerId, expires: { $lte: new Date() } }, { $set: { lease, expires } }, { upsert: true });
+      // Use MongoDB's clock for takeover, renewal and the final vault write.
+      // TTL deletion is asynchronous and is never required for takeover.
+      const slot=await db.uploads.findOneAndUpdate({_id:ownerId},[
+        {$replaceWith:{$cond:[{$lte:[{$ifNull:['$expires',new Date(0)]},'$$NOW']},
+          {_id:ownerId,lease,expires:newExpiry},'$$ROOT']}},
+      ],{upsert:true,returnDocument:'after'});
+      if(slot?.lease!==lease) return busy();
       acquired = true;
+      heartbeat=setInterval(async ()=>{
+        try {
+          const result=await db.uploads.updateOne(live,[{$set:{expires:newExpiry}}],{timeoutMS:10000});
+          if(!result.matchedCount) abort.abort();
+        } catch { abort.abort(); }
+        if(abort.signal.aborted) clearInterval(heartbeat);
+      },heartbeatMs);
     } catch (error) {
       if (isDuplicateKey(error)) return busy();
       throw error;
@@ -56,20 +62,25 @@ export async function stageUpload(db: Collections, options: UploadOptions, reque
       { $project: { bytes: { $sum: '$media.size' } } },
       { $group: { _id: null, bytes: { $sum: '$bytes' } } },
     ]).next();
-    if ((totals?.bytes ?? 0) + size > options.accountMediaBytes) return { status: 413, body: { error: 'Account media quota exceeded.' } };
+    if ((totals?.bytes ?? 0) + size > options.accountMediaBytes)
+      return { status: 413, body: { error: `Total media quota exceeded (${options.accountMediaBytes/1024**2} MiB).` } };
     directory = await mkdtemp(join(tmpdir(), 'vaultcms-upload-'));
     const source = join(directory, 'payload');
     // HTTP framing bounds this stream to the checked Content-Length.
-    await pipeline(request, createWriteStream(source, { flags: 'wx', mode: 0o600 }), { signal: AbortSignal.timeout(120000) });
+    await pipeline(request, createWriteStream(source, { flags: 'wx', mode: 0o600 }),
+      { signal: AbortSignal.any([AbortSignal.timeout(900000),abort.signal]) });
     if ((await stat(source)).size !== size) return { status: 400, body: { error: 'Incomplete upload.' } };
     return await commit(source, async () => {
-      const slot = await db.uploads.findOne({ _id: ownerId, lease, expires: { $gt: new Date(Date.now() + 30000) } });
-      const user = slot && await db.users.findOne({ _id: ownerId, disabled: { $ne: true }, 'devices.id': request.session.deviceId },
+      if(abort.signal.aborted || !request.session.issuedAt || Date.now()-request.session.issuedAt>=7*86400000) return;
+      const user = await db.users.findOne({ _id: ownerId, ...activeOwner, 'devices.id': request.session.deviceId },
         { projection: { sessionVersion: 1 } });
-      return !!user && (user.sessionVersion ?? 0) === request.session.version;
+      if(!user || user.sessionVersion!==request.session.version) return;
+      const slot=await db.uploads.findOneAndUpdate(live,[{$set:{expires:newExpiry}}],{returnDocument:'after'});
+      return slot?.expires;
     });
   } finally {
     active--;
+    clearInterval(heartbeat);
     if (acquired) await db.uploads.deleteOne({ _id: ownerId, lease }).catch(() => console.error('Upload lease cleanup failed.'));
     if (directory) await rm(directory, { force: true, recursive: true, maxRetries: 3 }).catch(() => console.error('Upload staging cleanup failed.'));
   }
@@ -78,15 +89,20 @@ export async function stageUpload(db: Collections, options: UploadOptions, reque
 // Record a cleanup intent before storing or unlinking bytes. A failed write
 // can have an uncertain outcome; only remove objects with no vault reference.
 export async function trackObject(db: Collections, vaultId: ObjectId, fileId: string, backend: keyof Storage) {
-  const result = await db.removals.insertOne({ vaultId, fileId, backend, retryAt: new Date(Date.now() + leaseMs) });
+  // Allow the entire ten-minute object write and finalization to finish.
+  const result = await db.removals.insertOne({ vaultId, fileId, backend, retryAt: new Date(Date.now() + 15*60000) });
   return async () => {
     await db.removals.deleteOne({ _id: result.insertedId }).catch(() => console.error('Media cleanup acknowledgement failed.'));
   };
 }
 
 export async function retryRemovals(db: Collections, storage: Storage) {
+  const owner=await db.users.findOne(activeOwner,{projection:{_id:1}});
+  if(!owner) return;
+  const workspaces=await db.workspaces.distinct('_id',{ownerId:owner._id});
+  const vaultIds=await db.vaults.distinct('_id',{workspaceId:{$in:workspaces}});
   for (let count = 0; count < 20; count++) {
-    const job = await db.removals.findOneAndUpdate({ retryAt: { $lte: new Date() } },
+    const job = await db.removals.findOneAndUpdate({ vaultId:{$in:vaultIds},retryAt: { $lte: new Date() } },
       { $set: { retryAt: new Date(Date.now() + leaseMs) } }, { sort: { retryAt: 1 } });
     if (!job) break;
     const { vaultId, fileId, backend } = job;

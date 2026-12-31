@@ -13,9 +13,6 @@ import { objectId } from './auth.js';
 import type { Storage } from './storage.js';
 import type { Vault } from './vaults.js';
 
-const fileLimit = 25 * 1024 * 1024;
-const vaultLimit = 250 * 1024 * 1024;
-const countLimit = 200;
 const samsung = 'application/vnd.samsung.sdocx';
 const supported = new Map([
   ['sdocx', samsung],
@@ -36,8 +33,8 @@ export interface StoredMedia extends Media { backend: keyof Storage }
 export function describe({ id, name, size, mime, path }: Media): Media {
   return { id, name, size, mime, ...(path && {path}) };
 }
-export function mediaUsage(storage: Storage) {
-  return { backend: storage.r2 ? 'r2' : storage.local ? 'local' : 'disabled', fileLimit, vaultLimit, countLimit };
+export function mediaUsage({driver,fileLimit,vaultLimit,countLimit,accountMediaBytes}:UploadOptions) {
+  return { backend:driver, fileLimit, vaultLimit, countLimit, accountMediaBytes };
 }
 
 const upload = z.object({
@@ -94,6 +91,7 @@ export function publishedMedia(vaults: Collection<Vault>, storage: Storage): Req
 
 export function mediaRouter(db: Collections, storage: Storage, options: UploadOptions) {
   const { vaults } = db;
+  const {fileLimit,vaultLimit,countLimit,driver:backend}=options;
   const router = Router({ mergeParams: true });
   router.use(async (request, response, next) => {
     const _id = objectId(String(request.params.id));
@@ -110,7 +108,7 @@ export function mediaRouter(db: Collections, storage: Storage, options: UploadOp
     const vault: WithId<Vault> = response.locals.vault;
     const input = upload.safeParse(request.query);
     const size = Number(request.get('content-length'));
-    if (size > fileLimit) return response.status(413).json({ error: 'Choose a file under 25 MiB.' });
+    if (size > fileLimit) return response.status(413).json({ error: `Choose a file up to ${fileLimit/1024**2} MiB.` });
     if (!input.success || !request.is('application/octet-stream') || request.get('content-encoding') ||
       !Number.isSafeInteger(size) || size <= 0) {
       return response.status(400).json({ error: 'Choose a nonempty file with a plain filename.' });
@@ -122,11 +120,10 @@ export function mediaRouter(db: Collections, storage: Storage, options: UploadOp
       return response.status(409).json({ error: `${name} already exists. Rename the file before uploading.` });
     }
     if (existing.length >= countLimit || existing.reduce((sum, item) => sum + item.size, size) > vaultLimit) {
-      return response.status(413).json({ error: 'Vault attachment limit reached (200 files / 250 MiB).' });
+      return response.status(413).json({ error: `Vault attachment limit reached (${countLimit} files / ${vaultLimit/1024**2} MiB).` });
     }
     const mime = supported.get(name.split('.').at(-1)!.toLowerCase());
     if (!mime) return response.status(415).json({ error: 'Unsupported media.' });
-    const backend = storage.r2 ? 'r2' : 'local';
     const store = storage[backend];
     if (!store) return response.status(503).json({ error: unavailable });
     const path=input.data.path??`Media/${name}`;
@@ -140,7 +137,7 @@ export function mediaRouter(db: Collections, storage: Storage, options: UploadOp
       if (mime!==samsung && (!detected || (detected.ext === 'm4a' ? 'audio/mp4' : detected.mime) !== mime)) {
         return { status: 415, body: { error: 'Unsupported media or file contents do not match the extension.' } };
       }
-      if (options.scan) {
+      {
         const clean = await options.scan(source).catch(() => undefined);
         if (clean === undefined) return { status: 503, body: { error: 'Upload scanner unavailable. Retry later.' } };
         if (!clean) return { status: 422, body: { error: 'File rejected by the upload scanner.' } };
@@ -149,13 +146,17 @@ export function mediaRouter(db: Collections, storage: Storage, options: UploadOp
         try { await samsungArchive(await openAsBlob(source)); }
         catch { return { status:415, body:{ error:'Choose an unencrypted Samsung Notes archive with 1–200 pages and at most 48 MiB expanded.' } }; }
       }
+      if (!await stillActive()) return { status: 401, body: { error: 'Upload session expired.' } };
       const done = await trackObject(db, vault._id, file.id, backend);
+      const started=Date.now();
       try { await store.put(key, source, mime, size); }
       catch { return { status: 503, body: { error: unavailable } }; }
-      if (!await stillActive()) return { status: 401, body: { error: 'Upload session expired.' } };
-      const result = await vaults.updateOne({ _id: vault._id, workspaceId: vault.workspaceId, revision }, {
+      const expires=await stillActive();
+      if (!expires || Date.now()-started>600000) return { status: 401, body: { error: 'Upload session expired.' } };
+      const result = await vaults.updateOne({ _id: vault._id, workspaceId: vault.workspaceId, revision,
+        $expr:{$lt:['$$NOW',expires]} }, {
         $push: { media: file }, $inc: { revision: 1 }, $set: { updatedAt: new Date(), previewed: false },
-      });
+      },{timeoutMS:30000});
       if (!result.matchedCount) {
         await store.remove(key).then(done).catch(() => console.error('Media cleanup queued.'));
         return { status: 409, body: { error: conflict } };

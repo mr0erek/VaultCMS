@@ -15,7 +15,8 @@ import { publishedMedia } from './media.js';
 import { publicFeed } from './publicFeed.js';
 import { inboxRouter } from './inbox.js';
 import type { loadFeed } from './feedSource.js';
-import { scanFile, type Scan } from './uploads.js';
+import type { UploadOptions } from './uploads.js';
+import { mediaUsage } from './media.js';
 import { obsidianCanvas } from './canvas.js';
 import type { Storage } from './storage.js';
 
@@ -26,7 +27,7 @@ const cookieName = '__Host-vaultcms.sid';
 const writeMethods = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
 const historyLimit = 50;
 
-interface AppOptions {
+interface AppOptions extends UploadOptions {
   storage?: Storage;
   collections: Awaited<ReturnType<typeof openCollections>>;
   sessionStore: Store;
@@ -35,10 +36,7 @@ interface AppOptions {
   publicOrigin: string;
   production: boolean;
   mfaKey: string;
-  scanner?: string;
-  scan?: Scan;
   feedLoader?: typeof loadFeed;
-  accountMediaBytes?: number;
   proxyHops: number;
 }
 
@@ -54,8 +52,9 @@ function serializeRelease(release: WithId<Release>) {
 
 export function createApp({
   collections, sessionStore, sessionSecret, origin, production, proxyHops, storage = {}, mfaKey,
-  scanner, scan = scanner ? scanFile(scanner) : undefined, accountMediaBytes = 1024 ** 3, publicOrigin, feedLoader,
+  publicOrigin, feedLoader, driver, fileLimit, vaultLimit, countLimit, accountMediaBytes, scan,
 }: AppOptions) {
+  const uploads={driver,fileLimit,vaultLimit,countLimit,accountMediaBytes,scan};
   const { users, workspaces, releases, vaults } = collections;
   async function ensureWorkspace(ownerId: ObjectId) {
     if (await workspaces.findOne({ ownerId }, { projection: { _id: 1 } })) return;
@@ -250,7 +249,7 @@ ${urls.map(url=>`  <url><loc>${escape(url)}</loc></url>`).join('\n')}
     res.locals.user = {email:user.email, theme:user.theme};
     next();
   },csrf);
-  api.get('/auth/me', (req,res)=>res.json({user:res.locals.user, csrf:req.session.csrf, publicOrigin}));
+  api.get('/auth/me', (req,res)=>res.json({user:res.locals.user, csrf:req.session.csrf, publicOrigin, storage:mediaUsage(uploads)}));
   api.use('/auth', smallBody, securityRoutes.router);
   api.post('/auth/logout-all', async (_request, response, next) => {
     await users.updateOne({ _id: response.locals.ownerId }, { $inc: { sessionVersion: 1 }, $set: { devices: [] } });
@@ -307,7 +306,7 @@ ${urls.map(url=>`  <url><loc>${escape(url)}</loc></url>`).join('\n')}
     next();
   });
 
-  workspaceRoutes.use('/:workspaceId/vaults', vaultRouter(collections, storage, { scan, production, accountMediaBytes }));
+  workspaceRoutes.use('/:workspaceId/vaults', vaultRouter(collections, storage, uploads));
   workspaceRoutes.use('/:workspaceId/rss', inboxRouter(collections,sharedLimit(collections,sessionSecret,'rss',60,'account'),feedLoader));
   const releaseRoutes = Router();
   releaseRoutes.use(smallBody);

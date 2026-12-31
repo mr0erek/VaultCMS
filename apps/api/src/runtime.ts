@@ -4,11 +4,12 @@ import { MongoClient } from 'mongodb';
 import { createApp, SESSION_LIFETIME } from './app.js';
 import { readConfig } from './config.js';
 import { openCollections } from './db.js';
-import { configureStorage } from './storage.js';
+import { configureStorage, requireBackends } from './storage.js';
 import { createServer as https, type ServerOptions } from 'node:https';
 import { createServer as http } from 'node:http';
 import { activeOwner, requireInstallation } from './owner.js';
 import { retryRemovals } from './uploads.js';
+import { scanFile } from './scanner.js';
 
 export async function start(tls?: ServerOptions) {
   const config = readConfig(process.env);
@@ -31,7 +32,10 @@ export async function start(tls?: ServerOptions) {
       ttl: SESSION_LIFETIME,
     });
     const storage = configureStorage(config);
-    const app = createApp({ ...config, collections, sessionStore, storage });
+    await requireBackends(collections,storage,config.driver,config.localRoot);
+    if (!config.scanner) console.warn('WARNING: CLAMAV_DISABLED=true. Uploads will not be scanned.');
+    const scan=config.scanner?scanFile(config.scanner,config.fileLimit):async()=>true;
+    const app = createApp({ ...config, collections, sessionStore, storage, scan });
     const server = tls ? https(tls,app) : http(app);
     server.requestTimeout=900000;
     const probes = http(async (req,res)=>{

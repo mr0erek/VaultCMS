@@ -509,7 +509,7 @@ test('dedicated public hostname only serves published snapshots and reader asset
   assert.equal((await call(map)).status,404);
   assert.equal((await call('/s/guides')).headers['x-robots-tag'],'noindex');
   assert.equal((await call(`/s/guides/n/${id}`)).headers['x-robots-tag'],'noindex');
-  assert.equal((await fetch(origin + API_PATH + '/ready')).status, 200);
+  assert.equal((await fetch(origin + API_PATH + '/ready')).status, 404);
   await collections.vaults.updateOne({ _id: insertedId }, { $set: { live: null } });
   assert.equal((await call(site)).status, 404);
   assert.equal((await call('/s/guides')).status,404);

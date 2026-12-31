@@ -2,10 +2,13 @@ export const mediaExtensions = '.png,.jpg,.jpeg,.gif,.webp,.pdf,.mp3,.wav,.m4a,.
 const extensions = mediaExtensions.split(',');
 export interface Archive { entries: { path: string; file: File }[]; skipped: number }
 
-export function selection(includeMedia: boolean) {
+import type { StorageInfo } from './api';
+export let mediaLimits:StorageInfo;
+export function setMediaLimits(storage:StorageInfo){ mediaLimits=storage; }
+export function selection(includeMedia: boolean, storage=mediaLimits) {
   const names = new Set<string>();
   const limits = {
-    media: { count: 200, bytes: 250 * 1024 * 1024, single: 25 * 1024 * 1024 },
+    media: { count: storage.countLimit, bytes: storage.vaultLimit, single: storage.fileLimit },
     resource: { count: 50, bytes: 512 * 1024, single: 256 * 1024 },
     note: { count: 300, bytes: 2 * 1024 * 1024, single: 2 * 1024 * 1024 },
   };
@@ -24,6 +27,7 @@ export function selection(includeMedia: boolean) {
     const limit = limits[kind];
     limit.bytes -= size;
     if (!Number.isSafeInteger(size) || size < 0 || size > limit.single || --limit.count < 0 || limit.bytes < 0) {
+      if(kind==='media') throw Error(`Media limits: ${storage.countLimit} files, ${storage.fileLimit/1024**2} MiB each, ${storage.vaultLimit/1024**2} MiB per vault.`);
       throw Error(`The ${kind} selection exceeds the file count or size limit. Import a smaller selection.`);
     }
     return kind;

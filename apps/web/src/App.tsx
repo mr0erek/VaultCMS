@@ -2,6 +2,8 @@ import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import { Layers } from 'lucide-react';
 import { errorMessage, request, setSiteOrigin, siteLink, type User } from './api';
 import { Dashboard } from './Dashboard';
+import { setMediaLimits } from './importRules';
+import type { StorageInfo } from './api';
 import { CanvasLoading } from './CanvasLoading';
 
 const Workspace = lazy(() => import('./Workspace'));
@@ -54,7 +56,8 @@ export default function Cloud() {
   useEffect(()=>{ if (site && user) location.replace(siteLink(site[1])); },[route,user]);
   useEffect(() => {
     const controller = new AbortController();
-    request<{user:User; publicOrigin:string; csrf:string}>('/auth/me',{signal:controller.signal}).then(data=>{
+    request<{user:User; publicOrigin:string; csrf:string; storage:StorageInfo}>('/auth/me',{signal:controller.signal}).then(data=>{
+      setMediaLimits(data.storage);
       setSiteOrigin(data.publicOrigin,data.csrf);
       setUser(data.user);
     })

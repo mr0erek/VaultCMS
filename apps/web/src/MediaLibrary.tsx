@@ -91,11 +91,12 @@ export function MediaLibrary({ endpoint, vault, dropped, busy, working, changed,
     void upload([...event.dataTransfer.files]);
   }}>
     <div className="row">
-      <small>{storage.backend === 'r2' ? 'Cloudflare R2' : disabled ? 'Storage disabled' : 'Local storage'} · {media.length} / {storage.countLimit} files</small>
+      <small>{storage.backend === 'r2' ? 'Cloudflare R2' : storage.backend==='s3'?'S3':disabled ? 'Storage disabled' : 'Local storage'} · {media.length} / {storage.countLimit} files</small>
+      <small>Total quota: {formatBytes(storage.accountMediaBytes)}</small>
       <small>{formatBytes(used)} of {formatBytes(storage.vaultLimit)}</small>
     </div>
     <progress aria-label="Media storage used" value={used} max={storage.vaultLimit} />
-    {disabled ? <p>Configure R2 on the API server to enable uploads.</p> :
+    {disabled ? <p>Configure storage on the API server to enable uploads.</p> :
       <label className={`drop-area ${dragging ? 'dragging' : ''}`}>
         <Upload /> Drop files or choose from device
         <small>Samsung Notes (.sdocx), PNG, JPEG, GIF, WebP, PDF, MP3, WAV, M4A, MP4, WebM · {formatBytes(storage.fileLimit)} each</small>

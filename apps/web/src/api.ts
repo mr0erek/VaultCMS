@@ -15,7 +15,8 @@ export interface NoteFile { path: string; text: string }
 export interface Note extends NoteFile { id: string }
 export interface Media { id: string; name: string; path?:string; mime: string; size: number }
 export interface StorageInfo {
-  backend: 'r2' | 'local' | 'disabled';
+  backend: 'r2' | 's3' | 'local' | 'disabled';
+  accountMediaBytes: number;
   fileLimit: number;
   vaultLimit: number;
   countLimit: number;

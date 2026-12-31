@@ -18,7 +18,20 @@ const settings = z.object({
   SMTP_USER: z.string().min(1).optional(),
   SMTP_PASSWORD: z.string().min(1).optional(),
   SMTP_FROM: z.email().optional(),
-  CLAMSCAN_PATH: z.string().refine(isAbsolute).optional(),
+  CLAMAV_DISABLED: z.enum(['true','false']).default('false'),
+  CLAMD_HOST: z.string().min(1).default('127.0.0.1'),
+  CLAMD_PORT: z.coerce.number().int().min(1).max(65535).default(3310),
+  MEDIA_FILE_MIB: z.coerce.number().int().positive().max(256).default(25),
+  VAULT_MEDIA_MIB: z.coerce.number().int().positive().max(10240).default(250),
+  VAULT_MEDIA_FILES: z.coerce.number().int().positive().max(1000).default(200),
+  STORAGE_DRIVER: z.enum(['local','s3','r2']).default('local'),
+  LOCAL_STORAGE_PATH: z.string().refine(isAbsolute).optional(),
+  S3_ENDPOINT: z.url({protocol:/^https?$/}).optional(),
+  S3_FORCE_PATH_STYLE: z.enum(['true','false']).default('false'),
+  S3_REGION: z.string().min(1).optional(),
+  S3_BUCKET: z.string().min(1).optional(),
+  S3_ACCESS_KEY_ID: z.string().min(1).optional(),
+  S3_SECRET_ACCESS_KEY: z.string().min(1).optional(),
   ACCOUNT_MEDIA_MIB: z.coerce.number().int().positive().max(1048576).default(1024),
   TRUST_PROXY_HOPS: z.coerce.number().int().min(0).default(0),
   R2_ACCOUNT_ID: z.string().optional(),
@@ -28,7 +41,9 @@ const settings = z.object({
 });
 
 export function readConfig(environment: NodeJS.ProcessEnv) {
-  const parsed = settings.safeParse(environment);
+  const input = Object.fromEntries(Object.entries(environment).filter(([name,value])=>
+    !(value==='' && /^(S3_|R2_)/.test(name))));
+  const parsed = settings.safeParse(input);
   if (!parsed.success) {
     const fields = parsed.error.issues.map((issue) => issue.path.join('.'));
     throw new Error(`Missing or invalid API configuration: ${fields.join(', ')}`);
@@ -52,7 +67,7 @@ export function readConfig(environment: NodeJS.ProcessEnv) {
     bucket: z.string().regex(/^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$/),
     accessKeyId: z.string().min(1), secretAccessKey: z.string().min(1),
   }).safeParse(r2);
-  if (Object.values(r2).some(Boolean) && !storage.success) {
+  if ((env.STORAGE_DRIVER==='r2'||Object.values(r2).some(Boolean)) && !storage.success) {
     throw new Error('Check R2_ACCOUNT_ID, R2_BUCKET, R2_ACCESS_KEY_ID and R2_SECRET_ACCESS_KEY. Configure all four together.');
   }
   const origin = new URL(env.APP_ORIGIN);
@@ -64,6 +79,15 @@ export function readConfig(environment: NodeJS.ProcessEnv) {
     published.pathname !== '/' || published.search || published.hash) {
     throw Error('PUBLIC_ORIGIN requires a separate HTTPS hostname without a path or credentials.');
   }
+  const s3Fields=[env.S3_REGION,env.S3_BUCKET,env.S3_ACCESS_KEY_ID,env.S3_SECRET_ACCESS_KEY];
+  if ((env.STORAGE_DRIVER==='s3'||env.S3_ENDPOINT||s3Fields.some(Boolean)) && !s3Fields.every(Boolean))
+    throw Error('Set S3_REGION, S3_BUCKET, S3_ACCESS_KEY_ID and S3_SECRET_ACCESS_KEY together.');
+  if(env.S3_ENDPOINT){
+    const url=new URL(env.S3_ENDPOINT);
+    if(url.username||url.password||url.search||url.hash||url.pathname!=='/') throw Error('Use a bare S3 endpoint.');
+  }
+  if (env.MEDIA_FILE_MIB>env.VAULT_MEDIA_MIB || env.VAULT_MEDIA_MIB>env.ACCOUNT_MEDIA_MIB)
+    throw Error('Require MEDIA_FILE_MIB <= VAULT_MEDIA_MIB <= ACCOUNT_MEDIA_MIB.');
   if (!production && (env.TRUST_PROXY_HOPS || (env.HOST && env.HOST !== '127.0.0.1') ||
     [origin,published].some(url=>!url.hostname.endsWith('.localhost') || Number(url.port || 443)!==env.PORT)))
     throw Error('Development requires two *.localhost origins on PORT, loopback only.');
@@ -73,7 +97,15 @@ export function readConfig(environment: NodeJS.ProcessEnv) {
     database: env.MONGODB_DATABASE,
     sessionSecret: env.SESSION_SECRET,
     mfaKey: env.MFA_KEY,
-    scanner: env.CLAMSCAN_PATH,
+    scanner: env.CLAMAV_DISABLED==='true'?undefined:{host:env.CLAMD_HOST,port:env.CLAMD_PORT},
+    driver: env.STORAGE_DRIVER,
+    localRoot: env.LOCAL_STORAGE_PATH,
+    s3: env.S3_BUCKET ? {bucket:env.S3_BUCKET,region:env.S3_REGION!,endpoint:env.S3_ENDPOINT,
+      forcePathStyle:env.S3_FORCE_PATH_STYLE==='true',
+      credentials:{accessKeyId:env.S3_ACCESS_KEY_ID!,secretAccessKey:env.S3_SECRET_ACCESS_KEY!}} : undefined,
+    fileLimit: env.MEDIA_FILE_MIB*1024**2,
+    vaultLimit: env.VAULT_MEDIA_MIB*1024**2,
+    countLimit: env.VAULT_MEDIA_FILES,
     accountMediaBytes: env.ACCOUNT_MEDIA_MIB * 1024 * 1024,
     smtp: env.SMTP_HOST ? { host: env.SMTP_HOST, port: env.SMTP_PORT ?? 465, from: env.SMTP_FROM!,
       user: env.SMTP_USER!, password: env.SMTP_PASSWORD! } : undefined,

@@ -54,6 +54,7 @@ export async function fixture(t, { empty = false, ...options } = {}) {
   const origin = `http://127.0.0.1:${server.address().port}`;
   const publicOrigin=options.publicOrigin??`http://localhost:${server.address().port}`;
   const app = createApp({
+    fileLimit:25*1024**2,vaultLimit:250*1024**2,countLimit:200,accountMediaBytes:1024**3,driver:'local',
     production: false, proxyHops: 1, publicOrigin, scan:async()=>true, ...options, origin, collections, mfaKey,
     storage: { local: localStore(mediaRoot) },
     sessionStore: MongoStore.create({ client, dbName: db.databaseName, ttl: SESSION_LIFETIME }),

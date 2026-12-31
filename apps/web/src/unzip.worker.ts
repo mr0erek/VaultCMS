@@ -1,19 +1,20 @@
 import { BlobReader, ZipReader } from '@zip.js/zip.js/index-native.js';
 import { selection, type Archive } from './importRules';
 
-self.onmessage = async ({ data }: MessageEvent<{ file: File; includeMedia: boolean }>) => {
+self.onmessage = async ({ data }: MessageEvent<{ file: File; includeMedia: boolean; mediaLimits:import('./api').StorageInfo }>) => {
   const archive: Archive = { entries: [], skipped: 0 };
-  const include = selection(data.includeMedia);
+  const include = selection(data.includeMedia,data.mediaLimits);
   const reader = new ZipReader(new BlobReader(data.file), {
     useWebWorkers: false, strictness: 'strict', checkSignature: true, checkOverlappingEntry: true,
   });
   try {
-    let count = 0;
+    let count = 0, expanded=0;
     for await (const entry of reader.getEntriesGenerator()) {
       if (++count > 2000) throw Error('Choose a ZIP with at most 2,000 entries.');
       if (entry.directory) continue;
       const { filename: path, uncompressedSize: size } = entry;
       if (entry.symlink || !include(path, size)) { archive.skipped++; continue; }
+      if ((expanded+=size)>256*1024**2) throw Error('Expanded ZIP exceeds 256 MiB.');
       if (entry.encrypted || ![0,8].includes(entry.compressionMethod)) throw Error('Use unencrypted, stored or deflated ZIP files.');
       const chunks: BlobPart[] = [];
       let bytes = 0;

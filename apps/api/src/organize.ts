@@ -10,7 +10,7 @@ import type { Vault } from './vaults.js';
 const path=z.string().min(1).max(240);
 export const organization=z.strictObject({
   operation:z.enum(['folder','move','copy','trash']),
-  paths:z.array(path).max(750),
+  paths:z.array(path).max(1550),
   destination:z.string().max(240),
   name:path.optional(),
   before:path.optional(),

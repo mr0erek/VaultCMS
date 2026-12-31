@@ -34,13 +34,13 @@ const settings = z.strictObject({
   included: z.array(z.uuid()).max(300), design: design.optional(),
   unlisted: z.array(z.uuid()).max(300).optional(),
   unlistedResources: z.array(z.string().max(240)).max(50).optional(),
-  unlistedMedia: z.array(z.uuid()).max(200).optional(),
+  unlistedMedia: z.array(z.uuid()).max(1000).optional(),
   // Rules are authoring preferences. Only the explicitly reviewed lists
   // below can provide content to a snapshot, including after new imports.
   visibilityRules:z.array(z.strictObject({path:rulePath,state:z.enum(['published','private','unlisted'])}))
     .max(600).refine(list=>new Set(list.map(item=>item.path)).size===list.length).optional(),
   resourcePaths: z.array(z.string().max(240)).max(50).optional(),
-  mediaIds: z.array(z.uuid()).max(200).default([]),
+  mediaIds: z.array(z.uuid()).max(1000).default([]),
 });
 const revision = z.number().int().positive();
 const library = z.strictObject({
@@ -472,7 +472,7 @@ export function vaultRouter(collections: Awaited<ReturnType<typeof openCollectio
     response.json({
       ...summary(vault), notes: vault.notes, favoriteIds: vault.favoriteIds ?? [], settings: vault.settings, trash: trashList(vault.trash),
       ...(!vault.previewDeployment && (vault.previewed || vault.draftPreviewRevision===vault.revision) && {draftAvailable:true}),
-      media: (vault.media ?? []).map(describe), storage: mediaUsage(storage), resources: vault.resources ?? [],
+      media: (vault.media ?? []).map(describe), storage: mediaUsage(options), resources: vault.resources ?? [],
       sharedPaths:[...sharedPaths(vault)],
       folders:vault.folders??[],order:vault.order??[],
       changedPaths:vault.publishedAt?[...new Set([
@@ -519,6 +519,9 @@ export function vaultRouter(collections: Awaited<ReturnType<typeof openCollectio
     const parsed = mutation.safeParse(request.body);
     if (!parsed.success) return response.status(400).json({ error: 'Check the note path, size (256K characters), or Studio settings.' });
     const change = parsed.data;
+    if ('settings' in change && (change.settings.mediaIds.length>options.countLimit ||
+      (change.settings.unlistedMedia?.length??0)>options.countLimit))
+      return response.status(400).json({error:`Select at most ${options.countLimit} media files.`});
     const conflict = () => response.status(409).json({ error: 'This vault changed elsewhere. Export your edits before reloading.' });
     if (change.revision !== vault.revision) return conflict();
     if((change.action==='preview'||change.action==='saveStudio') && change.settings.authorReader) {
