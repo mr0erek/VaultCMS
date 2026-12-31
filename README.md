@@ -55,7 +55,7 @@ Open `.sdocx` files in the [media library](apps/README.md#media-library) and emb
 
 Create the owner through the server CLI and enroll an authenticator. Save the private sign-in address and recovery codes offline. Public registration and account sharing have been removed. Review the migration report before upgrading an existing installation.
 
-Check [Release safeguards on `beta`](https://github.com/mr0erek/VaultCMS/actions/workflows/verify.yml?query=branch%3Abeta) before deploying. The cloud job reports API, packaged Obsidian companion and browser test results separately.
+Check [Release safeguards](https://github.com/mr0erek/VaultCMS/actions/workflows/verify.yml) for the exact revision you plan to deploy. The cloud job reports API, packaged Obsidian companion and browser test results separately.
 
 The [desktop plugin](STUDIO.md) and [static publishing workflow](RELEASE.md) remain available independently of VaultCMS Cloud.
 
