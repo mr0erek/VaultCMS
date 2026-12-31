@@ -11,12 +11,11 @@ import { randomBytes } from 'node:crypto';
 import { isDuplicateKey, type openCollections, type Release } from './db.js';
 import { appearance, releaseInput, workspaceInput } from './validation.js';
 import { publicSite, siteSlug, vaultRouter } from './vaults.js';
-import { publishedMedia } from './media.js';
+import { mediaUsage, publishedMedia } from './media.js';
 import { publicFeed } from './publicFeed.js';
 import { inboxRouter } from './inbox.js';
 import type { loadFeed } from './feedSource.js';
 import type { UploadOptions } from './uploads.js';
-import { mediaUsage } from './media.js';
 import { obsidianCanvas } from './canvas.js';
 import type { Storage } from './storage.js';
 
@@ -143,28 +142,32 @@ ${urls.map(url=>`  <url><loc>${escape(url)}</loc></url>`).join('\n')}
     res.locals.publicWorkspaces = await workspaces.distinct('_id', {ownerId:owner._id});
     next();
   });
-    published.get(sitemapPath,sitemap);
-    published.get(feedPath,feed);
-    published.get(cleanPaths,cleanSite);
-    published.use(API_PATH, anonymous);
-    published.use('/reader', express.static(web+'reader', { dotfiles: 'deny', redirect:false, cacheControl:false }));
-    published.use((_req, res) => res.sendStatus(404));
-    // Terminate this host before any cookie parsing, workspace APIs or app assets.
-    app.use((req, res, next) => {
-      const host = req.get('host')?.toLowerCase();
-      if (host === publicHost) {
-        res.set('Cache-Control', 'no-store');
-        if (req.method !== 'GET' && req.method !== 'HEAD') return res.sendStatus(405);
-        return published(req, res, next);
-      }
-      if (host !== appHost) return res.sendStatus(421);
-      res.set({ 'Cache-Control':'no-store', 'Referrer-Policy':'no-referrer', 'X-Robots-Tag':'noindex' });
-      next();
-    });
+  published.get(sitemapPath,sitemap);
+  published.get(feedPath,feed);
+  published.get(cleanPaths,cleanSite);
+  published.use(API_PATH, anonymous);
+  published.use('/reader', express.static(web+'reader', { dotfiles: 'deny', redirect:false, cacheControl:false }));
+  published.use((_req, res) => res.sendStatus(404));
+  // Terminate this host before any cookie parsing, workspace APIs or app assets.
+  app.use((req, res, next) => {
+    const host = req.get('host')?.toLowerCase();
+    if (host === publicHost) {
+      res.set('Cache-Control', 'no-store');
+      if (req.method !== 'GET' && req.method !== 'HEAD') return res.sendStatus(405);
+      return published(req, res, next);
+    }
+    if (host !== appHost) return res.sendStatus(421);
+    res.set({ 'Cache-Control':'no-store', 'Referrer-Policy':'no-referrer', 'X-Robots-Tag':'noindex' });
+    next();
+  });
 
   app.use(API_PATH+'/obsidian/canvas', sharedLimit(collections,sessionSecret,'obsidian',300,'ip'), obsidianCanvas(collections));
   const missing: RequestHandler = (_req,res) => res.status(404).type('text').send('Not Found');
-  const invalid = sharedLimit(collections,sessionSecret,'invalid-address',30,'ip',missing);
+  const invalid = sharedLimit(collections,sessionSecret,'invalid-address',30,'ip',(req,res,next)=>{
+    // Slow repeated bad addresses without limiting a correct one behind the same NAT.
+    const timer=setTimeout(()=>missing(req,res,next),500);
+    res.once('close',()=>clearTimeout(timer));
+  });
   const checkSlug: RequestHandler = async (req,res,next) => {
     const slug = req.method === 'POST' ? req.body?.slug : req.originalUrl.slice(1);
     const owner = typeof slug === 'string' && /^[\w-]{43}$/.test(slug) &&
@@ -353,9 +356,13 @@ ${urls.map(url=>`  <url><loc>${escape(url)}</loc></url>`).join('\n')}
   app.use('/reader',express.static(web+'reader',assets));
   app.use(missing);
 
-  const handleError: ErrorRequestHandler = (error, _request, response, next) => {
+  const handleError: ErrorRequestHandler = (error, _request, response, _next) => {
     if (response.headersSent) return response.destroy();
     if (error instanceof URIError) return response.sendStatus(404);
+    if (error.code===10334 || error.code===17419 || error.code===17420 || error.code===17421 ||
+      (error.code===2 && /larger than|too large|exceeds.*size/i.test(error.message))) {
+      return response.status(413).json({error:'This vault exceeds the MongoDB document limit. Reduce content or split the vault.'});
+    }
     if (error.type === 'entity.parse.failed' || error.type === 'entity.too.large') {
       response.status(error.status).json({ error: error.status === 413 ? 'The request exceeds the size limit.' : 'Invalid JSON payload.' });
       return;

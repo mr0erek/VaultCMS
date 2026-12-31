@@ -86,7 +86,8 @@ export async function migrationReport(db: Db, id: ObjectId, publicOrigin: string
       status: owner === String(id) ? 'remains live' : 'GOES OFFLINE' });
   }
   const report = { database: db.databaseName, selected: id, users, workspaces, sites,
-    backends: (await files.distinct('media.backend')).sort(),
+    backends: [...new Set([...await files.distinct('media.backend'),
+      ...await db.collection('mediaRemovals').distinct('backend')])].sort(),
     sharedVaults: await files.countDocuments({ 'canvasEditors.0': { $exists: true } }),
     linkedVaults: await files.countDocuments({ 'canvasDevices.0': { $exists: true } }) };
   return { report, confirmation: digest(JSON.stringify(report)) };

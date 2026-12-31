@@ -14,7 +14,7 @@ const code = z.string().trim().max(32);
 const invalidProof = { error: 'Check your password and authentication code. Use a fresh code for each request.' };
 const windowMs = 15 * 60000;
 
-// Fixed windows keyed by a pseudonymous IP subnet, account or email. The
+// Fixed windows keyed by a pseudonymous IP subnet or the owner. The
 // bucket number enforces expiration even before MongoDB's TTL sweep runs.
 export function sharedLimit({ limits }: Collections, secret: string, scope: string, max: number,
   by: 'ip' | 'account' = 'ip', blocked?: RequestHandler): RequestHandler {

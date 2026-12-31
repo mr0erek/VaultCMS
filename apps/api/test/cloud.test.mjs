@@ -528,7 +528,7 @@ test('production storage requires complete R2 credentials and never falls back t
   assert.equal(storage.local, undefined);
 });
 
-test('R2 adapter sends signed object requests and streams a byte range', async (t) => {
+for (const driver of ['r2','s3']) test(`${driver} sends signed object requests and streams a byte range`, async (t) => {
   const requests = [];
   const server = createServer(async (request, response) => {
     requests.push({ method: request.method, path: request.url.split('?')[0], headers: request.headers, body: await buffer(request) });
@@ -542,7 +542,12 @@ test('R2 adapter sends signed object requests and streams a byte range', async (
     forcePathStyle: true, requestChecksumCalculation: 'WHEN_REQUIRED',
   });
   t.after(() => { client.destroy(); server.close(); });
-  const store = bucketStore(client, 'private');
+  const store = driver==='r2' ? bucketStore(client, 'private') : configureStorage(readConfig({
+    MONGODB_URI:'mongodb://localhost',SESSION_SECRET:randomUUID(),MFA_KEY:'a'.repeat(64),
+    APP_ORIGIN:'https://admin.example.org',PUBLIC_ORIGIN:'https://read.example.org',
+    STORAGE_DRIVER:'s3',S3_REGION:'us-east-1',S3_BUCKET:'private',S3_FORCE_PATH_STYLE:'true',
+    S3_ENDPOINT:`http://127.0.0.1:${server.address().port}`,S3_ACCESS_KEY_ID:'fixture',S3_SECRET_ACCESS_KEY:'fixture',
+  })).s3;
   const key = 'vaultcms/vault/file';
   const dir = await mkdtemp(path.join(tmpdir(), 'vaultcms-r2-test-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
@@ -554,7 +559,8 @@ test('R2 adapter sends signed object requests and streams a byte range', async (
   assert.deepEqual(requests.map(({ method }) => method), ['PUT', 'GET', 'DELETE']);
   for (const request of requests) {
     assert.equal(request.path, `/private/${key}`);
-    assert.match(request.headers.authorization, /AWS4-HMAC-SHA256 Credential=fixture\/\d+\/auto\/s3\//);
+    assert.match(request.headers.authorization, /AWS4-HMAC-SHA256 Credential=fixture\/\d+\/(auto|us-east-1)\/s3\//);
+    assert.ok(request.headers.authorization.includes(driver==='r2'?'/auto/':'/us-east-1/'));
   }
   assert.equal(requests[0].body.toString(), 'abcde');
   assert.equal(requests[0].headers['content-type'], 'audio/mpeg');

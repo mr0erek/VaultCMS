@@ -6,13 +6,14 @@ import { fileURLToPath } from 'node:url';
 import { ObjectId } from 'mongodb';
 import { generateSecret, generateSync } from 'otplib';
 import { fixture, hasDatabase } from './fixture.mjs';
-import { createAdmin, enroll, migrationReport, migrateAdmin, requireInstallation, recover, digest } from '../dist/owner.js';
+import { createAdmin, enroll, migrationReport, migrateAdmin, requireInstallation, recover, digest, unseal } from '../dist/owner.js';
+import { validPassword } from '../dist/auth.js';
 
 const key = () => randomBytes(32).toString('hex');
 const origin = 'https://public.example.org';
 const command = fileURLToPath(new URL('../dist/admin.js', import.meta.url));
-function create(db, mfaKey) {
-  const child = spawn(process.execPath, [command,'create-admin'], {
+function invoke(db, mfaKey, operation='create-admin') {
+  const child = spawn(process.execPath, [command,operation], {
     env: { SystemRoot:process.env.SystemRoot, NODE_ENV:'production', MONGODB_URI: process.env.TEST_MONGODB_URI, MONGODB_DATABASE: db.databaseName,
       MFA_KEY: mfaKey, SESSION_SECRET: key(), APP_ORIGIN:'https://admin.example.org', PUBLIC_ORIGIN: origin, STORAGE_DRIVER:'local' },
   });
@@ -26,13 +27,13 @@ function create(db, mfaKey) {
   });
   return new Promise((resolve, reject) => {
     child.once('error', reject);
-    child.once('close', status => resolve({status,output}));
+    child.once('close', status => resolve({status,output,password}));
   });
 }
 test('concurrent create-admin processes activate exactly one owner; only the winner gets the slug', {skip:!hasDatabase,timeout:90000}, async t => {
   const {db,collections} = await fixture(t,{empty:true});
   const mfaKey = key();
-  const runs = await Promise.all([create(db,mfaKey),create(db,mfaKey)]);
+  const runs = await Promise.all([invoke(db,mfaKey),invoke(db,mfaKey)]);
   assert.deepEqual(runs.map(r=>r.status).sort(), [0,1]);
   const urls = runs.map(r=>r.output).join('').match(/https:\/\/admin\.example\.org\/[\w-]{43}/g);
   assert.equal(urls?.length,1);
@@ -43,7 +44,35 @@ test('concurrent create-admin processes activate exactly one owner; only the win
   assert.equal(await collections.users.countDocuments(),1);
   await assert.rejects(requireInstallation(db,key()),/MFA_KEY/);
   assert.ok((await requireInstallation(db,mfaKey)).equals(owner._id));
-  assert.equal((await create(db,mfaKey)).status,1);
+  assert.equal((await invoke(db,mfaKey)).status,1);
+});
+
+test('password, authenticator and address recovery commands each invalidate prior sessions',
+  {skip:!hasDatabase,timeout:120000},async t=>{
+  const {db,collections,login,mfaKey,origin,credentials,secret,codes}=await fixture(t);
+  for (const op of ['reset-password','reset-mfa','rotate-login-slug']) {
+    const headers=await login();
+    const result=await invoke(db,mfaKey,op);
+    assert.equal(result.status,0);
+    const owner=await collections.users.findOne({});
+    assert.equal((await fetch(origin+'/api/v1/workspaces',{headers})).status,401);
+    if(op==='reset-password'){
+      assert.equal(await validPassword(credentials.password,owner.passwordHash),false);
+      assert.equal(await validPassword(result.password,owner.passwordHash),true);
+      credentials.password=result.password;
+    } else if(op==='reset-mfa'){
+      assert.ok(unseal(mfaKey,owner)!==secret);
+      const replacements=result.output.match(/^[a-f0-9]{32}$/gm);
+      assert.equal(replacements.length,8);
+      assert.ok(!owner.mfa.backup.includes(digest(codes[0])));
+      codes.splice(0,codes.length,...replacements);
+    } else {
+      assert.equal((await fetch(origin+'/'+credentials.slug)).status,404);
+      credentials.slug=result.output.match(/admin\.example\.org\/([\w-]{43})/)[1];
+      assert.equal((await fetch(origin+'/'+credentials.slug)).status,200);
+    }
+  }
+  await login();
 });
 
 test('migration requires a current report and preserves quarantined users and live snapshots', {skip:!hasDatabase}, async t=>{
