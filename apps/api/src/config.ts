@@ -13,11 +13,6 @@ const settings = z.object({
   PORT: z.coerce.number().int().min(1).max(65535).default(3001),
   HOST: z.string().min(1).optional(),
   MFA_KEY: z.string().regex(/^[0-9a-f]{64}$/i),
-  SMTP_HOST: z.string().trim().min(1).optional(),
-  SMTP_PORT: z.coerce.number().int().min(1).max(65535).optional(),
-  SMTP_USER: z.string().min(1).optional(),
-  SMTP_PASSWORD: z.string().min(1).optional(),
-  SMTP_FROM: z.email().optional(),
   CLAMAV_DISABLED: z.enum(['true','false']).default('false'),
   CLAMD_HOST: z.string().min(1).default('127.0.0.1'),
   CLAMD_PORT: z.coerce.number().int().min(1).max(65535).default(3310),
@@ -54,10 +49,6 @@ export function readConfig(environment: NodeJS.ProcessEnv) {
   const production = env.NODE_ENV !== 'development';
   if (env.PORT === env.INTERNAL_PORT) throw Error('Choose distinct PORT and INTERNAL_PORT.');
   if (production && (environment.DEV_CERT || environment.DEV_KEY)) throw Error('Development TLS flags require development mode.');
-  const mailFields = [env.SMTP_HOST, env.SMTP_FROM, env.SMTP_USER, env.SMTP_PASSWORD];
-  if ((env.SMTP_PORT || mailFields.some(Boolean)) && !mailFields.every(Boolean)) {
-    throw Error('SMTP_HOST, SMTP_FROM, SMTP_USER and SMTP_PASSWORD must be configured together.');
-  }
   const r2 = {
     account: env.R2_ACCOUNT_ID, bucket: env.R2_BUCKET,
     accessKeyId: env.R2_ACCESS_KEY_ID, secretAccessKey: env.R2_SECRET_ACCESS_KEY,
@@ -107,8 +98,6 @@ export function readConfig(environment: NodeJS.ProcessEnv) {
     vaultLimit: env.VAULT_MEDIA_MIB*1024**2,
     countLimit: env.VAULT_MEDIA_FILES,
     accountMediaBytes: env.ACCOUNT_MEDIA_MIB * 1024 * 1024,
-    smtp: env.SMTP_HOST ? { host: env.SMTP_HOST, port: env.SMTP_PORT ?? 465, from: env.SMTP_FROM!,
-      user: env.SMTP_USER!, password: env.SMTP_PASSWORD! } : undefined,
     origin: origin.origin,
     publicOrigin: published.origin,
     internalPort: env.INTERNAL_PORT,

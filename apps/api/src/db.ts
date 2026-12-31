@@ -13,7 +13,6 @@ export interface User {
   disabled?: boolean;
   sessionVersion?: number;
   theme?: 'system' | 'light' | 'dark';
-  verifiedAt?: Date;
   devices?: { id: string; label: string; started: Date; lastSeen: Date; version: number }[];
   mfa?: { encrypted: string; step: number; backup: string[] };
 }
