@@ -1,0 +1,112 @@
+services:
+  app:
+    build: .
+    init: true
+    read_only: true
+    tmpfs:
+      - /tmp:mode=1777,size=512m,noexec,nosuid
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    restart: unless-stopped
+    stop_grace_period: 2m
+    ports:
+      - "127.0.0.1:${APP_PORT:-3001}:3001"
+    networks: [default, database, objects]
+    depends_on:
+      mongo:
+        condition: service_healthy
+    environment:
+      NODE_ENV: production
+      APP_ORIGIN: ${APP_ORIGIN:?set APP_ORIGIN}
+      PUBLIC_ORIGIN: ${PUBLIC_ORIGIN:?set PUBLIC_ORIGIN}
+      TRUST_PROXY_HOPS: "1"
+      SESSION_SECRET: ${SESSION_SECRET:?generate SESSION_SECRET}
+      MFA_KEY: ${MFA_KEY:?generate MFA_KEY}
+      MONGODB_URI: mongodb://vaultcms:${MONGO_APP_PASSWORD:?generate MONGO_APP_PASSWORD}@mongo:27017/vaultcms
+      MONGODB_DATABASE: vaultcms
+      LOCAL_STORAGE_PATH: /var/lib/vaultcms/media
+      STORAGE_DRIVER: ${STORAGE_DRIVER:-local}
+      MEDIA_FILE_MIB: ${MEDIA_FILE_MIB:-25}
+      VAULT_MEDIA_MIB: ${VAULT_MEDIA_MIB:-250}
+      VAULT_MEDIA_FILES: ${VAULT_MEDIA_FILES:-200}
+      ACCOUNT_MEDIA_MIB: ${ACCOUNT_MEDIA_MIB:-1024}
+      CLAMD_HOST: ${CLAMD_HOST:-clamav}
+      CLAMD_PORT: ${CLAMD_PORT:-3310}
+      CLAMAV_DISABLED: ${CLAMAV_DISABLED:-false}
+      R2_ACCOUNT_ID: ${R2_ACCOUNT_ID-}
+      R2_BUCKET: ${R2_BUCKET-}
+      R2_ACCESS_KEY_ID: ${R2_ACCESS_KEY_ID-}
+      R2_SECRET_ACCESS_KEY: ${R2_SECRET_ACCESS_KEY-}
+      S3_ENDPOINT: ${S3_ENDPOINT-}
+      S3_REGION: ${S3_REGION-}
+      S3_BUCKET: ${S3_BUCKET-}
+      S3_ACCESS_KEY_ID: ${S3_ACCESS_KEY_ID-}
+      S3_SECRET_ACCESS_KEY: ${S3_SECRET_ACCESS_KEY-}
+      S3_FORCE_PATH_STYLE: ${S3_FORCE_PATH_STYLE:-false}
+    volumes:
+      - media:/var/lib/vaultcms/media
+    healthcheck:
+      test: ["CMD","node","-e","fetch('http://127.0.0.1:3002/ready').then(r=>process.exit(r.ok?0:1))"]
+      interval: 20s
+      timeout: 5s
+      retries: 3
+  mongo:
+    image: mongo:8.0@sha256:409c6c0c62512e19f2b24460e17d5114ed147d555ef4b782d72c902cb816c81c
+    restart: unless-stopped
+    networks: [database]
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: operator
+      MONGO_INITDB_ROOT_PASSWORD: ${MONGO_ROOT_PASSWORD:?generate MONGO_ROOT_PASSWORD}
+      MONGO_APP_PASSWORD: ${MONGO_APP_PASSWORD:?generate MONGO_APP_PASSWORD}
+    volumes:
+      - mongodb:/data/db
+      - ./ops/mongo-init.js:/docker-entrypoint-initdb.d/vaultcms.js:ro
+    healthcheck:
+      test: ["CMD","mongosh","--quiet","--host","mongo","--eval","db.adminCommand({ping:1}).ok || quit(1)"]
+      interval: 10s
+      timeout: 8s
+      retries: 12
+  clamav:
+    image: clamav/clamav:1.4
+    profiles: [scan]
+    restart: unless-stopped
+    volumes:
+      - signatures:/var/lib/clamav
+    environment:
+      MEDIA_FILE_MIB: ${MEDIA_FILE_MIB:-25}
+      CLAMD_CONF_ReadTimeout: "300"
+      CLAMD_CONF_MaxScanTime: "300000"
+      CLAMD_CONF_AlertExceedsMax: "yes"
+    entrypoint: ["/bin/sh","-ec"]
+    command:
+      - |
+        test "$$MEDIA_FILE_MIB" -ge 1 && test "$$MEDIA_FILE_MIB" -le 256 || exit 1
+        export CLAMD_CONF_MaxFileSize="$${MEDIA_FILE_MIB}M"
+        export CLAMD_CONF_StreamMaxLength="$${MEDIA_FILE_MIB}M"
+        export CLAMD_CONF_MaxScanSize="$$((MEDIA_FILE_MIB * 2 + 64))M"
+        exec /init
+  minio:
+    image: quay.io/minio/minio:RELEASE.2025-09-07T16-13-09Z
+    profiles: [minio]
+    networks: [objects]
+    restart: unless-stopped
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER-}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD-}
+    entrypoint: ["/bin/sh","-ec"]
+    command:
+      - |
+        test -n "$$MINIO_ROOT_USER" && test -n "$$MINIO_ROOT_PASSWORD" || exit 1
+        exec minio server /data --console-address :9001
+    volumes:
+      - minio:/data
+networks:
+  database:
+    internal: true
+  objects:
+    internal: true
+volumes:
+  media:
+  mongodb:
+  signatures:
+  minio:

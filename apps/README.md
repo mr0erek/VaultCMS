@@ -1,24 +1,15 @@
-# VaultCMS Cloud
+# VaultCMS browser workspace
 
-The optional React workspace lets you write Markdown in the browser, import notes from Obsidian, and publish selected notes through Site Studio. The Express API stores private vaults and published snapshots in MongoDB. Each account can own several workspaces, each with multiple vaults.
+Use [the installation guide](../SELF-HOSTING.md) for production, recovery and upgrades. Each server has one owner. Workspaces organize separate projects.
 
 ## Run locally
 
-1. Install Node.js 22.13 or newer and start MongoDB. Use a local MongoDB service, an Atlas database, or, if you have Docker, a local test instance:
+Use Node 24, an isolated loopback MongoDB instance and a local clamd with the [scanner settings](../SELF-HOSTING.md#uploads-and-scanning). From the repository root:
 
-   ```sh
-   docker run --rm --name vaultcms-mongo -p 127.0.0.1:27017:27017 mongo:8
-   ```
-
-2. Copy `apps/api/.env.example` to `apps/api/.env`. Set `SESSION_SECRET` to a random value. Generate one with `node -e "console.log(require('node:crypto').randomBytes(32).toString('hex'))"`. Set `MONGODB_URI` if you're using a different MongoDB address.
-3. From the repository root:
-
-   ```sh
-   npm ci --prefix apps
-   npm run dev --prefix apps
-   ```
-
-4. Open <http://localhost:5173> and sign up or sign in. New accounts get a **Personal** workspace automatically. Vite proxies `/api` to Express at `127.0.0.1:3001`.
+1. Create a trusted local TLS certificate covering both `admin.localhost` and `read.localhost` (for example with mkcert). Resolve both to 127.0.0.1. Keep private keys outside the repository.
+2. Copy `apps/api/.env.example` to `apps/api/.env` on a fresh checkout. Set absolute DEV_CERT and DEV_KEY paths, independent random SESSION_SECRET and MFA_KEY values and a dedicated database. Never reuse production credentials.
+3. Run `npm ci --prefix apps --ignore-scripts`, then `npm run build --prefix apps`. From `apps/api`, run `node --env-file=.env dist/admin.js create-admin`. Complete the authenticator challenge and store the one-time output.
+4. Back at the root, run `npm run dev --prefix apps`. Open the saved HTTPS address. Rebuild and restart for changes. Development uses the same protected bundles, session and MFA checks as production. The dev entry point requires development mode, loopback TLS and no proxy. It is excluded from the runtime image.
 
 ## Find your work
 
@@ -64,14 +55,14 @@ In **Read** or **Split**, the cards below each note open the previous or next Ma
 
 - Drop an item in the middle of a folder to move it inside, between rows to reorder, or on the **Explorer** heading to return it to the root. Use **…**, right-click or long-press for **Move up**, **Move down**, rename, destination, cut, copy and duplicate. **Select files** or Ctrl/Cmd-click lets you move several items together. Paste from a destination folder’s menu or use **Paste at root**.
 - Use **New folder** to create an empty folder. Trashing a folder sends notes to the note trash and boards and Bases to their own trash. Empty folders are removed. Move attachments out before trashing or copying a folder that contains them. Copy individual attachments with **Duplicate**; permanently delete them in **Media library**. Live attachments must first be removed from the site.
-- Moves preserve note and attachment IDs and update recognized wiki links, inline Markdown links, Canvas files and backgrounds, simple Base path filters and Studio destinations. Review ambiguous names, plugin-specific data, complex queries and unusual Markdown manually. Disconnect editors and Obsidian before moving a shared board or rewriting its references. Normal history limits still apply.
+- Moves preserve note and attachment IDs and update recognized wiki links, inline Markdown links, Canvas files and backgrounds, simple Base path filters and Studio destinations. Review ambiguous names, plugin-specific data, complex queries and unusual Markdown manually. Disconnect Obsidian before moving a linked board or rewriting its references. Normal history limits still apply.
 - A lock indicates a private path, a clock indicates a pending selection, recent edit or exclusion, and a globe indicates a live path. Hover for details. These indicators describe paths and recent changes; **Site Studio → Content** controls publication. The website receives only the order of listed paths and their folders. Empty folders, searches and collapsed states stay private.
 
 ### Update an existing vault
 
 Use **My vaults → Import files**, the upload icon beside **Explorer**, or **Canvas → Files → Import files**. You can also drop files onto Explorer. Choose the vault root and select your entire Obsidian folder to preserve the folder structure, or choose an existing destination folder before selecting individual files. Review the paths before importing a ZIP, especially if it contains an extra top-level folder.
 
-Unchanged files are skipped. Changes default to **Skip**; use **Compare source**, then **Replace** to keep the existing path and note ID, or **Keep both** to provide a new path. References are not rewritten for copies. Unsupported Canvas or Base structures can be kept privately as source for repair. Review missing embeds and Canvas references. **Import selected** writes all documents together, preserves omitted files and records previous versions within history limits. If the vault changed, reload and compare again. Replacing a shared or linked board requires an extra confirmation.
+Unchanged files are skipped. Changes default to **Skip**; use **Compare source**, then **Replace** to keep the existing path and note ID, or **Keep both** to provide a new path. References are not rewritten for copies. Unsupported Canvas or Base structures can be kept privately as source for repair. Review missing embeds and Canvas references. **Import selected** writes all documents together, preserves omitted files and records previous versions within history limits. If the vault changed, reload and compare again. Replacing a linked board requires an extra confirmation.
 
 Attachments are optional and uploaded individually after documents. Existing media names are skipped. If an upload fails, completed files remain saved. Retry missing attachments through **Media library**. New files start private, and replacements retain their previous draft selections. Review in Studio before publishing again.
 
@@ -89,7 +80,7 @@ If a Canvas opens as source because of invalid dimensions, **Repair sizes** is a
 - Choose **Select** (`V`) to move cards or drag a selection rectangle. Choose **Pan** (`H`) to move around without moving cards. Scroll to zoom, or use **Fit board**, the minimap and **Fullscreen**. Double-click empty space to add a text card. Double-click a text card to edit Markdown inline. On a phone, tap a card and choose **Edit** or use its three-dot menu.
 - Drag between dots to connect cards, then select a curve to label it or change arrowheads. Drag a card to move it or resize with its handles. Moving a group also moves cards fully inside it. Shift-drag a selection, then use the toolbar to align or recolor it. **Snap to grid** uses 20-pixel increments.
 - Right-click or long-press a card, connection, selection or the background. Drop a connection on empty space to add a connected card. Select a connection to reconnect it or press **Shift + R** to reverse it. **Guides** snaps nearby left and top edges when grid snapping is off. **Ctrl/Cmd + G** frames the selection. Locks and read-only mode are editing conveniences; anyone with edit access can still change the source.
-- Use **Ctrl/Cmd + K** for commands and **?** for shortcuts. **Library** (`/`) lists components, templates and vault files. Drag an item onto the board or click to add it. A Markdown file card accepts `#Heading` and `#^block` in its inspector. **Convert to Markdown file** saves a text card as a private note and replaces the card with a file reference. Its path remains visible on shared boards. Bringing a card to the front or sending it back also changes its position in the lesson order.
+- Use **Ctrl/Cmd + K** for commands and **?** for shortcuts. **Library** (`/`) lists components, templates and vault files. Drag an item onto the board or click to add it. A Markdown file card accepts `#Heading` and `#^block` in its inspector. **Convert to Markdown file** saves a text card as a private note and replaces the card with a file reference. The path is included in Obsidian exchange. Bringing a card to the front or sending it back also changes its position in the lesson order.
 - Use **Ctrl/Cmd + A** to select all, **C** and **V** with the same modifier to copy and paste inside this board, **D** to duplicate, **Z** to undo and **Shift + Z** to redo. Copies include connections within the selection. Undo retains up to 60 steps for the active file and resets on file switches or merged remote changes.
 - Expand **Lesson step** to add a title, description and optional question with its answer. To add a branch, connect a main-path card to another card, then fill in **Optional branch choice**. Each destination must be unique, cannot be the first card and cannot have branches of its own. Use up to 12 choices per step. The lesson fields are VaultCMS extensions in the private Canvas JSON. In Studio, enable both the guided walkthrough and **Publish authored lessons** to publish these fields. This includes answers, even when the reader initially hides them.
 - For a Base, choose table, list or cards, then edit columns, row limit, sort and filter. Try `file.name, file.tags` and `file.hasTag("guide")`. Use **Edit source** for compound YAML filters or unsupported fields. Visual changes can reformat JSON or YAML. Unedited files keep their original text. Search narrows the current results without changing the saved filter. The editor shows private vault notes. Review the public subset in Studio; the reader's **Files** view uses only listed notes and their published metadata.
@@ -107,13 +98,9 @@ If a Canvas opens as source because of invalid dimensions, **Repair sizes** is a
 
 The architecture tools adapt [System Design Canvas](https://github.com/ozers/system-design-canvas) under its [MIT license](web/src/design/upstream/LICENSE). `scripts/vendor-canvas.mjs` records the pinned revision and local adaptations. The application builds offline from those sources once dependencies are installed.
 
-### Share a Canvas
+### Link Obsidian
 
-1. The recipient signs in, opens **Dashboard → Account menu → Shared canvases** and chooses **Create recipient code**. Send that code directly to the owner.
-2. The owner opens the saved board, selects **Share**, enters a private label and the recipient code, then chooses **Grant edit access**. Check the code with the recipient first. The label is for the owner's records. The limit is 30 grants across all boards in one vault.
-3. The recipient reopens **Shared canvases** and selects the file. Editing access includes the entire `.canvas` source, including paths, plugin fields, answers and later edits. Review those contents before sharing. The recipient cannot access linked file contents, history, trash, Studio or other vault files through this grant.
-4. Visible idle boards check for changes every four seconds. Independent edits to different cards and connections merge. If edits overlap, compare both sources and choose which version of each conflicting file to keep. Copy any text you want from the other version first. The selection applies to the whole conflicting file.
-5. Use **Share → Revoke** to stop further access. Existing copies held by a recipient cannot be recalled. Review shared content before publishing. There are no live cursors or offline synchronization.
+Open the board, choose **Obsidian → Generate Obsidian code** and follow the [companion instructions](obsidian/README.md). The code allows manual read/write exchange of this entire board, including private paths and lesson answers. Disconnect to end access. Keep exported copies private.
 
 ## Knowledge Explorer
 
@@ -156,25 +143,13 @@ The web build assembles `apps/web/public/reader/` from `studio/reader-files.json
 3. In **Site Studio → Content**, select files under **Media**, preview and publish. Every selected file is public, including unlisted files. Publishing a note alone does not grant access to its attachments. The note text itself, including any filenames or labels in it, is public.
 4. To withdraw a file, deselect it, preview and publish the update, or unpublish the site. Files still on the live site cannot be deleted. Deleting a library file is permanent and leaves any Markdown references in place.
 
-Supported formats: PNG, JPEG, GIF, WebP, PDF, MP3, WAV, M4A, MP4, WebM and Samsung Notes (`.sdocx`). Limits: **25 MiB per file**, **200 files and 250 MiB per vault**. The API checks file signatures or archive structure against extensions. Use unique filenames across all folders. New individual uploads default to `Media/`. ZIP and folder imports retain attachment paths, and exports use the current Explorer paths. During import the vault is created first; if a file fails, open the created vault and upload the remaining files from the library.
+Supported formats: PNG, JPEG, GIF, WebP, PDF, MP3, WAV, M4A, MP4, WebM and Samsung Notes (`.sdocx`). Default limits: **25 MiB per file**, **200 files and 250 MiB per vault**. The API checks file signatures or archive structure against extensions. Use unique filenames across all folders. New individual uploads default to `Media/`. ZIP and folder imports retain attachment paths, and exports use the current Explorer paths. During import the vault is created first; if a file fails, open the created vault and upload the remaining files from the library.
 
 **Samsung Notes (experimental).** Upload original `.sdocx` files through Media or import with supported media enabled. The server accepts unencrypted archives with `note.note`, 1–200 `.page` entries, at most 1,000 entries and 48 MiB expanded. The private viewer uses [samsung-notes](https://github.com/leivorn/sdocx) in a browser worker. It limits rendering to 500,000 stroke points and 25 seconds per page request. Ink, text, shapes and supported images may differ from Samsung Notes. Embedded PDF backgrounds are omitted. Check against the original before sharing. Password-protected notes, OCR and stroke editing are unsupported.
 
 Use `![[Media/Sketch.sdocx]]` or `![[Media/Sketch.sdocx#page=2]]` in private Markdown. On Canvas, add a handwriting file and set `#page=2` in the inspector. Use the thumbnails or arrows, zoom and pan, or download the current page as PNG or a raster PDF. The original is available through **Download** and vault ZIP export. **Save page to Media** creates a separate private PNG. To publish, embed the PNG in the note or swap the Canvas file to it, select that PNG in Studio, preview, then publish. Originals cannot be selected for publication. Filenames written in published Markdown remain part of the source.
 
-### Configure private Cloudflare R2 storage
-
-Development works without a Cloudflare account. With the R2 fields empty, the API stores bytes under `~/.vaultcms/media` on the API host. MongoDB holds file metadata and publication selections. Back up both locations. Production uploads require R2 and a configured scanner.
-
-Install ClamAV, maintain its signature database and set `CLAMSCAN_PATH` to the absolute path of the `clamscan` executable. Production rejects new uploads if scanning is unavailable. Development skips scanning when no path is configured. Existing media are not retroactively scanned. The API streams fixed-length uploads into a private temporary directory, checks the file signature, scans the file and only then stores it. Allow sufficient private temporary storage. Interrupted processes may leave temporary files; include stale staging directories in operational cleanup.
-
-The default account allowance is 1 GiB across workspaces (`ACCOUNT_MEDIA_MIB=1024`). One upload runs per account across API instances, with four concurrent uploads per process. A crashed writer's lease expires after ten minutes. The API retries unreferenced object cleanup from `mediaRemovals` every minute for due jobs. Keep the same storage configuration across replicas.
-
-1. In Cloudflare R2, create a private bucket. Leave public access disabled. Create R2 S3 credentials with **Object Read & Write** permission scoped to this bucket.
-2. In `apps/api/.env` (or the API host's environment), set `R2_ACCOUNT_ID`, `R2_BUCKET`, `R2_ACCESS_KEY_ID` and `R2_SECRET_ACCESS_KEY`. Use the account ID and S3 access key pair, not the Cloudflare dashboard token. Restart the API. **Media library** should show **Cloudflare R2**.
-3. Upload and download a test file. The server proxies reads, including byte ranges, and writes to `vaultcms/<vault-id>/<file-id>`. No browser R2 credentials, public bucket URL or bucket CORS rules are needed. Allow 25 MiB uploads through the reverse proxy.
-
-Enabling R2 affects new uploads. Development can still read local files from the original API host. Before moving to production, export local vaults and import their ZIPs with media enabled on the R2-configured server, then review and republish as needed. Production does not read the development media directory.
+See [private storage and scanning](../SELF-HOSTING.md#private-storage) for local, R2, S3 and MinIO settings. Media library shows the limits configured by this installation.
 
 ## Navigate a vault
 
@@ -207,27 +182,13 @@ The manifest contains a SHA-256 fingerprint of the site's files and four aggrega
 
 ## Build and serve
 
-Use `npm run build --prefix apps` to build both apps. To serve the dashboard and API from one Node.js process behind HTTPS, set `NODE_ENV=production` and set `APP_ORIGIN` to the public HTTPS origin (no path). Then use `npm start --prefix apps`. If a trusted reverse proxy terminates TLS, set `TRUST_PROXY_HOPS` to the exact number of proxies between the process and browser. It starts on port `3001` unless `PORT` is set.
-
-### Access during beta
-
-For production, set `PUBLIC_ORIGIN` to a separate HTTPS hostname, preferably on another registrable domain. Route both HTTPS hosts to the API and preserve the exact `Host` header. The publishing host serves only reader files, public site snapshots and published media. It has no sign-in or private workspace routes. Legacy site links redirect to the publishing origin. Keep caches disabled for API routes and verify withdrawal on the actual proxy. `/api/v1/health` checks the process; `/api/v1/ready` also checks MongoDB on the app host.
-
-`REGISTRATION` defaults to `closed` in production and `open` in development. Production requires SMTP to open registration. Keep beta signup behind a private access gateway. Existing accounts can still sign in when registration is closed.
-
-- Set `SMTP_HOST`, `SMTP_USER`, `SMTP_PASSWORD` and `SMTP_FROM` together. `SMTP_PORT` defaults to 465 (implicit TLS); other ports require STARTTLS. With mail configured, new users complete signup by following an emailed link and setting a password. Existing users can request verification in **Account menu → Account security**. Signup and verification links last one hour. **Forgot password?** sends a 20-minute link only for verified accounts. Resetting revokes all sessions and preserves two-factor authentication. Without SMTP, development supports direct signup and has no email recovery.
-- Set `MFA_KEY` to an independent, random 32-byte key encoded as 64 hex characters. Store it securely with backups, identically on every replica. Avoid changing it without migrating enrolled secrets. Production requires it for enrollment. Development derives a fallback from `SESSION_SECRET`; configure a persistent key before enrolling long-lived accounts. Enter the setup key in a time-based authenticator and confirm a six-digit code within ten minutes. Save all eight single-use recovery codes offline. Enabling or disabling MFA signs out other devices.
-- **Account security** lists signed-in browsers and lets you revoke a device. The newest 25 sessions are retained. Activity events expire after 30 days. MongoDB stores shared 15-minute rate limits for authentication, email, sensitive account actions and creation requests. All replicas need the same `SESSION_SECRET`.
-
-Sessions expire after 24 hours of inactivity or seven days from sign-in, whichever comes first. Sessions issued before this upgrade require another sign-in. Passwords and vaults are unchanged. Open the account menu at the top right of the dashboard to **Sign out** or **Sign out everywhere**. The latter revokes existing sessions across API replicas on their next protected request. Save unsynced edits first. To suspend an account administratively, set `disabled: true` and increment its `sessionVersion` in one MongoDB update. This blocks login and private access. Public snapshots remain available until unpublished.
-
-The API can read vault contents to support editing and publication. Keep production databases, R2 credentials and backup access restricted. Existing static sites and desktop ZIPs work independently of the cloud service.
+See [self-hosting](../SELF-HOSTING.md) for configuration, HTTPS, owner recovery, backups and upgrades. The account menu lists browser devices, remaining recovery codes and recent activity. Save edits before signing out everywhere.
 
 ## Verify
 
 From the repository root, `npm test` runs the desktop reader and Studio tests. `python3 scripts/check-packages.py` builds both ZIPs in a temporary directory and checks profile isolation. `node scripts/check-repository.mjs` checks for local files that should stay out of Git.
 
-For a quick cloud check, `npm test --prefix apps` compiles the API and runs its tests. Locally, database tests are skipped without `TEST_MONGODB_URI`. CI requires the database. Run the full suite against a disposable loopback MongoDB instance, for example the Docker instance above:
+After building both workspaces, `npm test --prefix apps` compiles the API and runs its tests. Locally, database tests are skipped without `TEST_MONGODB_URI`. CI requires the database. Run the full suite against a disposable loopback MongoDB instance dedicated to tests:
 
 ```sh
 npm ci --prefix apps --ignore-scripts

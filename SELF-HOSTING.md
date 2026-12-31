@@ -1,0 +1,131 @@
+# Self-hosting VaultCMS
+
+One installation has one owner. Workspaces and vaults are private until you explicitly publish a reviewed snapshot. Anyone can read published data, including unlisted items. Use separate infrastructure for separate owners. The server can read the content; protect the database, object stores, backups and host administrator account accordingly.
+
+## Fresh installation
+
+Use a clean checkout, Docker with Compose v2, a TLS reverse proxy on the same host and two DNS names you control. Reserve memory for MongoDB, ClamAV signatures and the app, and space for backups. Keep clocks synchronized for TOTP. Only the HTTPS proxy needs inbound access. **Existing database?** Follow [the migration procedure](#existing-installations) instead.
+
+1. In a private terminal, run `umask 077` then `cp -n .env.example .env`. Restrict `.env` to the operator. Generate **four independent** values using `openssl rand -hex 32` four times. Set `MFA_KEY`, `SESSION_SECRET`, `MONGO_ROOT_PASSWORD` and `MONGO_APP_PASSWORD`. Keep the database passwords hex for URI safety. Use a secret manager for long-term storage. Do not print resolved Compose configuration or container environments in tickets or logs.
+2. Set `APP_ORIGIN` and `PUBLIC_ORIGIN` to distinct HTTPS origins, including any nonstandard port, with no paths, credentials or query strings. Keep `COMPOSE_PROFILES=scan` and the private local media volume for the default installation. Configure the [proxy](#https-and-login-privacy) before opening the login URL.
+3. From the repository root:
+
+   ```sh
+   docker compose config --quiet
+   docker compose build app
+   docker compose up -d --wait mongo clamav
+   docker compose run --rm --no-deps app node api/dist/admin.js create-admin
+   ```
+
+   MongoDB initializes a database-scoped `readWrite` principal only on an empty volume. MongoDB, clamd, MinIO and probes have no published ports. Initial signature downloads may take several minutes. The app runs as an unprivileged user with a read-only root filesystem. Only the web port is published, on host loopback. The app requires the owner before it can start.
+4. Enter an email as the login identifier and a unique password of 12–128 characters. Add the displayed setup key to a TOTP authenticator and confirm a six-digit code. Save the eight one-use codes and the random private login URL in protected storage. Avoid terminal recording and scrollback backups. The server retains a digest of the address; it cannot show it again. No shared defaults, signup or email recovery exist. SMTP is unnecessary.
+5. Run `docker compose up -d --wait app`. Open the private address over HTTPS. Use a **new** code after enrollment. Confirm that an anonymous browser gets 404 at `/`, `/login` and `/admin` and that the public hostname has no private routes. Create a test draft, upload a small PNG, preview and verify the public site is absent before you approve publication. Check the published link from an independent browser.
+
+### Without Docker
+
+Use Node 24 and MongoDB 8. Run `npm ci --prefix apps --ignore-scripts` and `npm run build --prefix apps`. Supply the same origins, secrets and limits via service environment, plus `NODE_ENV=production`, `MONGODB_URI`, `MONGODB_DATABASE`, `HOST=127.0.0.1`, `PORT=3001`, `INTERNAL_PORT=3002` and `TRUST_PROXY_HOPS=1` for a single local proxy. For local storage, create an absolute, private `LOCAL_STORAGE_PATH` writable only by the service user, outside the repository and all web roots. Configure clamd below. Run `node apps/api/dist/admin.js create-admin`, then supervise `node apps/api/dist/server.js` as this user. The loopback-only probe listener serves `GET /health` and `GET /ready`; readiness checks MongoDB and the active owner. Monitor scanner and object-store availability separately. Development uses [a separate entry point](apps/README.md#run-locally).
+
+## HTTPS and login privacy
+
+The private address is an extra obstacle to discovery. Password, MFA and server-side authorization protect the data. The address reaches the browser and TLS terminator. Use a trusted device and avoid URL sync, telemetry, analytics, request recording and browser extensions with history access. Disable admin access logging and redact paths, bodies, cookies, authorization, referrers and error context throughout the proxy/CDN chain. A TLS provider that cannot suppress these logs should not terminate admin traffic. Never put the address in redirects, robots rules, discovery documents, links or public configuration. Block plaintext admin HTTP at the edge. Do not redirect an admin request to HTTPS with its path intact.
+
+Example Nginx configuration for a host proxy: replace angle-bracket placeholders. Use two explicit TLS virtual hosts, valid certificates and a default server rejecting unknown SNI/Host. Do not use a wildcard proxy. Duplicate the common location in each host, changing only the hostname. A public host must never proxy as the admin host.
+
+```nginx
+server {
+    listen 443 ssl;
+    server_name <exact-hostname>;
+    ssl_certificate <certificate-chain-path>;
+    ssl_certificate_key <key-path>;
+    access_log off;
+    error_log /dev/null;
+    if ($host != $ssl_server_name) { return 421; }
+    client_max_body_size 25m;
+    client_body_timeout 900s;
+    location / {
+        proxy_pass http://127.0.0.1:3001;
+        proxy_http_version 1.1;
+        proxy_set_header Host $http_host;
+        proxy_set_header X-Forwarded-Proto https;
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header X-Forwarded-Host "";
+        proxy_request_buffering off;
+        proxy_send_timeout 900s;
+        proxy_read_timeout 1100s;
+        proxy_cache off;
+    }
+}
+```
+
+Inspect global/default-server logging too. Use sanitized service metrics in place of raw admin error logs. Trust only the actual number of controlled proxy hops; block bypasses to the backend. Use a fixed-length upload body. Match `client_max_body_size` to `MEDIA_FILE_MIB` (allow at least 3 MiB for JSON imports if your media limit is smaller). Application budgets: 15 minutes to receive, 5 to scan, 10 for a bucket write and 30 seconds for the final database update. Check any CDN body limits and upstream timeouts independently.
+
+The standalone sign-in document has no admin imports and uses `no-referrer` and `no-store`. After successful MFA it replaces the current URL with `/`. The host-only `__Host-` cookie requires HTTPS, HttpOnly and SameSite Strict. A cross-site link may need a same-site reload. Sessions expire after 24 hours idle or seven days total. Account security shows signed-in devices and recent events; up to 25 devices are retained. Session expiry and sign-out never redirect to the private address.
+
+## Recovery
+
+Use a private operator terminal with the normal configuration and database. Run one command at a time:
+
+```sh
+docker compose run --rm --no-deps app node api/dist/admin.js reset-password
+docker compose run --rm --no-deps app node api/dist/admin.js reset-mfa
+docker compose run --rm --no-deps app node api/dist/admin.js rotate-login-slug
+```
+
+Each operation revokes all sessions and linked devices. Resetting MFA requires verifying a replacement authenticator before activation; store its new recovery codes. Rotation prints a new URL once and invalidates the old one. If `MFA_KEY` is lost, recover the escrowed key or stop the app, provision a fresh key, run `reset-mfa`, back up again and restart. Changing a key alone makes existing enrollment unreadable.
+
+## Existing installations
+
+1. Stop incoming traffic, **all** legacy writers, schedulers and cleanup jobs. Take and verify a consistent backup as described below. Rehearse on an isolated restore. Ensure new configuration points to the correct database, mounts and buckets. Remove `REGISTRATION` and `CLAMSCAN_PATH`. Keep the previous images and configuration offline. Never run old and new writers together.
+2. Identify the intended owner by reviewing `_id` and email locally in `users`. For the bundled MongoDB, open `docker compose exec mongo mongosh -u operator --authenticationDatabase admin -p` and use `db.getSiblingDB("vaultcms").users.find({}, {_id:1,email:1})`. No account is auto-selected, including on a one-user legacy server. For the commands below, set `OWNER_ID` to the chosen 24-character ID.
+3. Inspect without writing:
+
+   ```sh
+   docker compose run --rm --no-deps app node api/dist/admin.js migrate-admin "$OWNER_ID"
+   ```
+
+   Check the database name, selected account, workspaces, each published address and vault ID, backend names and grant counts. **Every other owner's site goes offline.** Their workspaces, drafts, media, IDs and live snapshots stay under their original ownership. Existing public slugs remain reserved. There is no reassignment, merge or bulk deletion. Normal retention policies for activity and historical deployments still apply. Keep the offline backup for archival retention.
+4. Only after review, set `REPORT_HASH` to this report's `confirmation` and run:
+
+   ```sh
+   docker compose run --rm --no-deps app node api/dist/admin.js migrate-admin "$OWNER_ID" --confirm "$REPORT_HASH"
+   ```
+
+   Confirm the backup and stopped writers by typing `MIGRATE`. Choose a fresh owner password, confirm MFA, and save the new login address and codes. A changed report requires review again. Migration invalidates browser sessions, account tickets, recipient codes, editor grants, Obsidian devices and outstanding publication approvals. If interrupted before activation, keep traffic closed, repeat inspection for the same ID and confirm the new report. If activation succeeded but the CLI output was lost, use recovery commands.
+5. Start only the new version, verify the selected owner's workspace IDs, media, draft privacy, active publications and offlined addresses before reopening the proxy. Use the backup to recover any other installation separately.
+
+## Private storage
+
+`STORAGE_DRIVER` selects **new writes**. Reads, Range requests, deletes and queued cleanup use each object's recorded backend. An unconfigured referenced driver blocks startup, including references from retained accounts and pending cleanup. This configuration check does not prove credentials, bucket identity, mount identity or object availability. Keep old credentials, bucket names, region and local mounts configured when switching. Changing the target behind the same driver requires a verified offline copy of the entire keyspace first. Keys are generated as `vaultcms/<vault-id>/<media-id>`; filenames never select storage keys.
+
+- `local`: Compose persists `/var/lib/vaultcms/media` in the `media` volume. When using host bind mounts, provision ownership for the container's `node` user. Ensure all replicas share the same storage.
+- `r2`: configure `R2_ACCOUNT_ID`, `R2_BUCKET`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`. Keep the bucket private and scope access to the required objects.
+- `s3`: configure `S3_BUCKET`, `S3_REGION`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY`; optionally `S3_ENDPOINT` and `S3_FORCE_PATH_STYLE=true`. Use HTTPS except on an isolated private network. Allow object get, put and delete. Disable public ACLs and direct website hosting.
+- Optional MinIO: set `COMPOSE_PROFILES=scan,minio` and independent `MINIO_ROOT_USER` and `MINIO_ROOT_PASSWORD` values. Start `docker compose up -d minio`. Use a trusted MinIO client on the isolated Compose `objects` network to create a private bucket and a separate scoped service credential. Configure the app's `S3_*` values with those credentials, `S3_REGION=us-east-1`, `S3_ENDPOINT=http://minio:9000`, `S3_FORCE_PATH_STYLE=true`, `STORAGE_DRIVER=s3`. Keep root credentials out of the app. Review image support and security updates before production use.
+
+## Uploads and scanning
+
+| Environment variable | Default | Maximum |
+|---|---:|---:|
+| `MEDIA_FILE_MIB` | 25 | 256 |
+| `VAULT_MEDIA_MIB` | 250 | 10240 |
+| `VAULT_MEDIA_FILES` | 200 | 1000 |
+| `ACCOUNT_MEDIA_MIB` | 1024 | 1048576 |
+
+Use positive integers with file ≤ vault ≤ total. Lower limits leave stored files readable. Adjust Studio selections to fit before saving. Document, history, ZIP and archive safety limits remain separate. ZIP import allows 32 MiB compressed, 256 MiB expanded and 2,000 entries. Use folder import for larger sets. MongoDB's 16 MiB document ceiling applies independently.
+
+Keep the `scan` profile enabled. The app streams `INSTREAM` frames over private TCP to `CLAMD_HOST:CLAMD_PORT`. clamd has no authentication: never expose it publicly. Recreate both app and scanner after a limit change. For external clamd, remove the `scan` profile and set both `MaxFileSize` and `StreamMaxLength` to the upload maximum in MiB, `MaxScanSize` to twice that plus 64 MiB for decompression, `AlertExceedsMax yes`, `ReadTimeout 300` seconds and `MaxScanTime 300000` milliseconds. Keep definitions current. Scanner failure or a non-clean result blocks the upload. Only `CLAMAV_DISABLED=true` bypasses scanning, with a startup warning. Existing media are not retroactively scanned.
+
+The upload slot lasts 60 seconds, renewed every 15. A crashed worker's slot can be reclaimed on expiry without waiting for TTL deletion. Unreferenced object writes have delayed cleanup intents. Keep temporary staging private; clear orphaned `vaultcms-upload-*` directories only with all workers stopped. Compose uses ephemeral `/tmp`.
+
+## Backup, restore and upgrades
+
+1. Close traffic, drain active uploads and stop every app replica, CLI writer and cleanup worker. Stop any other writers to the buckets. For a cold backup, stop MongoDB and MinIO cleanly too. Do not use `docker compose down -v`. Record image versions, project name, backend mappings and timestamp.
+2. Snapshot the entire stopped `mongodb` and `media` volumes, plus `minio` if enabled, with permissions preserved. Alternatively use database-native backups while MongoDB is running with application writers stopped. Capture every R2/S3 bucket or immutable object version set from the same interval. Include the entire database, including presets, inboxes, deployments and cleanup jobs. A vault export alone is insufficient. Keep checksums, object inventory and the matching configuration. Encrypt backups. Escrow **`MFA_KEY`**, database credentials, session secret and storage keys separately with restricted access. Resume traffic only after all snapshots are complete.
+3. Rehearse restoration on an isolated network with empty volumes, matching versions and no route to live storage. Restore the database and all objects from one set, restore ownership, the exact MFA key and configuration, and verify checksums. Point every backend at the restored copy. Start dependencies first. Change the session secret and rotate the login slug to invalidate restored sessions and bearer grants before reopening. Verify a fresh MFA login, workspace and file counts, a Range read, scanner health, public snapshots, private previews, RSS and draft denial. Never point a rehearsal cleanup job at a live bucket.
+4. For upgrades, review release notes and image security updates, take a consistent backup, build the reviewed revision, apply any required offline migration, then start dependencies and app. Check readiness, sign-in, uploads and publishing boundaries. To roll back, close traffic, stop the new version and restore the previous code, database, secrets and media together. Reconcile newer writes before reverting. Rehearse rollback before production changes.
+
+## Obsidian and optional access controls
+
+Local board editing works offline. To exchange one board, sign in with MFA, open **Obsidian → Generate Obsidian code**, then enter the admin origin and temporary code in the companion. `GET`, `PUT` and `DELETE /api/v1/obsidian/canvas` use `Authorization: Bearer …` without browser cookies. The server checks the token digest, expiry, board, owner, issuing device and session version. Grants last one hour; pushing requires the current revision. Disconnect, sign out the issuing device or revoke all devices to invalidate access.
+
+Limit the admin virtual host to a VPN, trusted IP ranges or Cloudflare Access. With VPN or IP rules, route the plugin device through the permitted network, resolve private DNS and trust its TLS certificate. The plugin cannot complete a browser Access challenge. Prefer a private VPN route; alternatively exempt only the **exact exchange path** from interactive Access, restrict methods and source IPs, and retain application token checks and rate limits. Never exempt `/api` or forward an edge token in place of the application bearer token. Authenticate to the gateway on `/` first (an application 404 is expected) so the identity-provider redirect does not carry the private login path. Reauthenticate before expiry. Keep the public hostname independent.

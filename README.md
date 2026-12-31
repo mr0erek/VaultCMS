@@ -1,8 +1,8 @@
-# VaultCMS Cloud
+# VaultCMS
 
-Write Markdown, organize an Obsidian vault, and publish selected notes, diagrams, and media from a self-hosted browser workspace.
+Write Markdown, organize Obsidian vaults and publish selected notes, diagrams and media. Each installation has one owner, private storage and a separate public reader hostname.
 
-[Run locally](apps/README.md#run-locally) · [Publishing guide](apps/README.md#knowledge-explorer) · [Self-hosting](apps/README.md#build-and-serve) · [Obsidian desktop](STUDIO.md)
+[Install and secure VaultCMS](SELF-HOSTING.md) · [Migrate existing accounts](SELF-HOSTING.md#existing-installations) · [Run locally](apps/README.md#run-locally) · [Publishing guide](apps/README.md#knowledge-explorer) · [Obsidian desktop](STUDIO.md)
 
 ## Beta update · Explorer, Obsidian, Canvas, knowledge maps, and RSS
 
@@ -51,9 +51,9 @@ Open `.sdocx` files in the [media library](apps/README.md#media-library) and emb
 > [!WARNING]
 > **Unlisted content is public.** Anyone with the link or access to the public site API can read it. To withdraw a file, exclude it and publish the update, or unpublish the site.
 
-## Beta status
+## Owner access
 
-Production registration defaults to closed. See the [beta access requirements](apps/README.md#access-during-beta) before opening registration. If you self-host, include `studioPresets` and `rssInboxes` in your private MongoDB backups.
+Create the owner through the server CLI and enroll an authenticator. Save the private sign-in address and recovery codes offline. Public registration and account sharing have been removed. Review the migration report before upgrading an existing installation.
 
 Check [Release safeguards on `beta`](https://github.com/mr0erek/VaultCMS/actions/workflows/verify.yml?query=branch%3Abeta) before deploying. The cloud job reports API, packaged Obsidian companion and browser test results separately.
 

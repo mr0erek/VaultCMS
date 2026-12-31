@@ -14,7 +14,7 @@ const privatePaths = [
   /(^|\/)(vault-release\.json|Vault-Site-Studio\.zip|Obsidian-Vault-Template\.zip)$/i,
   /\.(pem|key|p12|pfx|log|sdocx)$/i,
 ];
-const blocked = paths.filter((file) => file !== 'apps/api/.env.example'
+const blocked = paths.filter((file) => !['.env.example','apps/api/.env.example'].includes(file)
   && privatePaths.some((pattern) => pattern.test(file)));
 if (blocked.length) {
   console.error('Private or generated files included in the repository:', blocked.map((file) => JSON.stringify(file)));

@@ -22,6 +22,8 @@ Before a local replacement, the plugin saves a copy in `_VaultCMS Backups/`. Clo
 
 No subscription or account is required for local editing. Manual exchange requires the updated VaultCMS API. The plugin does not poll the server. The endpoint is `/api/v1/obsidian/canvas`; keep authorization headers out of proxy logs.
 
+Enter the **admin HTTPS origin only**, without the private login path. After signing in with MFA, the owner issues a one-hour bearer code for the selected board. The plugin needs no password, TOTP seed, browser session or login address. Connect to the VPN first if required. Interactive Cloudflare Access prompts cannot run inside this client; see [gateway options](../../SELF-HOSTING.md#obsidian-and-optional-access-controls).
+
 ## Verify
 
 After building, run `node --test apps/obsidian/test.mjs` with Playwright Chromium installed or `TEST_BROWSER_PATH` set. This runs the packaged plugin in a simulated desktop host. By default the test simulates cloud responses. To exercise push and pull against the built API, set `TEST_MONGODB_URI` to a disposable loopback MongoDB instance as described in the [cloud verification instructions](../README.md#verify). The cloud integration suite separately checks token scope, expiry, revocation and revision conflicts. A real Obsidian desktop trial is still required.
