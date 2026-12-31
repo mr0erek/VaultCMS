@@ -127,8 +127,7 @@ function remember(vault: Vault, ...notes: Note[]) {
 }
 
 function sharedPaths(vault:Vault) {
-  return new Set([...(vault.canvasEditors??[]).map(e=>e.path),
-    ...(vault.canvasDevices??[]).filter(d=>d.expires>new Date()).map(d=>d.path)]);
+  return new Set((vault.canvasDevices??[]).filter(d=>d.expires>new Date()).map(d=>d.path));
 }
 
 // Import is a patch over existing paths. Never interpret an omitted file as a deletion.
@@ -149,7 +148,7 @@ function mergeImport(vault: Vault, change: Extract<z.infer<typeof mutation>,{act
     if(old?.text===item.text) continue;
     if(old && !replace.has(old.path)) return `Review replacement of ${old.path}.`;
     const path=old?.path ?? item.path;
-    if(accessible.has(path) && !shared.has(path)) return `Confirm replacement of shared board ${path}.`;
+    if(accessible.has(path) && !shared.has(path)) return `Confirm replacement of Obsidian-linked board ${path}.`;
     if(/\.(md|markdown)$/i.test(path)) {
       const prior=notes.get(name);
       if(prior) previous.push(prior);

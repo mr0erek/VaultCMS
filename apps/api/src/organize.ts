@@ -143,8 +143,7 @@ export function organize(v:Vault,command:Command,now:Date) {
   const move=(p:string)=>changes.get(p)??p;
   const keep=(p:string)=>!remove||!affected(p);
   const rewrite=linkEditor(all,changes);
-  const locked=new Set([...(v.canvasEditors??[]).map(e=>e.path),
-    ...(v.canvasDevices??[]).filter(e=>e.expires>now).map(e=>e.path)]);
+  const locked=new Set((v.canvasDevices??[]).filter(e=>e.expires>now).map(e=>e.path));
   const previous:Vault['notes']=[];
   const editedAt={...v.editedAt};
   const trash=[...v.trash??[]];
@@ -172,7 +171,7 @@ export function organize(v:Vault,command:Command,now:Date) {
     if(copy&&!affected(f.path))continue;
     const text=rewrite(f);
     if(!copy&&locked.has(f.path)&&(!keep(f.path)||move(f.path)!==f.path||text!==f.text))
-      return `Disconnect sharing or Obsidian on ${f.path} before changing this board or its references.`;
+      return `Disconnect Obsidian on ${f.path} before changing this board or its references.`;
     if(keep(f.path))updatedFiles.push({path:move(f.path),text});
   }
   const checked=resources.safeParse(updatedFiles);

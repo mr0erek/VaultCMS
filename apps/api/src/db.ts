@@ -11,7 +11,6 @@ export interface User {
   sessionVersion?: number;
   theme?: 'system' | 'light' | 'dark';
   verifiedAt?: Date;
-  canvasCode?: string;
   devices?: { id: string; label: string; started: Date; lastSeen: Date; version: number }[];
   mfa?: { encrypted: string; step: number; backup: string[] };
 }
@@ -60,8 +59,6 @@ export async function openCollections(db: Db) {
 
   await Promise.all([
     users.createIndex({ email: 1 }, { unique: true }),
-    users.createIndex({ canvasCode: 1 }, { unique: true, sparse: true }),
-    vaults.createIndex({ 'canvasEditors.userId': 1 }, { sparse: true }),
     vaults.createIndex({ 'canvasDevices.digest': 1 }, { sparse:true }),
     tickets.createIndex({ expires: 1 }, { expireAfterSeconds: 0 }),
     limits.createIndex({ expires: 1 }, { expireAfterSeconds: 0 }),

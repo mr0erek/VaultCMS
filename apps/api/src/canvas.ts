@@ -10,12 +10,10 @@ import {mediaPath,pathsConflict} from '../../vault-paths.mjs';
 
 type Collections = Awaited<ReturnType<typeof openCollections>>;
 type Snapshot = Resource & { id: string; at: Date; revision: number };
-type Editor = { id: string; path: string; userId: ObjectId; label: string };
 export interface CanvasFields {
   canvasDevices?:{digest:string;path:string;expires:Date;owner:ObjectId;device:string;version:number}[];
   fileHistory?: Snapshot[];
   fileTrash?: Snapshot[];
-  canvasEditors?: Editor[];
 }
 const bytes = (value: unknown) => Buffer.byteLength(JSON.stringify(value));
 const conflict = (res: Response) => res.status(409).json({ error: 'This board changed. Refresh changes before saving.' });
@@ -27,10 +25,8 @@ const schema = z.discriminatedUnion('action', [
   z.strictObject({ action: z.literal('delete'), revision: version, path: z.string().max(240) }),
   z.strictObject({ action: z.literal('restore'), revision: version, id: z.uuid() }),
   z.strictObject({ action: z.literal('purge'), revision: version, id: z.uuid() }),
-  z.strictObject({ action: z.literal('share'), revision: version, path: z.string().max(240), code: z.uuid(), label: z.string().trim().min(1).max(60) }),
-  z.strictObject({ action: z.literal('revoke'), revision: version, id: z.uuid() }),
 ]);
-const projection = { workspaceId: 1, revision: 1, resources: 1, fileHistory: 1, fileTrash: 1, canvasEditors: 1, canvasDevices:1, settings: 1 };
+const projection = { workspaceId: 1, revision: 1, resources: 1, fileHistory: 1, fileTrash: 1, canvasDevices:1, settings: 1 };
 
 // Keep file edits, recovery records, grants and preview invalidation in a single
 // revision-checked document write. Never include recovery data in a site snapshot.
@@ -72,7 +68,6 @@ export function resourceChanges(vault: Vault, files: Resource[]) {
   }
   return {
     resources: files, fileHistory, fileTrash,
-    canvasEditors: (vault.canvasEditors ?? []).filter(item => paths.has(item.path)),
     canvasDevices: (vault.canvasDevices??[]).filter(item=>paths.has(item.path)&&item.expires>new Date()),
     settings,
   };
@@ -81,16 +76,14 @@ export function resourceChanges(vault: Vault, files: Resource[]) {
 function state(vault: Vault) {
   return {
     revision: vault.revision, files: vault.resources ?? [],
-    editors: (vault.canvasEditors ?? []).map(({ id, path, label }) => ({ id, path, label })),
     devices:(vault.canvasDevices??[]).filter(d=>d.expires>new Date()).map(({path,expires})=>({path,expires})),
     trash: (vault.fileTrash ?? []).map(({ id, at, path }) => ({ id, at, path })),
   };
 }
 
-async function commit(db: Collections, vault: WithId<Vault>, fields: Partial<Vault>, grant?: Editor) {
+async function commit(db: Collections, vault: WithId<Vault>, fields: Partial<Vault>) {
   const result = await db.vaults.updateOne({
     _id: vault._id, workspaceId: vault.workspaceId, revision: vault.revision,
-    ...(grant && { canvasEditors: { $elemMatch: { id: grant.id, userId: grant.userId, path: grant.path } } }),
   }, { $set: { ...fields, updatedAt: new Date(), previewed: false, previewDeployment: null }, $inc: { revision: 1 } });
   return result.matchedCount ? { ...vault, ...fields, revision: vault.revision + 1 } : undefined;
 }
@@ -118,7 +111,6 @@ export function ownerCanvas(db: Collections) {
     const {path,enable}=input.data;
     if(vault.revision!==input.data.revision)return conflict(res);
     if(!vault.resources?.some(f=>f.path===path))return missing(res);
-    if(enable&&vault.canvasEditors?.some(e=>e.path===path))return res.status(400).json({error:'Disconnect other editors before linking Obsidian.'});
     const token=randomBytes(32).toString('base64url');
     const devices=(vault.canvasDevices??[]).filter(d=>d.path!==path&&d.expires>new Date());
     if(enable)devices.push({path,digest:digest(token),owner:res.locals.ownerId,expires:new Date(Date.now()+3600000),
@@ -138,7 +130,6 @@ export function ownerCanvas(db: Collections) {
     if (!parsed.success) return invalid(res);
     const action = parsed.data;
     if (action.revision !== vault.revision) return conflict(res);
-    const editors = vault.canvasEditors ?? [];
     let fields: Partial<Vault>;
     if (action.action === 'save' || action.action === 'delete') {
       const files = action.action === 'save' ? action.files : (vault.resources ?? []).filter(file => file.path !== action.path);
@@ -146,17 +137,6 @@ export function ownerCanvas(db: Collections) {
       const changes = resourceChanges(vault, files);
       if (!changes) return res.status(400).json({ error: 'File trash is full. Restore or permanently delete a file first.' });
       fields = changes;
-    } else if (action.action === 'share') {
-      if (!/\.canvas$/i.test(action.path) || !vault.resources?.some(file => file.path === action.path)) return missing(res);
-      const recipient = await db.users.findOne({ canvasCode: action.code, disabled: { $ne: true } }, { projection: { _id: 1 } });
-      if (!recipient || recipient._id.equals(res.locals.ownerId) || editors.length >= 30 ||
-          editors.some(item => item.path === action.path && item.userId.equals(recipient._id))) {
-        return res.status(400).json({ error: 'Check the recipient code, existing access and the 30-editor limit per vault.' });
-      }
-      fields = { canvasEditors: [...editors, { id: randomUUID(), userId: recipient._id, path: action.path, label: action.label }],
-        canvasDevices:vault.canvasDevices?.filter(d=>d.path!==action.path)??[] };
-    } else if (action.action === 'revoke') {
-      fields = { canvasEditors: editors.filter(item => item.id !== action.id) };
     } else {
       const item = vault.fileTrash?.find(entry => entry.id === action.id);
       if (!item) return missing(res);
@@ -173,9 +153,6 @@ export function ownerCanvas(db: Collections) {
       ...(vault.media??[]).map(mediaPath)],vault.folders))return res.status(400).json({error:'A file and folder cannot share a path.'});
     const saved = await commit(db, vault, fields);
     if (!saved) return conflict(res);
-    if (action.action === 'share' || action.action === 'revoke') {
-      await db.events.insertOne({ userId: res.locals.ownerId, event: action.action === 'share' ? 'Canvas access granted' : 'Canvas access revoked', at: new Date() });
-    }
     res.json(state(saved));
   });
   return router;
@@ -202,7 +179,7 @@ export function obsidianCanvas(db:Collections) {
     const hash=digest(token);
     const vault=await db.vaults.findOne({canvasDevices:{$elemMatch:{digest:hash,expires:{$gt:new Date()}}}},{projection});
     const grant=vault?.canvasDevices?.find(d=>d.digest===hash);
-    if(!vault||!grant||vault.canvasEditors?.some(e=>e.path===grant.path))return missing(res);
+    if(!vault||!grant)return missing(res);
     const user=await db.users.findOne({_id:grant.owner,disabled:{$ne:true},devices:{$elemMatch:{id:grant.device,version:grant.version}}},
       {projection:{sessionVersion:1}});
     if(!user||(user.sessionVersion??0)!==grant.version||!await db.workspaces.findOne({_id:vault.workspaceId,ownerId:grant.owner},{projection:{_id:1}}))return missing(res);
@@ -239,67 +216,6 @@ export function obsidianCanvas(db:Collections) {
     await db.vaults.updateOne({_id:vault._id,'canvasDevices.digest':grant.digest},
       {$pull:{canvasDevices:{digest:grant.digest}},$inc:{revision:1},$set:{previewed:false,previewDeployment:null}});
     res.json({disconnected:true});
-  });
-  return router;
-}
-
-// A recipient code identifies an account, never authorizes a request. Every
-// shared read and write requires a live session and a matching embedded grant.
-export function sharedCanvas(db: Collections) {
-  const router = Router();
-  router.get('/', async (_req, res) => {
-    const userId: ObjectId = res.locals.ownerId;
-    const user = await db.users.findOne({ _id: userId }, { projection: { canvasCode: 1 } });
-    const vaults = await db.vaults.find({ 'canvasEditors.userId': userId }, { projection: { canvasEditors: 1 } }).limit(100).toArray();
-    const items = vaults.flatMap(vault => (vault.canvasEditors ?? []).filter(item => item.userId.equals(userId))
-      .map(({ id, path }) => ({ id, path })));
-    res.json({ code: user?.canvasCode, items });
-  });
-  router.post('/code', async (_req, res) => {
-    const _id = res.locals.ownerId;
-    await db.users.updateOne({ _id, canvasCode: { $exists: false } }, { $set: { canvasCode: randomUUID() } });
-    const user = await db.users.findOne({ _id }, { projection: { canvasCode: 1 } });
-    res.json({ code: user?.canvasCode });
-  });
-  router.all('/:id', async (req, res, next) => {
-    const id = req.params.id;
-    const userId: ObjectId = res.locals.ownerId;
-    if (!z.uuid().safeParse(id).success) return missing(res);
-    const filter = { canvasEditors: { $elemMatch: { id, userId } } };
-    const read = req.method === 'GET' || req.method === 'HEAD';
-    const vault = await db.vaults.findOne(filter, { projection: read
-      ? { canvasEditors: 1, workspaceId: 1, revision: 1 } : projection });
-    const editor = vault?.canvasEditors?.find(item => item.id === id && item.userId.equals(userId));
-    if (!vault || !editor) return missing(res);
-    const workspace = await db.workspaces.findOne({ _id: vault.workspaceId }, { projection: { ownerId: 1 } });
-    if (!workspace || !await db.users.findOne({ _id: workspace.ownerId, disabled: { $ne: true } }, { projection: { _id: 1 } })) return missing(res);
-    if (read) {
-      if (String(vault.revision) === req.query.since) return res.sendStatus(204);
-      const current = await db.vaults.findOne({ _id: vault._id, ...filter }, {
-        projection: { revision: 1, resources: { $elemMatch: { path: editor.path } } },
-      });
-      if (!current?.resources?.length) return missing(res);
-      return res.json({ revision: current.revision, files: current.resources });
-    }
-    if (!vault.resources?.some(file => file.path === editor.path)) return missing(res);
-    Object.assign(res.locals, { boardVault: vault, editor });
-    next();
-  });
-  router.put('/:id', express.json({ limit: '600kb' }), async (req, res) => {
-    const vault: WithId<Vault> = res.locals.boardVault;
-    const editor: Editor = res.locals.editor;
-    const parsed = schema.safeParse(req.body);
-    if (!parsed.success || parsed.data.action !== 'save') return invalid(res);
-    const { revision, files } = parsed.data;
-    if (revision !== vault.revision) return conflict(res);
-    if (files.length !== 1 || files[0].path !== editor.path) return missing(res);
-    const all = resources.safeParse(vault.resources!.map(file => file.path === editor.path ? files[0] : file));
-    if (!all.success) return invalid(res);
-    const changes = resourceChanges(vault, all.data);
-    if (!changes) return invalid(res);
-    const saved = await commit(db, vault, changes, editor);
-    if (!saved) return conflict(res);
-    res.json({ revision: saved.revision, files });
   });
   return router;
 }

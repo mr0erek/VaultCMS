@@ -199,7 +199,7 @@ export default function ImportFiles({vault,endpoint,dropped,busy,working,done}:{
       {!!replacements.length && <small>{replacements.length} replacements will keep their paths and save previous versions in history. Existing publication selections remain in your draft.</small>}
       {!!missing.length && <details><summary>Check {missing.length} unresolved {missing.length===1?'reference':'references'}</summary>
         <small>These Canvas files or Markdown embeds may need additional files: {missing.slice(0,50).join(' · ')}</small></details>}
-      {!!shared.length && <label className="check"><input type="checkbox" checked={confirmed} disabled={busy} onChange={e=>confirmShared(e.target.checked)}/>Share the updated source with existing editors or linked devices for {shared.join(', ')}</label>}
+      {!!shared.length && <label className="check"><input type="checkbox" checked={confirmed} disabled={busy} onChange={e=>confirmShared(e.target.checked)}/>Allow linked Obsidian devices to access the updated source for {shared.join(', ')}</label>}
       <button disabled={busy||!(picked.length+uploads.length)||!!shared.length&&!confirmed} onClick={save}>Import selected ({picked.length+uploads.length})</button>
     </>}
     {status && <small role="status">{status}</small>}

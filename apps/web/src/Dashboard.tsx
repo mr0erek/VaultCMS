@@ -4,7 +4,6 @@ import { ArrowUpRight, BookOpen, Boxes, ChevronDown, Clock3, FilePenLine, Globe,
 import { ApiError, errorMessage, formatBytes, request, uploadFile, vaultsPath, type NoteFile, type Theme, type User, type Workspace } from './api';
 import { Brand } from './App';
 import { Security } from './Security';
-import { SharedBoards } from './SharedBoards';
 import { importedPath, mediaExtensions, readNotes } from './files';
 import { ReleaseHistory } from './ReleaseHistory';
 import { Overview, WorkspaceSearch, type Item } from './Overview';
@@ -122,7 +121,6 @@ export function Dashboard({ user, initialWorkspace, section, onSessionEnd, onThe
   const overviewRequest = useRef<AbortController | undefined>(undefined);
   const [search, setSearch] = useState(false);
   const [security, setSecurity] = useState(false);
-  const [boards, setBoards] = useState(false);
   const [savingTheme, setSavingTheme] = useState(false);
   const [view, label, Icon] = sections.find(([name]) => name === section) ?? sections[0];
   const workspace = workspaces?.find((item) => item.id === initialWorkspace) ?? workspaces?.[0];
@@ -273,7 +271,6 @@ export function Dashboard({ user, initialWorkspace, section, onSessionEnd, onThe
           <summary aria-label="Account menu"><b>{user.email.slice(0, 2).toUpperCase()}</b><ChevronDown /></summary>
           <div><strong>{user.email}</strong>
             <button className="plain" onClick={() => setSecurity(true)}>Account security</button>
-            <button className="plain" onClick={() => setBoards(true)}>Shared canvases</button>
             <button className="plain" onClick={() => signOut(false)}><LogOut /> Sign out</button>
             <button className="plain" onClick={() => signOut(true)}>Sign out everywhere</button>
           </div>
@@ -303,6 +300,5 @@ export function Dashboard({ user, initialWorkspace, section, onSessionEnd, onThe
     {search && workspace && items && <WorkspaceSearch items={items} workspace={workspace.id} close={() => setSearch(false)} />}
     {mode && <CreateDialog mode={mode} close={() => setMode(undefined)} create={create} />}
     {security && <Security close={() => setSecurity(false)} />}
-    {boards && <SharedBoards close={() => setBoards(false)} />}
   </div>;
 }

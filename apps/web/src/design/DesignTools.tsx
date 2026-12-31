@@ -110,7 +110,7 @@ export default function DesignTools({ board, paths, tab, setTab, apply, focus, i
     {(tab==='Library'||tab==='Templates') && <>
       <div className="library-search"><Search /><input autoFocus={innerWidth>760} placeholder={tab==='Library'?'Search files and components…':'Search templates…'} aria-label="Search library" value={search} onChange={e=>filter(e.target.value)} /></div>
       {tab==='Library' && <>
-      <small>Click or drag to add. Board editors can see file paths and card metadata.</small>
+      <small>Click or drag to add. Obsidian exchange includes file paths and card metadata.</small>
       {groups.map(({title,items})=>!!items.length && <details open key={title+!!search}><summary>{title} <small>{items.length}</small></summary><div className={`asset-list${title==='Components'?' components':''}`}>
         {items.map(entry=>{
           const label = 'file' in entry ? entry.file : entry.architecture.label;

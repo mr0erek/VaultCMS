@@ -43,7 +43,7 @@ test('home recency and directory order are independent and use only listed paths
   assert.throws(()=>build('Wrong/sample.png'),/Wrong\/sample.png/);
 });
 
-test('folder changes update supported Base filters and reject unsafe moves and shared rewrites',()=>{
+test('folder changes update supported Base filters and reject unsafe moves and linked rewrites',()=>{
   const board={path:'Roadmap.canvas',text:JSON.stringify({nodes:[{type:'file',file:'Walks/A.md'}],edges:[]})};
   const base={path:'Index.base',text:`# keep this comment
 filters:
@@ -55,12 +55,12 @@ views:
     filters: file.path == "Walks/A.md"`};
   const vault={notes:[{id:randomUUID(),path:'Walks/A.md',text:'[[B]]'}],resources:[board,base],
     settings:{included:[],resourcePaths:['Index.base'],design:{aliases:[{path:'Walks',label:'Travel',hidden:false}]}},
-    revision:1,canvasEditors:[{path:board.path}]};
+    revision:1,canvasDevices:[{path:board.path,expires:new Date(Date.now()+3600000)}]};
   const move={operation:'move',paths:['Walks'],name:'Journeys',destination:''};
-  assert.match(organize(vault,move,new Date()),/Disconnect sharing/);
+  assert.match(organize(vault,move,new Date()),/Disconnect Obsidian/);
   for(const command of [{destination:'New',before:'missing'},{name:'../Private'},{destination:'walks/child'},{name:'Index.base'}])
     assert.equal(typeof organize(vault,{...move,...command},new Date()),'string');
-  const {update}=organize({...vault,canvasEditors:[]},move,new Date());
+  const {update}=organize({...vault,canvasDevices:[]},move,new Date());
   assert.equal(update.settings.design.aliases[0].path,'Journeys');
   assert.equal(JSON.parse(update.resources[0].text).nodes[0].file,'Journeys/A.md');
   const source=update.resources[1].text,doc=parseYaml(source);
@@ -139,7 +139,7 @@ test('Explorer moves preserve links, publication boundaries and Canvas history',
   await patch({action:'organize',revision:2,command:{operation:'trash',paths:['Docs'],destination:''}},409);
 });
 
-test('existing vault import is atomic, private, revision checked and preserves history and sharing',databaseTest,async t=>{
+test('existing vault import is atomic, private, revision checked and preserves history and device links',databaseTest,async t=>{
   const {origin,collections}=await fixture(t);
   const headers={Origin:origin,'Content-Type':'application/json'};
   const call=(path,method='GET',body)=>fetch(origin+API_PATH+path,{method,headers,body:JSON.stringify(body)});
@@ -155,7 +155,7 @@ test('existing vault import is atomic, private, revision checked and preserves h
   assert.equal((await patch({action:'preview',revision:1,settings})).status,200);
   assert.equal((await patch({action:'publish',revision:2})).status,200);
   assert.equal((await patch({action:'preview',revision:3,settings})).status,200);
-  await collections.vaults.updateOne({},{ $set:{canvasEditors:[{path:'Map.canvas',id:randomUUID()}],favoriteIds:[note.id]} });
+  await collections.vaults.updateOne({},{ $set:{canvasDevices:[{path:'Map.canvas',expires:new Date(Date.now()+3600000)}],favoriteIds:[note.id]} });
   const incoming={action:'import',revision:4,notes:[{path:'map.md',text:'After'},{path:'New.md',text:'New'}],
     resources:[{path:'Map.canvas',text:'{"nodes":[],"custom":1}'}],replace:['Map.md','Map.canvas'],shared:['Map.canvas']};
   for(const override of [{replace:[]},{shared:[]},{notes:[{path:'session-private.md',text:'private'}]},

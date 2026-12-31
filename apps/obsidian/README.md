@@ -15,10 +15,10 @@ Before a local replacement, the plugin saves a copy in `_VaultCMS Backups/`. Clo
 
 ## Optional manual cloud exchange
 
-1. In a trusted VaultCMS browser session, open the destination workspace, vault and board. Create a blank board first if necessary. Choose **Share → Generate Obsidian code**. Boards with active collaborators are ineligible.
+1. In a trusted VaultCMS browser session, open the destination workspace, vault and board. Create a blank board first if necessary. Choose **Obsidian → Generate Obsidian code**.
 2. In the local plugin, choose **Cloud exchange**. Enter your trusted HTTPS server origin and paste the temporary code. HTTP is accepted only for `localhost` or `127.0.0.1` development. Verify the server before sending the code. The plugin does not store the code in its settings.
 3. **Compare with cloud** retrieves that board's source. Review the paths and both versions. **Pull into local draft** requires a saved local board; review and save it separately. **Push and replace cloud board** immediately updates the private cloud source at the reviewed revision. Recompare after a conflict. Review cloud versions under **Files → File history**.
-4. **Disconnect** in the comparison window or **Disconnect Obsidian** in the browser to revoke access. Each code allows reads and replacements on one board for up to one hour. Generating another code for the board, sharing it with a collaborator, deleting it or signing out the issuing device ends access. Treat the code like a password. Transfers include raw board text, metadata, file paths and lesson answers. No linked notes, attachments or publication permission are granted.
+4. **Disconnect** in the comparison window or **Disconnect Obsidian** in the browser to revoke access. Each code allows reads and replacements on one board for up to one hour. Generating another code for the board, deleting it or signing out the issuing device ends access. Treat the code like a password. Transfers include raw board text, metadata, file paths and lesson answers. No linked notes, attachments or publication permission are granted.
 
 No subscription or account is required for local editing. Manual exchange requires the updated VaultCMS API. The plugin does not poll the server. The endpoint is `/api/v1/obsidian/canvas`; keep authorization headers out of proxy logs.
 

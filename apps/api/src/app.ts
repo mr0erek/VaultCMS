@@ -15,7 +15,7 @@ import { publicFeed } from './publicFeed.js';
 import { inboxRouter } from './inbox.js';
 import type { loadFeed } from './feedSource.js';
 import { scanFile, type Scan } from './uploads.js';
-import { sharedCanvas, obsidianCanvas } from './canvas.js';
+import { obsidianCanvas } from './canvas.js';
 import type { Storage } from './storage.js';
 
 export const API_PATH = '/api/v1';
@@ -254,8 +254,6 @@ ${urls.map(url=>`  <url><loc>${escape(url)}</loc></url>`).join('\n')}
   workspaceRoutes.use(requireAccount);
   const expensive = sharedLimit(collections, sessionSecret, 'creation', 250, 'account');
   const changes = sharedLimit(collections, sessionSecret, 'changes', 1800, 'account');
-  api.use('/shared-canvases', requireAccount, (req, res, next) =>
-    req.method === 'GET' ? next() : changes(req, res, next), sharedCanvas(collections));
   workspaceRoutes.use((req, res, next) => ['PUT','PATCH','DELETE'].includes(req.method) ? changes(req, res, next) : next());
   workspaceRoutes.use((req, res, next) => req.method === 'POST' ? expensive(req, res, next) : next());
 

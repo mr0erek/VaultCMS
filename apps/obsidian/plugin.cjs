@@ -25,7 +25,7 @@ class Exchange extends Modal {
   onOpen(){
     const box=this.contentEl,view=this.view;
     box.createEl('h3',{text:'Review Canvas exchange'});
-    box.createEl('p',{text:'In VaultCMS, open the destination board → Share → Generate Obsidian code. This sends only the current board source, including private plugin fields. Verify the server first.'});
+    box.createEl('p',{text:'In VaultCMS, open the destination board → Obsidian → Generate Obsidian code. This sends only the current board source, including private plugin fields. Verify the server first.'});
     box.style.cssText='display:grid;gap:10px;overflow-wrap:anywhere';
     const server=box.createEl('label',{text:'Server origin'}).createEl('input',{placeholder:'https://your-server.example'});
     const secret=box.createEl('label',{text:'Access code'}).createEl('input',{type:'password',placeholder:'Temporary access code'});

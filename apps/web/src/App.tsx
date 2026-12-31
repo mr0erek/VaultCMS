@@ -6,7 +6,6 @@ import { CanvasLoading } from './CanvasLoading';
 import { EmailAction, FactorInput } from './Security';
 
 const Workspace = lazy(() => import('./Workspace'));
-const CanvasSpace = lazy(() => import('./Resources'));
 
 export function Brand() {
   return <span className="brand"><span className="logo"><Layers size={21} /></span>VaultCMS <small>Cloud</small></span>;
@@ -145,8 +144,7 @@ export default function Cloud() {
   }, []);
 
   const editor = /^#\/vault\/([a-f0-9]{24})\/([a-f0-9]{24})(?:\/(studio|canvas(?:\/[^/]+)?|canvas-saved|new|import|media|trash|graph|[a-f0-9-]{36}))?$/.exec(route);
-  const shared = /^#\/shared-canvas\/([a-f0-9-]{36})$/.exec(route);
-  const loading = shared || editor?.[3]==='canvas' ? <CanvasLoading /> : <p className="center" role="status">Opening VaultCMS…</p>;
+  const loading = editor?.[3]==='canvas' ? <CanvasLoading /> : <p className="center" role="status">Opening VaultCMS…</p>;
   if (site) return loading;
   if (error) return <main className="center"><p role="alert">{error}</p><button onClick={() => location.reload()}>Retry</button></main>;
   if (user === undefined) return loading;
@@ -157,10 +155,9 @@ export default function Cloud() {
     if (!route || route === '#/') return <Landing registrationOpen={registrationOpen} />;
     return <AccountForm key={route} mail={mail} registrationOpen={registrationOpen} register={registrationOpen && route === '#/signup'} onSignIn={(next) => {
       setUser(next);
-      if (!editor && !shared) location.hash = '/dashboard';
+      if (!editor) location.hash = '/dashboard';
     }} />;
   }
-  if (shared) return <Suspense fallback={loading}><CanvasSpace key={route} dirty={dirty} endpoint={`/shared-canvases/${shared[1]}`} /></Suspense>;
   if (editor) return <Suspense fallback={loading}><Workspace key={route} workspaceId={editor[1]} id={editor[2]}
     target={editor[3]} theme={theme} dirty={dirty} onSessionEnd={endSession} /></Suspense>;
   const [, , workspace, section] = route.split('/');

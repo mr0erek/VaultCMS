@@ -227,7 +227,7 @@ test('existing vault import compares source, skips unchanged paths and renders C
   await page.getByLabel('Arrow').selectOption('both');
   assert.match(await edge.getAttribute('d'),/ Q /);
   assert.match(await edge.getAttribute('marker-end'),/^url/);
-  await click('Share');
+  await click('Obsidian');
   await click('Generate Obsidian code');
   const token=await page.getByLabel('Temporary access code').inputValue();
   assert.equal(token.length,43);
@@ -472,7 +472,7 @@ test('Canvas size recovery preserves source history, links and custom fields acr
   assert.equal(await page.getByLabel('View name').inputValue(),'Later edit');
 });
 
-test('Canvas workspace supports gestures, autosave, history, trash and scoped coediting', async t => {
+test('Canvas workspace supports gestures, autosave, history, trash and concurrent owner tabs', async t => {
   const { origin, page, newPage, click, submit, newNote } = await workspace(t);
   await click('Create vault');
   await page.getByLabel('Vault name').fill('Sketches');
@@ -538,29 +538,9 @@ test('Canvas workspace supports gestures, autosave, history, trash and scoped co
   await click('File trash (1)');
   await submit('Restore file');
   await cards.nth(1).waitFor();
-  const guest = await newPage();
-  await guest.goto(`${origin}/#/signup`);
-  await guest.getByLabel('Email').fill(`${randomUUID()}@example.com`);
-  await guest.getByLabel('Password').fill(randomUUID());
-  await button(guest, 'Create account').click();
-  const inbox = async () => {
-    await guest.getByLabel('Account menu').click();
-    await button(guest, 'Shared canvases').click();
-  };
-  await inbox();
-  await button(guest, 'Create recipient code').click();
-  const code = await guest.getByLabel('Your recipient code').inputValue();
-  await click('Share');
-  await page.getByLabel('Private label').fill('Review partner');
-  await page.getByLabel('Recipient code').fill(code);
-  await submit('Grant edit access');
-  await page.getByText('Review partner').waitFor();
-  await submit('Close');
-  await guest.reload();
-  await inbox();
-  await guest.getByRole('link', { name: 'Shared.canvas' }).click();
+  const guest = await page.context().newPage();
+  await guest.goto(page.url());
   await guest.locator('.board-card').first().waitFor();
-  assert.doesNotMatch(await guest.locator('body').innerText(), /Owner-only|Review partner/);
   assert.equal(await button(guest, 'Share').count(), 0);
   await button(guest,'Card inspector').click();
   await guest.locator('.board-index').getByText('Sketch',{exact:true}).click();
@@ -582,7 +562,7 @@ test('Canvas workspace supports gestures, autosave, history, trash and scoped co
       try { await route.continue(); }
       finally { sent.resolve(); }
     };
-    await guest.route('**/api/v1/shared-canvases/**', intercept);
+    await guest.route('**/api/v1/workspaces/*/vaults/*/canvas', intercept);
     try {
       await guest.getByRole('textbox', { name: 'Card text', exact: true }).fill(value);
       await Promise.race([held.promise, new Promise((_, reject) => {
@@ -592,7 +572,7 @@ test('Canvas workspace supports gestures, autosave, history, trash and scoped co
       await saved(page);
     } finally { release.resolve(); }
     await sent.promise;
-    await guest.unroute('**/api/v1/shared-canvases/**', intercept);
+    await guest.unroute('**/api/v1/workspaces/*/vaults/*/canvas', intercept);
   }
   await concurrentEdit('Guest revised', async () => {
     await page.getByLabel('Selected card').selectOption({ index: 0 });
@@ -609,10 +589,7 @@ test('Canvas workspace supports gestures, autosave, history, trash and scoped co
   await button(review, 'Use saved').click();
   await button(review, 'Apply choices').click();
   await guest.locator('.board-card').getByText('Owner competing edit').waitFor();
-  await click('Share');
-  await submit('Revoke');
-  await guest.getByText(/access revoked/i).waitFor();
-  await submit('Close');
+  await guest.close();
   await page.setViewportSize(mobile);
   assert.ok(await fits(page));
   await click('Hide details');

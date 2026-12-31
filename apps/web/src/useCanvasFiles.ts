@@ -4,22 +4,18 @@ import { mergeFiles } from './canvasModel';
 
 type State = {
   revision: number; files: NoteFile[];
-  editors?: { id: string; label: string; path: string }[];
   devices?: {path:string;expires:string}[];
   trash?: { id: string; path: string; at: string }[];
 };
 export function loadCanvas(endpoint: string, signal: AbortSignal) {
   return request<State>(endpoint, { signal: AbortSignal.any([signal, AbortSignal.timeout(20000)]) });
 }
-type Action = { action: 'share'; code: string; path: string; label: string }
-  | { action: 'delete'; path: string }
-  | { action: 'revoke' | 'restore' | 'purge'; id: string };
+type Action = { action: 'delete'; path: string } | { action: 'restore' | 'purge'; id: string };
 type Conflict = { remote: State; paths: string[]; merged: NoteFile[] };
 const equal = (a: NoteFile[], b: NoteFile[]) => a.length === b.length &&
   a.every((file, i) => file.path === b[i].path && file.text === b[i].text);
 function newAccess(previous:State,remote:State,path?:string) {
-  return remote.editors?.some(e=>(!path||e.path===path)&&!previous.editors?.some(p=>p.id===e.id)) ||
-    remote.devices?.some(d=>(!path||d.path===path)&&!previous.devices?.some(p=>p.path===d.path&&p.expires===d.expires));
+  return remote.devices?.some(d=>(!path||d.path===path)&&!previous.devices?.some(p=>p.path===d.path&&p.expires===d.expires));
 }
 
 // Keep one request in flight. A save acknowledges exactly the files submitted;
@@ -75,7 +71,7 @@ export function useCanvasFiles(endpoint: string, dirty: RefObject<boolean>, init
         paths.push(path);
         return [];
       }
-      // Don't silently send a pending edit to a new editor or linked device.
+      // Don't silently send a pending edit to a newly linked device.
       if (!equal(at(previous.files), at(mine)) && newAccess(previous,remote,path)) {
         paths.push(path);
         return [];

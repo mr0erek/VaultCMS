@@ -122,7 +122,7 @@ test('Obsidian access is scoped to one board, expires, and is revoked on device 
   assert.equal((await plugin(fourth)).status,404);
 });
 
-test('Canvas grants isolate files and revoke atomically; recovery never restores sharing', { skip: !hasDatabase }, async t => {
+test('retired collaboration endpoints and actions cannot grant access', { skip: !hasDatabase }, async t => {
   const { origin, collections } = await fixture(t);
   const call = async (cookie, path, status, body, method = body ? 'PUT' : 'GET') => {
     const res = await fetch(`${origin}/api/v1${path}`, { method, headers: { Cookie: cookie, Origin: origin,
@@ -133,7 +133,7 @@ test('Canvas grants isolate files and revoke atomically; recovery never restores
     return res.json();
   };
   const register = () => call('', '/auth/register', 201, { email: `${randomUUID()}@example.com`, password: randomUUID() }, 'POST');
-  const owner = await register(), guest = await register(), stranger = await register();
+  const owner = await register();
   const workspace = (await call(owner, '/workspaces', 200)).workspaces[0];
   const vaults = `/workspaces/${workspace.id}/vaults`;
   const file = { path: 'Design.canvas', text: '{"nodes":[]}' };
@@ -143,45 +143,13 @@ test('Canvas grants isolate files and revoke atomically; recovery never restores
   const draft = `${vaults}/${created.id}`, route = `${draft}/canvas`;
   const shared = '/shared-canvases';
   await call('', route, 401);
-  await call(guest, route, 404);
-  const { code } = await call(guest, `${shared}/code`, 200, {}, 'POST');
-  assert.deepEqual(await call(guest, shared, 200), { code, items: [] });
-  const grant = { action: 'share', code, label: 'Owner-only label', path: file.path, revision: 1 };
-  const state = await call(owner, route, 200, grant);
-  const id = state.editors[0].id, access = `${shared}/${id}`;
-  assert.deepEqual(await call(guest, shared, 200), { code, items: [{ id, path: file.path }] });
-  await call('', access, 401);
-  await call(stranger, access, 404);
-  await call(guest, draft, 404);
-  await call(guest, `${route}/history?path=${file.path}`, 404);
-  await call(guest, `${access}?since=2`, 204);
-  assert.deepEqual(await call(guest, access, 200), { revision: 2, files: [file] });
-  await call(guest, access, 400, grant);
-  await call(guest, access, 404, { action: 'save', revision: 2, files: [other] });
-  await call(guest, access, 404, { action: 'save', revision: 2, files: [] });
-  await collections.vaults.updateOne({ name: 'Boards' }, { $set: { previewed: true } });
-  const changed = { ...file, text: '{"nodes":[],"edges":[]}' };
-  const save = { action: 'save', revision: 2, files: [changed] };
-  assert.deepEqual(await call(guest, access, 200, save), { revision: 3, files: [changed] });
-  assert.equal((await collections.vaults.findOne({ name: 'Boards' })).previewed, false);
-  await call(owner, route, 409, { ...save, files: [file, other] });
-  const history = await call(owner, `${route}/history?path=${file.path}`, 200);
-  assert.equal(history.entries[0].text, file.text);
-  assert.deepEqual((await call(owner, draft, 200)).resources, [changed, other]);
-  await call(owner, route, 200, { action: 'revoke', id, revision: 3 });
-  await call(guest, access, 404);
-  await call(guest, access, 404, { ...save, revision: 4 });
-  const next = await call(owner, route, 200, { ...grant, revision: 4 });
-  const second = `${shared}/${next.editors[0].id}`;
-  await call(guest, second, 200);
-  await call(owner, draft, 200, { action: 'resources', revision: 5, resources: [other] }, 'PATCH');
-  await call(guest, second, 404);
-  const trash = (await call(owner, route, 200)).trash[0];
-  const restored = await call(owner, route, 200, { action: 'restore', revision: 6, id: trash.id });
-  assert.deepEqual(restored.files, [other, changed]);
-  assert.deepEqual(restored.editors, []);
-  await call(guest, second, 404);
-  const deleted = await call(owner, route, 200, { action: 'save', revision: 7, files: [other] });
-  await call(owner, route, 200, { action: 'purge', revision: 8, id: deleted.trash[0].id });
-  assert.deepEqual(await call(owner, `${route}/history?path=${file.path}`, 200), { entries: [] });
+  await call(owner, shared, 404);
+  await call(owner, shared+'/code', 404, {}, 'POST');
+  await call(owner, shared+'/'+randomUUID(), 404);
+  await call(owner, route, 400, {action:'share',path:file.path,code:randomUUID(),label:'Test',revision:1});
+  await call(owner, route, 400, {action:'revoke',id:randomUUID(),revision:1});
+  const deleted=await call(owner, route, 200, {action:'delete',path:file.path,revision:1});
+  const restored=await call(owner, route, 200, {action:'restore',id:deleted.trash[0].id,revision:2});
+  assert.deepEqual(restored.files,[other,file]);
+  assert.equal('editors' in restored,false);
 });
