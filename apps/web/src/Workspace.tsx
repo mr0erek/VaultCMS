@@ -8,7 +8,13 @@ import { Article, noteName } from './Reader';
 import { privatePath, pruneDesign } from './SiteStudio';
 import Studio, { validStudio } from './Studio';
 import { downloadVault } from './files';
-import { Divider, Explorer, Inspector } from './Explorer';
+import { Divider, Explorer, Inspector, readingOrder, type Organization } from './Explorer';
+import {mediaPath,childOf,leaf,parentOf} from '../../vault-paths.mjs';
+import {uploadFile,mediaUrl} from './api';
+import './note-pager.css';
+import {mountMap} from '../reader/floating-map.js';
+import '../reader/floating-map.css';
+import {readBoard} from './canvasModel';
 import { connections, today } from './knowledge';
 import { History, PathForm, Trash } from './WorkspaceDialogs';
 import { Modal, Picker, type Command as Action } from './Picker';
@@ -20,8 +26,10 @@ import { loadCanvas } from './useCanvasFiles';
 import { CanvasLoading } from './CanvasLoading';
 
 const Resources = lazy(() => import('./Resources'));
+const ImportFiles = lazy(() => import('./ImportFiles'));
 const Graph = lazy(() => import('./Graph').then(({ Graph }) => ({ default: Graph })));
 const titles = {
+  import:'Import files',
   saved: 'Searches & bookmarks', vaultName: 'Rename vault',
   new: 'New note', rename: 'Rename or move', graph: 'Graph view', history: 'Revision history',
   trash: 'Trash', commands: 'Command palette', switcher: 'Quick switcher', media: 'Media library',
@@ -32,12 +40,14 @@ type Props = {
   theme: 'light' | 'dark'; target?: string;
 };
 type Change = { action: 'preview'|'saveStudio'; settings: StudioSettings } | { action: 'publish'; deployment?: number } | { action: 'unpublish' }
+  | {action:'organize';command:Organization}
   | { action: 'reviewDeployment'; deployment: number }
   | { action: 'rename'; name: string }
   | { action: 'delete' | 'purge'; id: string } | { action: 'restore'; id: string; path: string }
   | { action: 'create'; note: { path: string; text: string } }
   | { action: 'edit'; id: string; note: { path: string; text: string } };
 interface Result {
+  livePaths?:string[];
   revision: number; noteId?: string; preview?: Site; publishedAt?: string | null; publicSlug?:string;
   restored?: Note; trash?: TrashedNote[];
 }
@@ -46,7 +56,7 @@ const extensions = [markdown(), slashCommands, EditorView.lineWrapping, EditorVi
 export default function Workspace(props: Props) {
   const [vault, setVault] = useState<Vault>();
   const [boards, setBoards] = useState<Awaited<ReturnType<typeof loadCanvas>>>();
-  const canvas = props.target === 'canvas';
+  const canvas = props.target === 'canvas'||!!props.target?.startsWith('canvas/');
   const [error, setError] = useState('');
   const endpoint = `${vaultsPath(props.workspaceId)}/${props.id}`;
   const { onSessionEnd } = props;
@@ -66,7 +76,8 @@ export default function Workspace(props: Props) {
   if (!vault) return <main className="center"><a href="#/dashboard"><ArrowLeft /> My vaults</a><p>{error || 'Opening vault…'}</p>
     {error && <button onClick={()=>location.reload()}>Retry</button>}</main>;
   if (canvas) return <Suspense fallback={<CanvasLoading />}>
-    <Resources initial={boards} endpoint={`${endpoint}/canvas`} dirty={props.dirty} vault={vault} home={`#/vault/${props.workspaceId}/${props.id}`} />
+    <Resources initial={boards} openPath={vault.resources?.find(f=>props.target==='canvas/'+encodeURIComponent(f.path))?.path}
+      endpoint={`${endpoint}/canvas`} dirty={props.dirty} vault={vault} home={`#/vault/${props.workspaceId}/${props.id}`} />
   </Suspense>;
   return <Editor initial={vault} endpoint={endpoint} {...props} />;
 }
@@ -86,13 +97,14 @@ function Editor({ initial, endpoint, dirty, workspaceId, target, theme }: Props 
   const editor = useRef<EditorView | null>(null);
   const [line, setLine] = useState<number>();
   const [dropped, setDropped] = useState<File[]>([]);
+  const [mediaId,setMediaId]=useState<string>();
   const [exporting, setExporting] = useState(false);
   const [draft, setDraft] = useState<Note>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [query, setQuery] = useState('');
   const [dialog, setDialog] = useState<keyof typeof titles | undefined>(() =>
-    target === 'new' || target === 'media' || target === 'trash' || (target === 'graph' && initial.notes.length) ? target : undefined);
+    target === 'new' || target === 'import' || target === 'media' || target === 'trash' || (target === 'graph' && initial.notes.length) ? target : undefined);
   const [mode, setMode] = useState<'write' | 'split' | 'read' | 'studio'>(target === 'studio' ? 'studio' : 'write');
   const [settings, setSettings] = useState(vault.settings);
   const [preview, setPreview] = useState<{site:Site;revision:number;reviewed:boolean}>();
@@ -105,6 +117,8 @@ function Editor({ initial, endpoint, dirty, workspaceId, target, theme }: Props 
   const links = useMemo(() => connections(vault.notes), [vault.notes]);
   const words = note?.text.match(/\S+/g)?.length ?? 0;
   const locked = busy || !!draft;
+  const order = useMemo(() => readingOrder(vault.notes,vault.order), [vault.notes,vault.order]);
+  const position = order.findIndex(item => item.id === note?.id);
   const unsavedSettings = JSON.stringify(settings) !== JSON.stringify(vault.settings);
   useEffect(() => {
     activeTab.current?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
@@ -144,12 +158,32 @@ function Editor({ initial, endpoint, dirty, workspaceId, target, theme }: Props 
     setError('');
     setNotice('');
     try {
-      const result = await request<Result>(endpoint, {
+      if(change.action==='organize'&&change.command.operation==='copy'&&change.command.paths.length===1) {
+        const {paths,name,destination}=change.command;
+        const source=vault.media.find(m=>mediaPath(m)===paths[0]);
+        if(source&&name) {
+          const response=await fetch(mediaUrl(endpoint,source));
+          if(!response.ok)throw Error('Could not read this attachment.');
+          const blob=await response.blob();
+          if(blob.size!==source.size)throw Error('Incomplete attachment.');
+          const copy=await uploadFile(endpoint,vault.revision,new File([blob],name),childOf(destination,name));
+          mediaChanged(copy.revision,[...vault.media,copy.file]);return;
+        }
+      }
+      const result = await request<Result & Partial<Vault>>(endpoint, {
         method: 'PATCH', body: JSON.stringify({ ...change, revision: vault.revision }),
       });
       const next = { ...vault, revision: result.revision };
       next.draftAvailable=change.action==='publish' && !change.deployment;
       if (result.publicSlug) next.publicSlug=result.publicSlug;
+      if (result.livePaths){next.livePaths=result.livePaths;next.changedPaths=[];}
+      else if(vault.livePaths?.length){
+        const previous=new Map([...vault.notes,...vault.resources??[]].map(f=>[f.path,f.text]));
+        const changes=new Set(vault.changedPaths);
+        if(change.action==='edit')changes.add(change.note.path);
+        for(const f of [...result.notes??[],...result.resources??[]])if(previous.get(f.path)!==f.text)changes.add(f.path);
+        next.changedPaths=[...changes];
+      }
       if (result.trash) next.trash = result.trash;
       if (result.publishedAt !== undefined) next.publishedAt = result.publishedAt;
       if (change.action === 'delete' || (change.action === 'edit' && privatePath(change.note.path))) {
@@ -163,6 +197,19 @@ function Editor({ initial, endpoint, dirty, workspaceId, target, theme }: Props 
       else if (change.action!=='saveStudio') setPreview(undefined);
       setRollback(change.action === 'reviewDeployment' ? change.deployment : undefined);
       switch (change.action) {
+        case 'organize': {
+          const {notes,settings,media,resources,folders,order}=result;
+          Object.assign(next,{notes,settings,media,resources,folders,order});
+          setSettings(settings!);
+          const ids=new Set(notes!.map(n=>n.id));
+          const keep=tabs.filter(id=>ids.has(id));
+          if(!keep.length&&notes!.length)keep.push(notes![0].id);
+          setTabs(keep);
+          if(!current||!ids.has(current))setCurrent(keep[0]);
+          if(!notes!.length)setFocus(false);
+          setNotice('Explorer saved privately. Review changes in Site Studio before publishing.');
+          break;
+        }
         case 'rename': next.name = change.name.trim(); break;
         case 'create':
         case 'restore': {
@@ -217,9 +264,14 @@ function Editor({ initial, endpoint, dirty, workspaceId, target, theme }: Props 
     if (!locked) { activate(id); setError(''); setDialog(undefined); setNotice(''); }
   }
   function show(name: keyof typeof titles) {
+    setMediaId(undefined);
     if (!locked) { setError(''); setDialog(name); setNotice(''); setDropped([]); }
   }
   function edit(item: Note, path: string, text = item.text) {
+    if(path!==item.path&&!privatePath(path)&&!privatePath(item.path)){
+      void change({action:'organize',command:{operation:'move',paths:[item.path],destination:parentOf(path),name:leaf(path)}});
+      return;
+    }
     void change({ action: 'edit', id: item.id, note: { path, text } });
   }
   function daily() {
@@ -241,7 +293,7 @@ function Editor({ initial, endpoint, dirty, workspaceId, target, theme }: Props 
     setPreview(undefined);
   }
   function insert(file: Media, page?:number) {
-    const embed = `![[Media/${file.name}${page?`#page=${page}`:''}]]`;
+    const embed = `![[${mediaPath(file)}${page?`#page=${page}`:''}]]`;
     const view = editor.current;
     setDialog(undefined);
     setPreview(undefined);
@@ -267,6 +319,27 @@ function Editor({ initial, endpoint, dirty, workspaceId, target, theme }: Props 
     }
   }
   const isStudio = mode === 'studio';
+  const mapState=useRef({});
+  const blocked=useRef(false);
+  blocked.current=locked;
+  useEffect(()=>{
+    if(!note || isStudio || focus) return;
+    const boards=(vault.resources??[]).filter(f=>/\.canvas$/i.test(f.path) &&
+      readBoard(f.text)?.nodes.some(n=>n.type==='file'&&n.file===note.path)).map(f=>f.path);
+    return mountMap(document.body,vault.notes.map(n=>({
+      id:n.id,path:n.path,title:noteName(n.path),targets:[...links.get(n.id)!.outgoing].map(t=>t.id),
+    })),note.id,id=>{
+      if(blocked.current){setNotice('Save the current note before navigating.');return false;}
+      activate(id);setNotice('');
+    },mapState.current,{gaps:true,boards,
+      scroll:()=>[window.scrollY,editor.current?.scrollDOM.scrollTop??0,document.querySelector('.panes .prose')?.scrollTop??0],
+      restore:([top,code,read])=>{
+        window.scrollTo({top,behavior:'instant'});
+        editor.current?.scrollDOM.scrollTo({top:code,behavior:'instant'});
+        document.querySelector('.panes .prose')?.scrollTo({top:read,behavior:'instant'});
+      },
+    });
+  },[note?.id,isStudio,focus,vault.notes,vault.resources,links]);
   useEffect(()=>{
     // Reopen a valid saved selection without issuing a write or restoring
     // approval. An archived deployment always requires a new review.
@@ -302,6 +375,7 @@ function Editor({ initial, endpoint, dirty, workspaceId, target, theme }: Props 
     { label: 'Open today’s daily note', run: daily },
     { label: 'Open trash', run: () => show('trash') },
     { label: 'Media library', run: () => show('media') },
+    { label: 'Import files into this vault', run: () => show('import') },
     { label: 'Edit Canvas & Bases', run: canvas },
     { label: 'Searches & bookmarks', run: () => show('saved') },
     { label: 'Rename vault', run: () => show('vaultName') },
@@ -316,7 +390,7 @@ function Editor({ initial, endpoint, dirty, workspaceId, target, theme }: Props 
   );
   useEffect(() => {
     function keydown(event: KeyboardEvent) {
-      if (isStudio || dialog) return;
+      if (isStudio || dialog || document.querySelector('dialog[open]')) return;
       if (event.key === 'Escape') setFocus(false);
       if ((!event.ctrlKey && !event.metaKey) || event.altKey || event.shiftKey) return;
       const key = event.key.toLowerCase();
@@ -368,10 +442,12 @@ function Editor({ initial, endpoint, dirty, workspaceId, target, theme }: Props 
     /> : <main className={`editor-layout${focus ? ' focused' : ''}${showLeft ? '' : ' no-left'}${showRight ? '' : ' no-right'}`}
       style={{ '--left': `${left}px`, '--right': `${right}px` } as React.CSSProperties}>
       {showLeft && <>
-        <Explorer notes={vault.notes} active={note?.id} locked={locked} query={query} search={setQuery}
-          links={links} favorites={favorites} saved={() => show('saved')} resources={canvas}
-          create={() => show('new')} daily={daily} graph={() => show('graph')} trash={() => show('trash')} media={() => show('media')}
-          trashCount={vault.trash?.length ?? 0} open={open} move={edit} />
+        <Explorer vault={vault} endpoint={endpoint} active={note?.id} locked={locked} query={query} search={setQuery}
+          links={links} favorites={favorites} saved={() => show('saved')} resources={path=>{
+            if(path)location.hash=`/vault/${workspaceId}/${initial.id}/canvas/${encodeURIComponent(path)}`;else canvas();
+          }} upload={files=>{show('import');setDropped(files??[]);}}
+          create={() => show('new')} daily={daily} graph={() => show('graph')} trash={() => show('trash')} media={id=>{show('media');setMediaId(id);}}
+          trashCount={vault.trash?.length ?? 0} open={open} organize={command=>void change({action:'organize',command})} />
         <Divider side="left" size={left} resize={setLeft} />
       </>}
       {note ? <section className="writing">
@@ -416,7 +492,7 @@ function Editor({ initial, endpoint, dirty, workspaceId, target, theme }: Props 
           event.stopPropagation();
           event.preventDefault();
           if (locked) { setNotice('Wait for the note to finish saving, then drop the files again.'); return; }
-          show('media');
+          show([...event.dataTransfer.files].some(f=>/\.(md|markdown|canvas|base|zip)$/i.test(f.name))?'import':'media');
           setDropped([...event.dataTransfer.files]);
         }}>
           {mode !== 'read' && <CodeMirror key={note.id} value={note.text} extensions={extensions} theme={theme} readOnly={busy && !draft}
@@ -428,7 +504,23 @@ function Editor({ initial, endpoint, dirty, workspaceId, target, theme }: Props 
               setPreview(undefined);
               setError('');
             }} />}
-          {mode !== 'write' && <Article note={note} notes={vault.notes} media={vault.media} endpoint={endpoint} open={open} />}
+          {mode !== 'write' && <Article key={'preview:'+note.id} reading note={note} notes={vault.notes} media={vault.media} endpoint={endpoint} open={open}>
+            {position >= 0 && order.length > 1 && <nav className="note-pager" aria-label="Note navigation">
+              <small>Note {position+1} of {order.length}<progress aria-label="Position in note explorer" value={position+1} max={order.length}/></small>
+              {[order[position-1], order[position+1]].map((item,i) => item && <button key={item.id}
+                className={i ? 'next' : 'prev'} title={item.path} disabled={locked} onClick={event=>{
+                  const panes=event.currentTarget.closest('.panes');
+                  open(item.id);
+                  requestAnimationFrame(()=>{
+                    const article=panes?.querySelector<HTMLElement>('.prose');
+                    article?.focus({preventScroll:true});
+                    article?.scrollIntoView({block:'start'});
+                  });
+                }}>
+                <span>{i ? 'Next' : 'Previous'}</span><strong>{noteName(item.path)}</strong>
+              </button>)}
+            </nav>}
+          </Article>}
         </div>
         <footer><small>Markdown</small><small>{words} words · {Math.ceil(words / 220)} min read</small></footer>
       </section> : <div className="empty"><FileText size={36} /><h2>Write your first note</h2>
@@ -439,11 +531,18 @@ function Editor({ initial, endpoint, dirty, workspaceId, target, theme }: Props 
           jump={(value) => { if (mode === 'read') setMode('write'); setLine(value); }} />
       </>}
     </main>}
-    {dialog && <Modal key={dialog} title={titles[dialog]} busy={busy} wide={['graph','history','media'].includes(dialog)}
+    {dialog && <Modal key={dialog} title={titles[dialog]} busy={busy} wide={['graph','history','media','import'].includes(dialog)}
       close={() => {
         setError(''); setDialog(undefined); setDropped([]);
       }}>
       {alert}
+      {dialog==='import' && <Suspense fallback={<p>Opening import…</p>}>
+        <ImportFiles {...{vault,endpoint,dropped,busy}} working={setBusy} done={(next,message)=>{
+          setVault(next);setSettings(next.settings);setPreview(undefined);setRollback(undefined);
+          if(!current && next.notes.length) activate(next.notes[0].id);
+          setDialog(undefined);setDropped([]);setNotice(message);setQuery('');
+        }}/>
+      </Suspense>}
       {dialog === 'vaultName' && <form onSubmit={event => {
         event.preventDefault();
         void change({ action: 'rename', name: String(new FormData(event.currentTarget).get('name')) });
@@ -454,7 +553,7 @@ function Editor({ initial, endpoint, dirty, workspaceId, target, theme }: Props 
       {dialog === 'saved' && <SavedItems endpoint={endpoint} note={note} notes={vault.notes} query={query} library={vault.library}
         changed={library => setVault(previous => ({ ...previous, library }))} open={open}
         search={value => { setQuery(value); setHideLeft(false); setFocus(false); setDialog(undefined); }} />}
-      {dialog === 'media' && <MediaLibrary endpoint={endpoint} vault={vault} dropped={dropped}
+      {dialog === 'media' && <MediaLibrary endpoint={endpoint} vault={vault} dropped={dropped} initialId={mediaId}
         busy={busy} working={setBusy} changed={mediaChanged} insert={note ? insert : undefined} />}
       {(dialog === 'new' || dialog === 'rename') && <PathForm existing={dialog === 'rename' ? note.path : undefined}
         templates={vault.notes.filter((item) => /^templates\//i.test(item.path))} busy={busy}

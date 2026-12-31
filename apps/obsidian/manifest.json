@@ -1,0 +1,9 @@
+{
+  "id": "vaultcms-canvas",
+  "name": "VaultCMS Canvas",
+  "version": "0.1.0",
+  "minAppVersion": "1.8.0",
+  "description": "Edit JSON Canvas boards locally and review manual transfers with a self-hosted VaultCMS workspace.",
+  "author": "VaultCMS",
+  "isDesktopOnly": true
+}

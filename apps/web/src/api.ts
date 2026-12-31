@@ -13,7 +13,7 @@ export interface Workspace {
 
 export interface NoteFile { path: string; text: string }
 export interface Note extends NoteFile { id: string }
-export interface Media { id: string; name: string; mime: string; size: number }
+export interface Media { id: string; name: string; path?:string; mime: string; size: number }
 export interface StorageInfo {
   backend: 'r2' | 'local' | 'disabled';
   fileLimit: number;
@@ -30,9 +30,11 @@ export type Shortcut=ShortcutTarget & {label:string;position:'sidebar'|'header'|
 export type HomeBlock={key:string;kind:'folders'|'folder'|'tag'|'pdf'|'button';label:string;target:string};
 export type GuideStep={node:string;evidence?:{source:string;label:string;page?:number}};
 export interface Design {
+  floatingMap?:boolean;mapDepth?:number;mapLeft?:boolean;mapExpanded?:boolean;
   homeBlocks?:HomeBlock[];
   boards?:{path:string;title:string;summary:string;guide:'inherit'|'off'|'cards';steps?:GuideStep[]}[];
   discovery?:'default'|'noindex'|'sitemap';
+  rss?:boolean;
   projects?:StudioProject[];
   aliases?:{path:string;label:string;hidden:boolean}[];
   menuMode?:'automatic'|'hybrid'|'manual';
@@ -65,7 +67,9 @@ export interface Site {
   resources?: (NoteFile & {unlisted?:boolean})[];
 }
 export type VisibilityRule = {path:string;state:'private'|'published'|'unlisted'};
+export type ReaderSource={title:string;url:string;entries:{title:string;url:string;summary:string;date:string}[]};
 export interface StudioSettings extends Pick<Site, 'theme' | 'title' | 'design'> {
+  authorReader?:{title:string;sources:ReaderSource[]};
   slug?:string;
   unlisted?:string[];
   unlistedResources?:string[];
@@ -86,6 +90,11 @@ export interface Revision extends Note { savedAt: string; revision: number }
 export type SavedItem = { kind: 'search'; name: string; query: string } | { kind: 'collection'; name: string; ids: string[] };
 export interface Library { version: number; entries: SavedItem[] }
 export interface Vault extends VaultItem {
+  folders?:string[];
+  order?:string[];
+  livePaths?:string[];
+  changedPaths?:string[];
+  sharedPaths?:string[];
   draftAvailable?:boolean;
   library: Library;
   favoriteIds?: string[];
@@ -132,8 +141,9 @@ export async function request<T>(route: string, options: RequestInit = {}): Prom
   return data as T;
 }
 
-export function uploadFile(endpoint: string, revision: number, file: File) {
+export function uploadFile(endpoint: string, revision: number, file: File, path?:string) {
   const params = new URLSearchParams({ name: file.name, revision: String(revision) });
+  if(path)params.set('path',path);
   return request<{ file: Media; revision: number }>(`${endpoint}/media?${params}`, {
     method: 'POST', body: file, headers: { 'Content-Type': 'application/octet-stream' },
   });

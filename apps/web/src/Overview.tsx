@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { ArrowRight, ArrowUpRight, BookOpen, Boxes, Clock3, FilePlus2, FileText, Globe, LockKeyhole, Network, PanelsTopLeft, Paperclip, Star, Trash2, Zap } from 'lucide-react';
 import { formatBytes, siteLink, vaultsPath, type VaultItem } from './api';
 import { Favorite } from './Favorite';
@@ -15,6 +15,21 @@ type Collection = { items: Item[]; workspace: string };
 const vaultLink = (workspace: string, item: Item) => `#/vault/${workspace}/${item.id}`;
 const count = (n: number, noun: string) => `${n} ${noun}${n === 1 ? '' : 's'}`;
 const date = (iso: string) => new Date(iso).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
+
+// The dashboard has one latest edit per note, not a history of every edit.
+function useWeek() {
+  const [today,setToday]=useState(()=>new Date());
+  useEffect(()=>{
+    const now=new Date();
+    const midnight=new Date(now.getFullYear(),now.getMonth(),now.getDate()+1);
+    const timer=window.setTimeout(()=>setToday(new Date()),+midnight-+now+100);
+    return ()=>window.clearTimeout(timer);
+  },[today]);
+  return Array.from({length:7},(_,i)=>{
+    const day=new Date(today.getFullYear(),today.getMonth(),today.getDate()+i-6);
+    return {key:day.toDateString(),label:day.toLocaleDateString(undefined,{weekday:'short'}),day,count:0};
+  });
+}
 
 export function WorkspaceSearch({ workspace, items, close }: Collection & { close: () => void }) {
   function link(label: string, href: string) {
@@ -88,6 +103,7 @@ function VaultList({ workspace, items, view }: Collection & { view: string }) {
       <div className="row">
         {media || trash ? <a href={`${path}/${view}`}>{media ? 'Media library' : 'Review trash'} <ArrowRight /></a> : <>
           <a href={path}>Open vault <ArrowRight /></a>
+          {!site && <a href={`${path}/import`}>Import files</a>}
           <a href={`${path}/studio`}><PanelsTopLeft /> Site Studio</a>
         </>}
       </div>
@@ -99,6 +115,8 @@ export function Overview({ items, workspace, view, favorite }: Collection & {
   view: string; favorite: (vaultId: string, noteId: string, active: boolean) => void;
 }) {
   const [error, setError] = useState('');
+  const [selectedDay,chooseDay]=useState('');
+  const week=useWeek();
   if (!items.length) return <FirstVault />;
   const base = `#/dashboard/${workspace}`;
   const home = view === 'home';
@@ -114,6 +132,16 @@ export function Overview({ items, workspace, view, favorite }: Collection & {
     }));
   }).filter((note) => view === 'favorites' ? note.starred : view === 'unpublished' ? !note.live : true)
     .sort((a, b) => (b.edited ?? '').localeCompare(a.edited ?? ''));
+  const calendar=home || view==='recent';
+  const days=new Map(week.map(day=>[day.key,day]));
+  if(calendar) for(const note of notes) {
+    const day=note.edited && days.get(new Date(note.edited).toDateString());
+    if(day) day.count++;
+  }
+  const selected=calendar && days.get(selectedDay);
+  const peak=Math.max(...week.map(d=>d.count));
+  const visible=selected ? notes.filter(n=>n.edited && new Date(n.edited).toDateString()===selected.key)
+    : home ? notes.slice(0,5) : notes;
   const metrics = [
     ['My vaults', items.length, Boxes, 'vaults'], ['Notes', notes.length, FileText, 'recent'],
     ['Live sites', sites.length, Globe, 'websites'], ['Media', formatBytes(items.reduce((n, v) => n + v.mediaBytes, 0)), Paperclip, 'media'],
@@ -131,7 +159,23 @@ export function Overview({ items, workspace, view, favorite }: Collection & {
           </div>
           {view === 'unpublished' && <p>Notes absent from the current public snapshot, including drafts and private files.</p>}
           {error && <p role="alert" className="error">{error}</p>}
-          {(home ? notes.slice(0, 5) : notes).map(({ id, path, vault, starred, edited }) =>
+          {calendar && !!notes.length && <div className="edit-week">
+            <div className="row">
+              <small aria-live="polite">{selected?`${count(selected.count,'note')} last updated ${date(selected.day.toISOString())}`:'Last updated · Past 7 days'}</small>
+              {selected && <button className="plain" onClick={()=>chooseDay('')}>Clear day</button>}
+            </div>
+            <div role="group" aria-label="Filter notes by last update">
+              {week.map(({day,key,label,count:n})=>{
+                const description=`${date(day.toISOString())}: ${count(n,'note')} last updated`;
+                return <button key={key} title={description} aria-label={description} aria-pressed={selectedDay===key}
+                  disabled={!n && selectedDay!==key} onClick={()=>chooseDay(selectedDay===key?'':key)}>
+                  <span>{label}</span><b>{n}</b>
+                  <i aria-hidden="true"><i style={{transform:`scaleX(${n/(peak || 1)})`}}/></i>
+                </button>;
+              })}
+            </div>
+          </div>}
+          {visible.map(({ id, path, vault, starred, edited }) =>
             <div className="note-row" key={id}>
               <a href={`${vaultLink(workspace, vault)}/${id}`}>
                 <FileText /><span><strong>{path.split('/').pop()!.replace(/\.(markdown|md)$/i, '')}</strong>
@@ -142,6 +186,7 @@ export function Overview({ items, workspace, view, favorite }: Collection & {
               <Favorite id={id} path={path} endpoint={`${vaultsPath(workspace)}/${vault.id}`} active={starred}
                 failed={setError} changed={(value) => { setError(''); favorite(vault.id, id, value); }} />
             </div>)}
+          {selected && !visible.length && <p>No notes last updated on this day.</p>}
           {!notes.length && <div className="no-notes"><FileText />
             <p>{view === 'favorites' ? 'Star a note in the editor or Recent to find it here.' : view === 'unpublished'
               ? 'No unpublished notes.' : 'Your recent notes will appear here.'}</p>

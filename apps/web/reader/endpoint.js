@@ -28,5 +28,5 @@ export function asset(file) {
   const extension = file.name.split('.').at(-1).toLowerCase();
   const url = publishedAssetUrl(`${media}${file.id}?ext=.${extension}`);
   if (!url) throw Error('Invalid published attachment.');
-  return { path: `Media/${file.name}`, size: file.size, url, unlisted: !!file.unlisted };
+  return { path: file.path??`Media/${file.name}`, size: file.size, url, unlisted: !!file.unlisted };
 }

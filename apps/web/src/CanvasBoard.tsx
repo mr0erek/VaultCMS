@@ -1,12 +1,14 @@
-import { memo, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
+import { memo, useEffect, useId, useMemo, useRef, useState, type CSSProperties } from 'react';
+import {attachment,mediaPath} from '../../vault-paths.mjs';
 import {
-  Background, BackgroundVariant, ConnectionMode, Handle, MarkerType, MiniMap, NodeResizer, Position,
+  Background, BackgroundVariant, ConnectionMode, Handle, BaseEdge, type EdgeProps, MiniMap, NodeResizer, Position,
   ReactFlow, ReactFlowProvider, useReactFlow, useViewport, type Node, type NodeChange, type NodeProps,
 } from '@xyflow/react';
 import { AlignHorizontalJustifyStart, AlignVerticalJustifyStart, ClipboardPaste, Copy, Grid3X3, Magnet, Ellipsis, Lock,
   Maximize, Minus, PanelRight, Plus, Trash2, Library, Presentation, Search, Eye, Download, LayoutTemplate, FileText,
   X, Group, CopyPlus, ArrowRightLeft, Hand, File, PenLine, Keyboard, Link2 } from 'lucide-react';
 import '@xyflow/react/dist/style.css';
+import { edgeLanes, edgePath } from '../reader/edge-path.js';
 import { Article } from './Reader';
 import { MediaPreview } from './MediaPreview';
 import { mediaUrl, type Vault } from './api';
@@ -39,12 +41,16 @@ function excerpt(text: string, subpath = '') {
   const end = lines.findIndex((l,i)=>i>start && (l.match(/^#+(?=\s)/)?.[0].length ?? Infinity)<=level);
   return lines.slice(start,end<0?undefined:end).join('\n');
 }
+function resolvedFile(media:{name:string;path?:string}[],ref?:string) {
+  const match=attachment(media,ref);
+  return match?mediaPath(match):ref??'';
+}
 const Contents = memo(function Contents({ card, vault, endpoint, openNote }: Omit<CardNode['data'], 'editText'>) {
   const note = card.type === 'text' ? { id: card.id, path: '', text: card.text ?? '' }
     : card.type === 'file' && vault?.notes.find(item => item.path === card.file);
   if (note) return <Article note={{ ...note, text: excerpt(note.text,card.subpath).slice(0, 12000) }} notes={vault?.notes ?? []}
     media={vault?.media} endpoint={endpoint} open={id => openNote?.(id)} />;
-  const file = card.type === 'file' && vault?.media.find(item => `Media/${item.name}` === card.file);
+  const file = card.type === 'file' && vault && attachment(vault.media,card.file);
   if (file) return <div className="nodrag"><MediaPreview endpoint={endpoint} file={file} fragment={card.subpath} /></div>;
   if (card.type === 'link' && /^https?:\/\/\S+$/i.test(card.url ?? '')) {
     return <a className="nodrag" href={card.url} rel="noopener noreferrer" target="_blank">{card.url}</a>;
@@ -56,7 +62,7 @@ const Contents = memo(function Contents({ card, vault, endpoint, openNote }: Omi
 function CanvasCard({ data, selected }: NodeProps<CardNode>) {
   const { card, vault, endpoint, openNote, editText } = data;
   const [editing, setEditing] = useState(false);
-  const bg = card.type==='group' && vault?.media.find(m=>m.mime.startsWith('image/') && `Media/${m.name}`===card.background);
+  const bg = card.type==='group' && vault && attachment(vault.media.filter(m=>m.mime.startsWith('image/')),card.background);
   const design = component(card);
   const Icon = design ? components[design.nodeType] : card.type==='file'?FileText:cardIcons[card.type];
   const title = design?.nodeType.replaceAll('-',' ') ?? (card.type==='file'?card.file:card.type==='group'?card.label:card.type==='text'?'Markdown':'Link');
@@ -85,6 +91,20 @@ function CanvasCard({ data, selected }: NodeProps<CardNode>) {
   </div>;
 }
 const nodeTypes = { card: CanvasCard };
+function Connection({data,style,label,labelStyle,labelBgStyle}:EdgeProps) {
+  const id=useId();
+  const {d,x,y,start,end}=data as ReturnType<typeof edgePath>&{start:boolean;end:boolean};
+  return <>
+    <defs><marker id={id} viewBox="0 0 10 10" markerUnits="userSpaceOnUse" refX="10" refY="5"
+      markerWidth="13" markerHeight="13" orient="auto-start-reverse">
+      <path d="M0 0 10 5 0 10Z" fill={style?.stroke}/>
+    </marker></defs>
+    <BaseEdge path={d} style={style} label={label} labelX={x} labelY={y} labelStyle={labelStyle}
+      labelBgStyle={labelBgStyle} labelBgBorderRadius={5} interactionWidth={22}
+      markerStart={start?`url(#${id})`:undefined} markerEnd={end?`url(#${id})`:undefined}/>
+  </>;
+}
+const edgeTypes={connection:Connection};
 function displayName(card:Card) {
   if (card.type!=='text') return caption(card);
   return component(card)?.label || caption(card).split('\n').find(line=>line.trim())?.replace(/^[#>\s]+|[*_`]/g,'') || card.type;
@@ -160,7 +180,10 @@ function BoardView({ board, viewKey, update: save, paths, vault, endpoint, undo,
   const slides = nodes.filter(n=>n.type!=='group');
   const slide = slides[step];
   const update: BoardProps['update'] = (next,group)=>{ if (!readonly) save(next,group); };
-  const lookup = new Map(nodes.map(node => [node.id, node]));
+  const lookup = useMemo(()=>new Map(nodes.map(node => [node.id, node])),[nodes]);
+  const lanes=useMemo(()=>edgeLanes(edges),[edges]);
+  const routes=useMemo(()=>edges.map(edge=>edgePath(lookup.get(edge.fromNode)!,lookup.get(edge.toNode)!,edge,lanes.get(edge.id))),
+    [edges,lookup,lanes]);
   const selected = nodes.filter(node => ids.includes(node.id));
   const card = lookup.get(ids.at(-1) ?? '') ?? selected[0];
   const selectedEdge = edges.find(edge => edge.id === edgeId);
@@ -228,7 +251,7 @@ function BoardView({ board, viewKey, update: save, paths, vault, endpoint, undo,
     });
   }
   function connect(fromNode: string, toNode: string, fromSide: Side = 'right', toSide: Side = 'left') {
-    if (fromNode === toNode || !lookup.has(fromNode) || !lookup.has(toNode)) return;
+    if (!lookup.has(fromNode) || !lookup.has(toNode)) return;
     if (edges.length >= 1000) return setHint('The board is limited to 1,000 connections.');
     const link: Link = { id: uid(), fromNode, toNode, fromSide, toSide, toEnd: 'arrow' };
     if (component(lookup.get(fromNode)!) && component(lookup.get(toNode)!)) connected.current=link.id;
@@ -285,7 +308,8 @@ function BoardView({ board, viewKey, update: save, paths, vault, endpoint, undo,
     update({...board,nodes:[{id,type:'group',label:'Group',x,y,width,height},...nodes]}); select([id]);
   }
   function reverse(edge: Link) {
-    update({...board,edges:edges.map(e=>e===edge?{...e,fromNode:e.toNode,toNode:e.fromNode,fromSide:e.toSide??'left',toSide:e.fromSide??'right'}:e)});
+    update({...board,edges:edges.map(e=>e===edge?{...e,fromNode:e.toNode,toNode:e.fromNode,fromSide:e.toSide,toSide:e.fromSide,
+      ...(e.vaultMeta && {vaultMeta:{...e.vaultMeta,fromOffset:e.vaultMeta.toOffset,toOffset:e.vaultMeta.fromOffset}})}:e)});
   }
   function setProtocol(edge:Link,edgeType:typeof SYSTEM_EDGE_TYPES[number]) {
     const label = !edge.label || edge.label===edge.protocol?.edgeType ? edgeType : edge.label;
@@ -479,10 +503,16 @@ function BoardView({ board, viewKey, update: save, paths, vault, endpoint, undo,
       <ProtocolFields edge={edge} edit={change} />
       <label>Connection color<input type="color" value={color(edge.color) ?? '#7453d4'} onChange={e=>change({color:e.target.value})} /></label>
       <button className="secondary" onClick={()=>reverse(edge)}>Reverse direction</button>
-      <label>Arrow<select value={edge.toEnd === 'none' ? 'none' : edge.fromEnd === 'arrow' ? 'both' : 'end'}
-        onChange={e => change({ fromEnd: e.target.value === 'both' ? 'arrow' : 'none', toEnd: e.target.value === 'none' ? 'none' : 'arrow' })}>
-        <option value="end">Forward</option><option value="both">Both directions</option><option value="none">No arrow</option>
+      <label>Arrow<select value={edge.fromEnd==='arrow'?(edge.toEnd==='none'?'start':'both'):edge.toEnd==='none'?'none':'end'}
+        onChange={e => change({ fromEnd: ['both','start'].includes(e.target.value) ? 'arrow' : 'none', toEnd: ['none','start'].includes(e.target.value) ? 'none' : 'arrow' })}>
+        <option value="end">Forward</option><option value="start">Backward</option><option value="both">Both directions</option><option value="none">No arrow</option>
       </select></label>
+      <label>Line routing<select value={edge.vaultRoute??'curve'} onChange={e=>change({vaultRoute:e.target.value as Link['vaultRoute']})}>
+        <option value="curve">Smooth</option><option value="straight">Straight when facing</option><option value="elbow">Right angles</option>
+      </select></label>
+      {(['from','to'] as const).map(key=><label key={key}>{key==='from'?'Start':'End'} position
+        <input type="range" min={8} max={92} value={Math.round((Number.isFinite(edge.vaultMeta?.[`${key}Offset`])?edge.vaultMeta![`${key}Offset`]!:.5)*100)}
+          onChange={e=>change({vaultMeta:{...edge.vaultMeta,[`${key}Offset`]:Number(e.target.value)/100}})}/></label>)}
       <label>Optional branch choice<input maxLength={100} value={edge.lessonBranch ?? ''} onChange={e => change({ lessonBranch: e.target.value })} /></label>
       <button className="plain danger" onClick={() => {
         update({ ...board, edges: edges.filter(item => item !== edge) }); setEdgeId('');
@@ -498,12 +528,12 @@ function BoardView({ board, viewKey, update: save, paths, vault, endpoint, undo,
       menu: readonly || pan ? undefined : at=>context(at,item.id),
       metric:report?.metrics.get(item.id),warning:report?.issues.find(i=>i.nodeId===item.id && i.severity==='warning')?.message },
   }));
-  const links = edges.map(edge => {
+  const links = edges.map((edge,i) => {
     const stroke = color(edge.color) ?? (edgeId === edge.id ? 'var(--accent)' : 'var(--muted)');
-    const arrow = { type: MarkerType.ArrowClosed, color: stroke, width: 18, height: 18 };
-    return { id: edge.id, source: edge.fromNode, target: edge.toNode, sourceHandle: edge.fromSide ?? 'right', targetHandle: edge.toSide ?? 'left',
-      markerEnd: edge.toEnd === 'none' ? undefined : arrow, markerStart: edge.fromEnd === 'arrow' ? arrow : undefined,
-      type: 'default', animated, selected: edge.id === edgeId, label: edge.label?.slice(0,100), labelStyle: { fill: 'var(--muted)' },
+    const route=routes[i];
+    return { id: edge.id, source: edge.fromNode, target: edge.toNode, sourceHandle: route.from, targetHandle: route.to,
+      data:{...route,start:edge.fromEnd==='arrow',end:edge.toEnd!=='none'},
+      type: 'connection', animated, selected: edge.id === edgeId, label: edge.label?.slice(0,100), labelStyle: { fill: 'var(--muted)' },
       labelBgStyle: { fill: 'var(--surface)' }, style: { stroke, strokeWidth: edge.id === edgeId ? 3 : 2 } };
   });
   const details = inspector && !readonly && !!nodes.length;
@@ -561,7 +591,7 @@ function BoardView({ board, viewKey, update: save, paths, vault, endpoint, undo,
           el.closest('.react-flow__edge')?.getAttribute('data-id') ?? undefined),550);
       }} onPointerMoveCapture={()=>clearTimeout(timer.current)} onPointerUpCapture={()=>clearTimeout(timer.current)}
       onPointerCancelCapture={()=>clearTimeout(timer.current)}>
-      <ReactFlow<CardNode> nodes={nodeList} edges={links} nodeTypes={nodeTypes} onNodesChange={onChanges}
+      <ReactFlow<CardNode> nodes={nodeList} edges={links} nodeTypes={nodeTypes} edgeTypes={edgeTypes} onNodesChange={onChanges}
         minZoom={.02} maxZoom={4} fitView={!viewport} defaultViewport={viewport} fitViewOptions={{ padding:padding(), maxZoom:1 }}
         onMoveEnd={(_,v)=>{
           if (!presenting && nodes.length) {
@@ -577,7 +607,7 @@ function BoardView({ board, viewKey, update: save, paths, vault, endpoint, undo,
         onEdgeContextMenu={(e,l)=>{e.preventDefault();context({x:e.clientX,y:e.clientY},undefined,l.id);}}
         onSelectionContextMenu={e=>{e.preventDefault();context({x:e.clientX,y:e.clientY},undefined,undefined,true);}}
         onReconnect={(old,link)=>{
-          if (link.source!==link.target) update({...board,edges:edges.map(e=>e.id===old.id?{...e,fromNode:link.source,toNode:link.target,
+          update({...board,edges:edges.map(e=>e.id===old.id?{...e,fromNode:link.source,toNode:link.target,
             fromSide:link.sourceHandle as Side,toSide:link.targetHandle as Side}:e)});
         }}
         onConnectStart={()=>{connected.current='';}}
@@ -593,6 +623,10 @@ function BoardView({ board, viewKey, update: save, paths, vault, endpoint, undo,
         }}
         onConnect={link => connect(link.source, link.target, link.sourceHandle as Side, link.targetHandle as Side)}
         onEdgeClick={(_, edge) => { if (!readonly && !pan) {setIds([]); setEdgeId(edge.id); inspect();} }}
+        onEdgeDoubleClick={(_,edge)=>{if(!readonly&&!pan){
+          setIds([]);setEdgeId(edge.id);inspect();
+          requestAnimationFrame(()=>document.querySelector<HTMLInputElement>('.inspector-panel fieldset input')?.select());
+        }}}
         onPaneClick={() => {if(!pan) select([]);}} onDoubleClick={event => {
           if (!pan && (event.target as Element).classList.contains('react-flow__pane')) add('text', flow.screenToFlowPosition({ x: event.clientX, y: event.clientY }));
         }} zoomOnDoubleClick={false}>
@@ -666,14 +700,14 @@ function BoardView({ board, viewKey, update: save, paths, vault, endpoint, undo,
             {card.type === 'text' && !component(card) && <label>Card text<textarea rows={5} readOnly={!!card.locked} maxLength={65536} value={card.text ?? ''} onFocus={e=>{if(card.text==='New card') e.target.select();}} onChange={e => edit({ text: e.target.value })} /></label>}
             <ComponentFields card={card} edit={edit} />
             {component(card) && <details><summary>Markdown</summary><label>Card text<textarea rows={5} maxLength={65536} value={card.text ?? ''} onChange={e=>edit({text:e.target.value})} /></label></details>}
-            {card.type==='group' && vault && <label>Background image<select value={card.background ?? ''} onChange={e=>edit({background:e.target.value || undefined})}>
-              <option value="">None</option>{vault.media.filter(f=>f.mime.startsWith('image/')).map(f=><option key={f.id}>Media/{f.name}</option>)}</select></label>}
+            {card.type==='group' && vault && <label>Background image<select value={resolvedFile(vault.media,card.background)} onChange={e=>edit({background:e.target.value || undefined})}>
+              <option value="">None</option>{vault.media.filter(f=>f.mime.startsWith('image/')).map(f=><option key={f.id}>{mediaPath(f)}</option>)}</select></label>}
             {card.type === 'group' && <label>Group label<input maxLength={500} value={card.label ?? ''} onChange={e => edit({ label: e.target.value })} /></label>}
             {card.type === 'link' && <label>Link URL<input type="url" maxLength={2048} value={card.url ?? ''} onChange={e => edit({ url: e.target.value })} /></label>}
             {card.type==='file' && vault && <label>Heading, block or page<input value={card.subpath ?? ''} maxLength={240}
               placeholder="#Heading, #^block, #page=2" onChange={e=>edit({subpath:e.target.value || undefined})} /></label>}
-            {card.type === 'file' && (vault ? <label>Card file<select value={card.file ?? ''} onChange={e => edit({ file: e.target.value,subpath:undefined })}>
-              {!paths.includes(card.file ?? '') && <option value={card.file ?? ''}>Missing: {card.file}</option>}
+            {card.type === 'file' && (vault ? <label>Card file<select value={resolvedFile(vault.media,card.file)} onChange={e => edit({ file: e.target.value,subpath:undefined })}>
+              {!paths.includes(resolvedFile(vault.media,card.file)) && <option value={card.file ?? ''}>Missing: {card.file}</option>}
               {paths.map(path => <option key={path}>{path}</option>)}
             </select></label> : <small>Linked file contents are private to the owner.</small>)}
             <details><summary>Position &amp; size</summary><div className="geometry">{(['x','y','width','height'] as const).map(key => <label key={key}>{key}

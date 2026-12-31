@@ -10,10 +10,105 @@ import { renderMarkdown } from './markdown.js';
 import { Lexer } from './vendor/marked.js';
 import { readerTags } from './reader-tags.js';
 import { tagUrl } from './library.js';
+import {openReader} from './author-reader.js';
+import {mountMap} from './floating-map.js';
+import {mediaPath} from './vault-paths.js';
+import {setOrder,comparePaths} from './discovery.js';
+const mapState={};
+let mapOptions;
+export function noteMap(state,note,targets,goTo) {
+  if(!mapOptions||!note||note.unlisted)return;
+  const items=state.notes.filter(n=>!n.unlisted).map(n=>({id:n.id,title:n.title,path:n.path,targets:[...targets(n)]}));
+  const boards=state.boards.filter(b=>!b.unlisted&&b.nodes.some(n=>n.type==='file'&&n.file===note.path)).map(b=>b.title);
+  return mountMap(document.body,items,note.id,id=>goTo('#notes/'+encodeURIComponent(id)),mapState,{...mapOptions,boards});
+}
 
 const filename = path => path.split('/').at(-1);
 const issues = [];
 const siteAssets = new Set();
+
+// Read the complete listed tree before applying a temporary search or collapsed folders.
+export function notePager(grid) {
+  const links = [...grid.querySelectorAll('.library-pane .reader-tree a.library-note')];
+  const index = links.findIndex(a => a.getAttribute('aria-current') === 'page');
+  if (index < 0 || links.length < 2) return;
+  const nav = document.createElement('nav');
+  nav.className = 'note-pager';
+  nav.setAttribute('aria-label','Note navigation');
+  const position=document.createElement('small'), progress=document.createElement('progress');
+  progress.setAttribute('aria-label','Position in note explorer');
+  progress.max=links.length;
+  progress.value=index+1;
+  position.append(`Note ${index+1} of ${links.length}`,progress);
+  nav.append(position);
+  for (const [source,rel,label] of [[links[index-1],'prev','Previous'], [links[index+1],'next','Next']]) {
+    if (!source) continue;
+    const link = document.createElement('a');
+    link.className = link.rel = rel;
+    link.href = source.getAttribute('href');
+    const caption = document.createElement('span'), title = document.createElement('strong');
+    caption.textContent = label;
+    title.textContent = source.querySelector('span').textContent;
+    link.append(caption,title);
+    nav.append(link);
+  }
+  grid.querySelector('.reader').append(nav);
+}
+
+let feed,collection;
+function readerButton(cls) {
+  const button=document.createElement('button');
+  button.type='button';button.className=cls;
+  button.textContent='Author’s RSS Reader';
+  button.onclick=()=>openReader(button,collection,feed,privateView);
+  return button;
+}
+export function homeFeeds(main) {
+  const stack=main.querySelector('.site-stack');
+  if(!stack || !(collection||feed)) return;
+  const section=document.createElement('section');
+  section.className='panel home-feeds';
+  if(collection) section.append(readerButton('btn'));
+  if(feed) {
+    const subscribe=document.createElement('a');
+    subscribe.className='btn';subscribe.textContent='Subscribe to this site via RSS';
+    if(privateView) subscribe.setAttribute('aria-disabled','true');
+    else {subscribe.href=feed;subscribe.target='_blank';subscribe.rel='noreferrer';}
+    section.append(subscribe);
+  }
+  stack.append(section);
+}
+export function subscribe(rail) {
+  if(collection) rail.querySelector('nav').append(readerButton('nav-link'));
+  if (!feed) return;
+  const row = document.createElement('div');
+  row.className='rss-subscribe';
+  row.innerHTML=`<a class="nav-link" target="_blank" rel="noopener noreferrer" type="application/rss+xml">
+    <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="2" aria-hidden="true">
+    <circle cx="5" cy="19" r="1.5" fill="currentColor"/><path d="M4 11a9 9 0 0 1 9 9M4 4a16 16 0 0 1 16 16"/></svg>
+    <span>Subscribe via RSS</span></a>`;
+  const link=row.querySelector('a');
+  if (privateView) {
+    link.setAttribute('aria-disabled','true');
+    link.title='Feed available after publication';
+  } else {
+    link.href=feed;
+    const copy=document.createElement('button');
+    copy.className='bare';
+    copy.textContent='Copy';
+    copy.setAttribute('aria-label','Copy RSS feed URL');
+    copy.onclick=async ()=>{
+      try {
+        await navigator.clipboard.writeText(link.href);
+        copy.textContent='Copied';
+        setTimeout(()=>{copy.textContent='Copy';},2200);
+      }
+      catch { window.prompt('Copy RSS feed URL',link.href); }
+    };
+    row.append(copy);
+  }
+  rail.querySelector('nav').append(row);
+}
 
 function noteFromSnapshot({ id, path, text, properties = {}, unlisted = false }) {
   const title = properties.title || Lexer.lex(text).find(token => token.type === 'heading' && token.depth === 1)?.text
@@ -33,19 +128,17 @@ function directory(state,design) {
   function children(path,depth=0,foldersOnly=false) {
     const branch=folders.get(path);
     if(!branch || depth>=30) return [];
-    return [
-      ...branch.folders.filter(visible).map(folder=>({
-        ...page(aliases.get(folder)?.label || filename(folder),'folder',fileHref(folder)),
-        ...(depth<29 && {children:children(folder,depth+1)}),
-      })),
-      ...(foldersOnly?[]:branch.files.filter(visible).map(file=>{
+    return [...branch.folders,...(foldersOnly?[]:branch.files)].filter(visible).sort(comparePaths).map(file=>{
+        if(folders.has(file))return {
+          ...page(aliases.get(file)?.label || filename(file),'folder',fileHref(file)),
+          ...(depth<29 && {children:children(file,depth+1)}),
+        };
         const {kind,item}=files.get(file);
         const label=aliases.get(file)?.label;
         if(kind==='note') return page(label || item.title,'file',noteUrl(item));
         if(kind==='canvas') return page(label || item.title,'board',`#canvas/${encodeURIComponent(item.id)}`);
         return page(label || filename(file),'file',fileHref(file));
-      })),
-    ];
+      });
   }
   return children;
 }
@@ -98,8 +191,8 @@ function siteConfig({ title, theme, design = {}, media = [] }, state) {
       } else if(entry.kind==='media') {
         const file=media.find(f=>f.id===target && !f.unlisted);
         if(file) {
-          siteAssets.add(`Media/${file.name}`);
-          link=page(label,'file',fileHref(`Media/${file.name}`));
+          siteAssets.add(mediaPath(file));
+          link=page(label,'file',fileHref(mediaPath(file)));
         }
       } else {
         const note=state.notes.find(item=>item.id===entry.note);
@@ -132,12 +225,19 @@ function siteConfig({ title, theme, design = {}, media = [] }, state) {
     else if(kind==='pdf') {
       const file=media.find(f=>f.id===target && !f.unlisted && f.mime==='application/pdf');
       if(file) {
-        siteAssets.add(`Media/${file.name}`);
-        blocks.set(key,{kind,label,path:`Media/${file.name}`});
+        siteAssets.add(mediaPath(file));
+        blocks.set(key,{kind,label,path:mediaPath(file)});
       }
     }
   }
   allowed.push(...blocks.keys());
+  if(!design.sections && design.folders!==false && design.menuMode!=='manual'){
+    const items=children('',29,true).slice(0,6);
+    if(items.length){
+      blocks.set('folderOverview',{kind:'folders',label:'Browse folders',items});
+      sections.splice(1,0,'folderOverview');
+    }
+  }
   const visibleSections=design.sections?.filter(kind=>allowed.includes(kind)) ?? sections;
   const colors = forest ? { bg: '#0a1b19', rail: '#102722', surface: '#18312b', text: '#e7fff3', accent: '#78e0b7' } : {};
   Object.assign(colors, design.palette);
@@ -199,7 +299,13 @@ export async function loadSnapshot() {
   });
   if (!response.ok) fail(privateView ? 'Sign in and rebuild this preview in Site Studio.' : 'This site is not published.');
   const site = await response.json();
+  setOrder(site);
   document.documentElement.lang=site.design?.language || 'en';
+  collection=site.authorReader;
+  if(site.design?.floatingMap && site.design.graph!==false) mapOptions={
+    left:site.design.mapLeft,depth:site.design.mapDepth,expanded:site.design.mapExpanded,
+  };
+  if (site.design?.rss && /^\/s\/[a-z0-9-]+\/rss\.xml$/.test(site.rssPath)) feed=site.rssPath;
   if(privateView || site.design?.discovery==='noindex') {
     const robots=document.createElement('meta');
     robots.name='robots';
@@ -208,12 +314,12 @@ export async function loadSnapshot() {
   }
   const state = {
     version: 1, notes: site.notes.map(noteFromSnapshot), assets: (site.media ?? []).map(asset),
-    boards: [], bases: [], graphRelations: [],
+    boards: [], bases: [], graphRelations: [],recentNotes:site.recentNotes,
   };
   const guides = {};
   const evidencePaths=new Map();
   for(const n of state.notes) if(!n.unlisted) evidencePaths.set(n.id,n.path);
-  for(const m of site.media ?? []) if(!m.unlisted) evidencePaths.set(m.id,`Media/${m.name}`);
+  for(const m of site.media ?? []) if(!m.unlisted) evidencePaths.set(m.id,mediaPath(m));
   for(const r of site.resources ?? []) if(!r.unlisted && /\.base$/i.test(r.path)) evidencePaths.set(r.path,r.path);
   for (const { path, text, unlisted=false } of site.resources ?? []) {
     if (/\.base$/i.test(path)) {
@@ -252,6 +358,7 @@ export async function loadSnapshot() {
       };
     }) };
   }
+  state.boards.sort((a,b)=>comparePaths(a.path,b.path));
   publishWalkthroughs(state, guides, message => issues.push(message));
   publishGraphRelations(state, message => issues.push(message));
   return { defaults: siteConfig(site, listed(state)), allContent: state };

@@ -12,6 +12,10 @@ import { design, pruneEvidence, publicProperties, publicResources, publicSteps, 
 import { ownerCanvas, resourceChanges, type CanvasFields } from './canvas.js';
 import { presetRouter } from './studioPresets.js';
 import { readerTags } from '../../reader-tags.mjs';
+import { authorReader, publicChoices } from './authorReader.js';
+import { mediaPath,pathsConflict,treeIndex } from '../../vault-paths.mjs';
+import { organization,organize } from './organize.js';
+import { CanvasReferenceError } from './publication.js';
 
 const title = z.string().trim().min(1).max(80);
 const path = z.string().trim().min(1).max(240).refine((value) =>
@@ -24,6 +28,7 @@ export const siteSlug = z.string().min(3).max(48).regex(/^[a-z0-9]+(?:-[a-z0-9]+
 const rulePath = z.string().min(1).max(240).normalize().refine(value=>value==='/' ||
   (!/[\\\x00-\x1f]/.test(value) && value.split('/').every(part=>part && !/^[._]/.test(part) && part!=='__MACOSX')));
 const settings = z.strictObject({
+  authorReader:authorReader.optional(),
   slug: siteSlug.optional(),
   title, theme: z.enum(['midnight', 'paper', 'forest', 'system', 'dusk', 'daylight', 'noir-dark', 'noir-light', 'synthwave', 'contrast']),
   included: z.array(z.uuid()).max(300), design: design.optional(),
@@ -46,6 +51,9 @@ const library = z.strictObject({
   ])).max(40).refine(list => new Set(list.map(item => item.name.toLowerCase())).size === list.length),
 });
 const mutation = z.discriminatedUnion('action', [
+  z.strictObject({revision,action:z.literal('organize'),command:organization}),
+  z.strictObject({ revision, action:z.literal('import'), notes:z.array(file).max(300), resources,
+    replace:z.array(z.string().max(240)).max(350), shared:z.array(z.string().max(240)).max(50) }),
   z.strictObject({ revision, action: z.literal('resources'), resources }),
   z.strictObject({ revision, action: z.literal('rename'), name: title }),
   z.strictObject({ revision, action: z.literal('reviewDeployment'), deployment: revision }),
@@ -64,9 +72,13 @@ type Note = z.infer<typeof file> & { id: string };
 type SavedNote = Note & { savedAt: Date; revision: number };
 type Settings = z.infer<typeof settings>;
 export interface Site {
+  order?:string[];
+  recentNotes?:string[];
+  authorReader?:Settings['authorReader'];
   title: string;
   theme: Settings['theme'];
-  notes: (Note & {unlisted?:boolean})[];
+  notes: (Note & {unlisted?:boolean;properties?:ReturnType<typeof publicProperties>})[];
+  rssPath?:string;
   media: (Media & {unlisted?:boolean})[];
   resources?: (Resource & {unlisted?:boolean})[];
   design?: Settings['design'];
@@ -74,6 +86,8 @@ export interface Site {
 
 // A bounded text vault and its live snapshot fit in one atomic MongoDB document.
 export interface Vault extends CanvasFields {
+  folders?:string[];
+  order?:string[];
   workspaceId: ObjectId;
   name: string;
   nameKey: string;
@@ -91,22 +105,81 @@ export interface Vault extends CanvasFields {
   previewed: boolean;
   draftPreviewRevision?: number;
   publicSlug?: string;
+  listedSince?: Record<string, Date>;
   previewDeployment?: number | null;
   live: Site | null;
   publishedAt: Date | null;
 }
 
 // Newest first. Bound recovery data separately from active notes and the published snapshot.
-function remember(vault: Vault, note: Note) {
-  const saved = { ...note, revision: vault.revision, savedAt: vault.updatedAt };
-  const entries = [saved, ...(vault.history ?? [])];
+function remember(vault: Vault, ...notes: Note[]) {
+  const saved = notes.map(note=>({ ...note, revision: vault.revision, savedAt: vault.updatedAt }));
+  const entries = [...saved, ...(vault.history ?? [])];
   let remaining = 4 * 1024 * 1024;
-  let versions = 0;
+  const versions = new Map<string,number>();
   return entries.filter((entry, i) => {
-    if (i >= 500 || (entry.id === note.id && ++versions > 20)) return false;
+    const count=(versions.get(entry.id) ?? 0)+1;
+    versions.set(entry.id,count);
+    if (i >= 500 || count > 20) return false;
     remaining -= Buffer.byteLength(JSON.stringify(entry)) + 1;
     return remaining >= 0;
   });
+}
+
+function sharedPaths(vault:Vault) {
+  return new Set([...(vault.canvasEditors??[]).map(e=>e.path),
+    ...(vault.canvasDevices??[]).filter(d=>d.expires>new Date()).map(d=>d.path)]);
+}
+
+// Import is a patch over existing paths. Never interpret an omitted file as a deletion.
+function mergeImport(vault: Vault, change: Extract<z.infer<typeof mutation>,{action:'import'}>, now: Date) {
+  const key=(path:string)=>path.normalize().toLowerCase();
+  const notes=new Map(vault.notes.map(n=>[key(n.path),n]));
+  const files=new Map((vault.resources ?? []).map(f=>[key(f.path),f]));
+  const seen=new Set<string>(), replace=new Set(change.replace), shared=new Set(change.shared);
+  const editedAt={...vault.editedAt};
+  const previous:Note[]=[];
+  const accessible=sharedPaths(vault);
+  let changed=0;
+  for(const item of [...change.notes,...change.resources]) {
+    const name=key(item.path);
+    if(isPrivate(item.path) || seen.has(name)) return 'Choose unique, non-private file paths.';
+    seen.add(name);
+    const old=notes.get(name) ?? files.get(name);
+    if(old?.text===item.text) continue;
+    if(old && !replace.has(old.path)) return `Review replacement of ${old.path}.`;
+    const path=old?.path ?? item.path;
+    if(accessible.has(path) && !shared.has(path)) return `Confirm replacement of shared board ${path}.`;
+    if(/\.(md|markdown)$/i.test(path)) {
+      const prior=notes.get(name);
+      if(prior) previous.push(prior);
+      const id=prior?.id ?? randomUUID();
+      notes.set(name,{id,path,text:item.text});
+      editedAt[id]=now;
+    } else files.set(name,{path,text:item.text});
+    changed++;
+  }
+  if(!changed) return 'No changed files to import.';
+  const combined=[...notes.values()];
+  const problem=validateNotes(combined);
+  if(problem) return problem;
+  const validated=resources.safeParse([...files.values()]);
+  if(!validated.success) return 'The merged vault exceeds 50 Canvas/Base files, 256 KiB each or 512 KiB combined.';
+  for(const name of [...notes.keys(),...files.keys()]) {
+    const parts=name.split('/');
+    while(parts.length>1) {
+      parts.pop();
+      const parent=parts.join('/');
+      if(notes.has(parent)||files.has(parent)) return 'A file and folder cannot share a path.';
+    }
+  }
+  const fields=resourceChanges(vault,validated.data);
+  if(!fields) return 'File trash is full. Restore or remove files first.';
+  // A stale Studio draft may contain a path that did not exist before import.
+  const existing=new Set(vault.resources?.map(f=>f.path));
+  fields.settings.resourcePaths=fields.settings.resourcePaths.filter(p=>existing.has(p));
+  if(fields.settings.unlistedResources) fields.settings.unlistedResources=fields.settings.unlistedResources.filter(p=>existing.has(p));
+  return {...fields, notes:combined, editedAt, history:remember(vault,...previous)};
 }
 
 function trashList(items: SavedNote[] = []) {
@@ -150,7 +223,7 @@ function publicNote(note: Note, metadata: boolean, approved: Set<string>) {
     ...(metadata && data && { properties: publicProperties(data, approved) }) };
 }
 
-function snapshot(vault: Vault): Site {
+export function snapshot(vault: Vault): Site {
   const { title, theme, included } = vault.settings;
   const selected = new Set(included);
   const notes = vault.notes.filter((note) => selected.has(note.id));
@@ -166,12 +239,12 @@ function snapshot(vault: Vault): Site {
   if ([...hiddenFiles].some(path=>!resourcePaths.includes(path)) || [...hiddenMedia].some(id=>!ids.includes(id)))
     throw Error('Unlisted files must be selected');
   const design=vault.settings.design && {...vault.settings.design};
-  const approved = new Set([...notes.map((note) => note.path), ...media.map((file) => `Media/${file.name}`), ...resourcePaths]);
+  const approved = new Set([...notes.map((note) => note.path), ...media.map(mediaPath), ...resourcePaths]);
   const publishedNotes=notes.map(note=>({
     ...publicNote(note,!!design?.metadata,approved),...(unlisted.has(note.id) && {unlisted:true}),
   }));
   if (design) {
-    if (design.discovery==='sitemap' && !vault.settings.slug && !vault.publicSlug) throw Error('A sitemap needs a site address');
+    if ((design.discovery==='sitemap' || design.rss) && !vault.settings.slug && !vault.publicSlug) throw Error('A feed or sitemap needs a site address');
     if (design.boards) {
       design.boards=design.boards.filter(b=>resourcePaths.includes(b.path));
       if(!design.boards.length) delete design.boards;
@@ -194,7 +267,7 @@ function snapshot(vault: Vault): Site {
     if (!design.menuMode || design.menuMode==='automatic') delete design.shortcuts;
     const listedPaths=[
       ...notes.filter(n=>!unlisted.has(n.id)).map(n=>n.path),
-      ...media.filter(m=>!hiddenMedia.has(m.id)).map(m=>`Media/${m.name}`),
+      ...media.filter(m=>!hiddenMedia.has(m.id)).map(mediaPath),
       ...resourcePaths.filter(p=>!hiddenFiles.has(p)),
     ];
     const tags=new Set((design.homeBlocks || design.shortcuts)?publishedNotes.filter(n=>!n.unlisted)
@@ -243,7 +316,7 @@ function snapshot(vault: Vault): Site {
   if (design?.featuredCanvas && (hiddenFiles.has(design.featuredCanvas) || !resourcePaths.includes(design.featuredCanvas))) throw Error('Unlisted featured Canvas');
   const lessonPaths=new Set(design?.walkthrough && design.lessons?resourcePaths:[]);
   for(const board of design?.boards ?? []) if(board.guide!=='inherit') lessonPaths.delete(board.path);
-  const extra = publicResources(vault.resources ?? [], resourcePaths, approved, lessonPaths);
+  const extra = publicResources(vault.resources ?? [], resourcePaths, approved, lessonPaths,media);
   if(design?.boards?.some(b=>b.steps)) {
     const sources=new Map<string,boolean>();
     for(const n of notes) if(!unlisted.has(n.id)) sources.set(n.id,false);
@@ -256,7 +329,17 @@ function snapshot(vault: Vault): Site {
       return {...details,steps:publicSteps(steps,resource,sources)};
     });
   }
-  return { title, theme, notes:publishedNotes,media:media.map(file=>hiddenMedia.has(file.id)?{...file,unlisted:true}:file),
+  const listedNotes=notes.filter(n=>!unlisted.has(n.id));
+  const order=vault.order && treeIndex([...listedNotes.map(n=>n.path),
+    ...media.filter(m=>!hiddenMedia.has(m.id)).map(mediaPath),...resourcePaths.filter(p=>!hiddenFiles.has(p))],[],vault.order).flat;
+  // Newly listed notes share the next publication date. Keep private edit
+  // timestamps out of the snapshot and preserve Explorer order for navigation.
+  const since=(id:string)=>vault.listedSince?.[id]?.getTime()??Number.MAX_SAFE_INTEGER;
+  const recentNotes=listedNotes.map(n=>n.id).sort((a,b)=>since(b)-since(a)).slice(0,6);
+  const reordered=recentNotes.some((id,i)=>listedNotes[i].id!==id);
+  return { title, theme, ...(order&&{order}),...(reordered&&{recentNotes}),notes:publishedNotes,media:media.map(file=>hiddenMedia.has(file.id)?{...file,unlisted:true}:file),
+    ...(vault.settings.authorReader?.sources.length && {authorReader:vault.settings.authorReader}),
+    ...(design?.rss && {rssPath:`/s/${vault.publicSlug ?? vault.settings.slug}/rss.xml`}),
     ...(design && { design }), ...(extra.length && { resources: extra.map(file=>hiddenFiles.has(file.path)?{...file,unlisted:true}:file) }) };
 }
 
@@ -329,6 +412,8 @@ export function vaultRouter(collections: Awaited<ReturnType<typeof openCollectio
     const notes = input.data.notes.map((item) => ({ ...item, id: randomUUID() }));
     const problem = validateNotes(notes);
     if (problem) return response.status(400).json({ error: problem });
+    if(pathsConflict([...notes,...input.data.resources??[]].map(f=>f.path)))
+      return response.status(400).json({error:'A file and folder cannot share a path.'});
     try {
       const updatedAt = new Date();
       const { insertedId } = await vaults.insertOne({
@@ -373,9 +458,11 @@ export function vaultRouter(collections: Awaited<ReturnType<typeof openCollectio
 
   router.use('/:id', async (request, response, next) => {
     const _id = objectId(request.params.id);
-    const projection = request.method === 'GET' && !request.path.startsWith('/history/') ? { live: 0, history: 0 } : { live: 0 };
+    const overview=request.method==='GET'&&request.path==='/';
+    const projection = overview ? {history:0,'live.notes.text':0,'live.resources.text':0,'fileHistory.text':0} :
+      request.method === 'GET' && !request.path.startsWith('/history/') ? { live: 0, history: 0 } : { live: 0 };
     const vault = _id && await vaults.findOne({ _id, workspaceId: response.locals.workspaceId }, {
-      projection: { ...projection, ...(request.method !== 'PATCH' && { fileHistory: 0, fileTrash: 0, canvasEditors: 0 }) },
+      projection: { ...projection, ...(request.method !== 'PATCH' && { ...(!overview&&{fileHistory:0}), fileTrash: 0 }) },
     });
     if (!vault) return response.status(404).json({ error: 'Vault not found.' });
     response.locals.vault = vault;
@@ -387,8 +474,20 @@ export function vaultRouter(collections: Awaited<ReturnType<typeof openCollectio
       ...summary(vault), notes: vault.notes, favoriteIds: vault.favoriteIds ?? [], settings: vault.settings, trash: trashList(vault.trash),
       ...(!vault.previewDeployment && (vault.previewed || vault.draftPreviewRevision===vault.revision) && {draftAvailable:true}),
       media: (vault.media ?? []).map(describe), storage: mediaUsage(storage), resources: vault.resources ?? [],
+      sharedPaths:[...sharedPaths(vault)],
+      folders:vault.folders??[],order:vault.order??[],
+      changedPaths:vault.publishedAt?[...new Set([
+        ...vault.notes.filter(n=>vault.editedAt?.[n.id]&&vault.editedAt[n.id]>vault.publishedAt!).map(n=>n.path),
+        ...(vault.fileHistory??[]).filter(h=>h.at>vault.publishedAt!).map(h=>h.path),
+      ])]:[],
+      livePaths:vault.live?[...vault.live.notes.map(n=>n.path),...(vault.live.media??[]).map(mediaPath),...(vault.live.resources??[]).map(f=>f.path)]:[],
       library: vault.library ?? { version: 0, entries: [] },
     });
+  });
+  router.get('/:id/feed-choices', async (_request,response)=>{
+    const inbox=await collections.rssInboxes.findOne({_id:response.locals.workspaceId});
+    const sources=publicChoices(inbox);
+    response.json({sources,excluded:(inbox?.feeds.length??0)-sources.length});
   });
   router.get('/:id/deployments', async (_request, response) => {
     const vault: WithId<Vault> = response.locals.vault;
@@ -416,19 +515,44 @@ export function vaultRouter(collections: Awaited<ReturnType<typeof openCollectio
     return response.json({ entries: (vault.history ?? []).filter((entry) => entry.id === id) });
   });
 
-  router.patch('/:id', express.json({ limit: '2mb' }), async (request, response) => {
+  router.patch('/:id', express.json({ limit: '3mb' }), async (request, response) => {
     const vault: WithId<Vault> = response.locals.vault;
     const parsed = mutation.safeParse(request.body);
     if (!parsed.success) return response.status(400).json({ error: 'Check the note path, size (256K characters), or Studio settings.' });
     const change = parsed.data;
     const conflict = () => response.status(409).json({ error: 'This vault changed elsewhere. Export your edits before reloading.' });
     if (change.revision !== vault.revision) return conflict();
+    if((change.action==='preview'||change.action==='saveStudio') && change.settings.authorReader) {
+      // Existing snapshots stay frozen across inbox refreshes. Only newly
+      // selected versions need to match the workspace's current projection.
+      const saved=new Set(vault.settings.authorReader?.sources.map(s=>JSON.stringify(s)));
+      const incoming=change.settings.authorReader.sources.filter(s=>!saved.has(JSON.stringify(s)));
+      if(incoming.length) {
+        const choices=publicChoices(await collections.rssInboxes.findOne({_id:vault.workspaceId}));
+        const available=new Set(choices.map(s=>JSON.stringify(s)));
+        if(incoming.some(s=>!available.has(JSON.stringify(s)))) return response.status(409).json({
+          error:'Feed choices changed. Reload sources in RSS & Feeds and review the latest articles.',
+        });
+      }
+    }
 
     const update: Partial<Vault> = { updatedAt: new Date(), previewed: false, previewDeployment: null };
     let preview: Site | undefined;
     let noteId: string | undefined;
     let restored: Note | undefined;
-    if (change.action === 'reviewDeployment') {
+    if(change.action==='organize') {
+      const result=organize(vault,change.command,update.updatedAt!);
+      if(typeof result==='string')return response.status(400).json({error:result});
+      const problem=validateNotes(result.update.notes);
+      if(problem)return response.status(400).json({error:problem});
+      if(!settings.safeParse(result.update.settings).success)
+        return response.status(400).json({error:'Review conflicting folder rules or navigation labels before moving.'});
+      Object.assign(update,result.update,{history:remember(vault,...result.previous)});
+    } else if (change.action === 'import') {
+      const merged=mergeImport(vault,change,update.updatedAt!);
+      if(typeof merged==='string') return response.status(400).json({error:merged});
+      Object.assign(update,merged);
+    } else if (change.action === 'reviewDeployment') {
       preview = await deployment(vault, change.deployment);
       if (!preview) return response.status(409).json({ error: 'This deployment has expired or a referenced attachment was deleted.' });
       update.previewDeployment = change.deployment;
@@ -474,7 +598,8 @@ export function vaultRouter(collections: Awaited<ReturnType<typeof openCollectio
       try {
         site = change.action === 'publish' && vault.previewDeployment
           ? await deployment(vault, vault.previewDeployment) : snapshot(vault);
-      } catch {
+      } catch(cause) {
+        if(cause instanceof CanvasReferenceError)return response.status(400).json({error:`Include every file referenced by a Canvas. ${cause.message}`});
         return response.status(400).json({ error: 'Check private paths, draft: true, publish: false, YAML, Canvas cards and Base views. Include every file referenced by a Canvas and any homepage note. Lessons need paired questions and answers, 1–60 steps and unique, non-nested branch destinations after step one. Review custom step order after changing cards.' });
       }
       if (!site) return response.status(409).json({ error: 'This deployment is no longer available.' });
@@ -487,11 +612,15 @@ export function vaultRouter(collections: Awaited<ReturnType<typeof openCollectio
         if (slug && !vault.previewDeployment) update.publicSlug=slug;
         if (!vault.previewDeployment) update.draftPreviewRevision=change.revision+1;
         update.live = site;
+        // Keep dates stable through edits, including when restoring an older snapshot.
+        update.listedSince = Object.fromEntries(site.notes.filter(n=>!n.unlisted)
+          .map(n=>[n.id,vault.listedSince?.[n.id] ?? update.updatedAt!]));
         update.publishedAt = update.updatedAt;
       }
     } else if (change.action === 'unpublish') {
       await archive(vault).catch(() => console.error('Deployment history unavailable during unpublish.'));
       update.live = null;
+      update.listedSince = {};
       update.publishedAt = null;
     } else {
       if (change.action === 'create') {
@@ -546,6 +675,10 @@ export function vaultRouter(collections: Awaited<ReturnType<typeof openCollectio
       update.editedAt = editedAt;
     }
 
+    if((update.notes||update.resources) && pathsConflict([
+      ...(update.notes??vault.notes).map(f=>f.path),...(update.resources??vault.resources??[]).map(f=>f.path),
+      ...(update.media??vault.media??[]).map(mediaPath)],update.folders??vault.folders))
+      return response.status(400).json({error:'A file and folder cannot share a path.'});
     const result = await vaults.updateOne(
       { _id: vault._id, workspaceId: vault.workspaceId, revision: change.revision },
       { $set: update, $inc: { revision: 1 },
@@ -558,6 +691,11 @@ export function vaultRouter(collections: Awaited<ReturnType<typeof openCollectio
     if (!result.matchedCount) return conflict();
     return response.json({
       revision: change.revision + 1, noteId, preview, publishedAt: update.publishedAt, publicSlug:update.publicSlug,
+      ...(change.action==='import' && {notes:update.notes,resources:update.resources,settings:update.settings}),
+      ...(change.action==='organize'&&{notes:update.notes,resources:update.resources,settings:update.settings,
+        media:update.media?.map(describe),folders:update.folders,order:update.order}),
+      ...(update.live!==undefined && {livePaths:update.live?[...update.live.notes.map(n=>n.path),
+        ...(update.live.media??[]).map(mediaPath),...(update.live.resources??[]).map(f=>f.path)]:[]}),
       trash: update.trash && trashList(update.trash), restored,
     });
   });

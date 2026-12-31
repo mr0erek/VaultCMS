@@ -149,6 +149,11 @@
 .board-card .react-flow__handle { background: var(--accent); border: 2px solid var(--surface); width: 12px; height: 12px; opacity: .55; }
 .board-card:hover .react-flow__handle, .selected .react-flow__handle { opacity: 1; }
 .board-card .react-flow__resize-control.handle { width: 9px; height: 9px; }
+.board-surface .react-flow__edge:hover .react-flow__edge-path {stroke-width:3}
+.board-surface .react-flow__edge.selected .react-flow__edge-path {filter:drop-shadow(0 0 3px var(--accent))}
+@media (prefers-reduced-motion:reduce) {
+  .board-surface .react-flow__edge.animated path {animation:none;stroke-dasharray:none}
+}
 .card-controls { width: clamp(17rem,22vw,20rem); min-height: 0; overflow: auto; scrollbar-width: thin; overscroll-behavior: contain; padding: 0 1rem 1rem; background: var(--surface); border-left: 1px solid var(--line); font-size: .9rem; overflow-wrap: anywhere; }
 .card-controls .panel-heading { position: sticky; top: 0; z-index: 2; background: var(--surface); border-bottom: 1px solid var(--line); padding: .62rem 0; font-size: .98rem; }
 .card-controls label, .card-controls summary { font-size: .83rem; }

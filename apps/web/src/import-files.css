@@ -1,0 +1,15 @@
+.import-files {display:grid;grid-template-columns:minmax(0,1fr);gap:.85rem;overflow-wrap:anywhere}
+.import-drop {display:grid;justify-items:center;text-align:center;gap:.5rem;border:1px dashed var(--accent);border-radius:1rem;background:var(--base);padding:1rem}
+.import-drop .actions {justify-content:center}
+.import-drop label {position:relative;cursor:pointer}
+.import-drop label:focus-within {outline:2px solid var(--accent)}
+.import-list {max-height:38dvh;overflow:auto}
+.import-list section {padding:.75rem .5rem;border-top:1px solid var(--line)}
+.import-list .row {margin:0;gap:.5rem}
+.import-list select {width:auto;padding:.4rem .6rem}
+.import-list summary {font-size:.84rem}
+.import-list details>div {display:grid;gap:.6rem;grid-template-columns:repeat(auto-fit,minmax(min(15rem,100%),1fr))}
+.import-list textarea {height:10rem;font: .83rem/1.5 monospace}
+.import-diff {max-height:12rem;overflow:auto;white-space:pre-wrap;font-size:.82rem;padding:.6rem;background:var(--base)}
+.import-diff ins,.import-diff del {display:block;background:color-mix(in srgb,var(--success) 15%,transparent);text-decoration:none}
+.import-diff del {background:#db40402b;text-decoration:line-through}

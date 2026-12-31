@@ -14,6 +14,9 @@ import { API_PATH } from '../dist/app.js';
 import { hashPassword } from '../dist/auth.js';
 import { readConfig } from '../dist/config.js';
 import { publicProperties, publicResources, publicSteps } from '../dist/publication.js';
+import { organize } from '../dist/organize.js';
+import { snapshot } from '../dist/vaults.js';
+import { parse as parseYaml } from 'yaml';
 import { bucketStore, configureStorage } from '../dist/storage.js';
 import { retryRemovals, trackObject } from '../dist/uploads.js';
 import { fixture, hasDatabase } from './fixture.mjs';
@@ -23,6 +26,158 @@ import { samsungArchive } from '../dist/samsungArchive.js';
 
 const exec = promisify(execFile);
 const databaseTest = { skip: hasDatabase ? false : 'Set TEST_MONGODB_URI to run integration tests' };
+
+test('home recency and directory order are independent and use only listed paths',()=>{
+  const notes=['First.md','Hidden.md','New.md','Private.md'].map(path=>({path,id:randomUUID(),text:''}));
+  const vault={notes,settings:{title:'Test',theme:'dusk',included:notes.slice(0,3).map(n=>n.id),unlisted:[notes[1].id]},
+    listedSince:{[notes[0].id]:new Date(0)},order:notes.map(n=>n.path)};
+  const site=snapshot(vault);
+  assert.deepEqual(site.order,['First.md','New.md']);
+  assert.deepEqual(site.recentNotes,[notes[2].id,notes[0].id]);
+  const media=[{name:'sample.png',path:'Artwork/sample.png',mime:'image/png',id:randomUUID(),size:85}];
+  const path='Demo.canvas';
+  const build=background=>publicResources([{path,text:JSON.stringify({nodes:[
+    {type:'group',id:'group',background,x:0,y:0,width:300,height:300}
+  ],edges:[]})}],[path],new Set(['Artwork/sample.png']),false,media);
+  assert.equal(JSON.parse(build('sample.png')[0].text).nodes[0].background,'Artwork/sample.png');
+  assert.throws(()=>build('Wrong/sample.png'),/Wrong\/sample.png/);
+});
+
+test('folder changes update supported Base filters and reject unsafe moves and shared rewrites',()=>{
+  const board={path:'Roadmap.canvas',text:JSON.stringify({nodes:[{type:'file',file:'Walks/A.md'}],edges:[]})};
+  const base={path:'Index.base',text:`# keep this comment
+filters:
+  and:
+    - file.folder == "Walks"
+views:
+  - type: list
+    name: Walks
+    filters: file.path == "Walks/A.md"`};
+  const vault={notes:[{id:randomUUID(),path:'Walks/A.md',text:'[[B]]'}],resources:[board,base],
+    settings:{included:[],resourcePaths:['Index.base'],design:{aliases:[{path:'Walks',label:'Travel',hidden:false}]}},
+    revision:1,canvasEditors:[{path:board.path}]};
+  const move={operation:'move',paths:['Walks'],name:'Journeys',destination:''};
+  assert.match(organize(vault,move,new Date()),/Disconnect sharing/);
+  for(const command of [{destination:'New',before:'missing'},{name:'../Private'},{destination:'walks/child'},{name:'Index.base'}])
+    assert.equal(typeof organize(vault,{...move,...command},new Date()),'string');
+  const {update}=organize({...vault,canvasEditors:[]},move,new Date());
+  assert.equal(update.settings.design.aliases[0].path,'Journeys');
+  assert.equal(JSON.parse(update.resources[0].text).nodes[0].file,'Journeys/A.md');
+  const source=update.resources[1].text,doc=parseYaml(source);
+  assert.match(source,/keep this comment/);
+  assert.equal(doc.filters.and[0],'file.folder == "Journeys"');
+  assert.equal(doc.views[0].filters,'file.path == "Journeys/A.md"');
+  assert.equal(doc.views[0].name,'Walks');
+  assert.equal(update.fileHistory.length,2);
+});
+
+test('Explorer moves preserve links, publication boundaries and Canvas history',databaseTest,async t=>{
+  const {origin,collections}=await fixture(t);
+  const headers={Origin:origin,'Content-Type':'application/json'};
+  const call=(path,method='GET',body)=>fetch(origin+API_PATH+path,{method,headers,body:JSON.stringify(body)});
+  const signup=await call('/auth/register','POST',{email:`${randomUUID()}@example.com`,password:randomUUID()});
+  headers.Cookie=signup.headers.get('set-cookie').split(';')[0];
+  const base=`/workspaces/${(await collections.workspaces.findOne({}))._id}/vaults`;
+  const card={id:'img',type:'file',file:'shot.png',x:0,y:0,width:230,height:160};
+  const text=JSON.stringify({nodes:[card],edges:[],plugin:'private-extension'});
+  const {id}=await (await call(base,'POST',{name:'Organize',notes:[
+    {path:'Read.md',text:'[[Git/Intro|Read]]\n![Example](Media/shot.png)\n`[[Git/Intro]]`'},
+    {path:'Git/Intro.md',text:'[Back](../Read.md)'},{path:'Secrets/Only.md',text:'private'},
+    {path:'Hidden/ByLink.md',text:'unlisted'}],resources:[{path:'Git/GIT.canvas',text}]})).json();
+  const path=`${base}/${id}`,site=`/sites/${id}`;
+  const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64');
+  const upload=await fetch(`${origin}${API_PATH}${path}/media?name=shot.png&revision=1`,{
+    method:'POST',headers:{...headers,'Content-Type':'application/octet-stream'},body:png});
+  assert.equal(upload.status,201);
+  const vault=await (await call(path)).json();
+  let revision=vault.revision;
+  const patch=async(body,status=200)=>{
+    const res=await call(path,'PATCH',{revision,...body});
+    const data=await res.json();
+    assert.equal(res.status,status,data.error);
+    if(res.ok)revision=data.revision;
+    return data;
+  };
+  const organize=(operation,paths,destination='',extra={},status)=>patch({
+    action:'organize',command:{operation,paths,destination,...extra}},status);
+  const settings={...vault.settings,included:[0,1,3].map(i=>vault.notes[i].id),unlisted:[vault.notes[3].id],
+    resourcePaths:['Git/GIT.canvas'],mediaIds:[],design:{featuredCanvas:'Git/GIT.canvas'}};
+  assert.match((await patch({action:'preview',settings},400)).error,/GIT.canvas.*shot.png/);
+  settings.mediaIds.push(vault.media[0].id);
+  const {preview}=await patch({action:'preview',settings});
+  assert.equal(JSON.parse(preview.resources[0].text).nodes[0].file,'Media/shot.png');
+  assert.doesNotMatch(JSON.stringify(preview),/private-extension/);
+  await patch({action:'publish'});
+  const ownerView=await (await call(path)).json();
+  assert.ok(ownerView.livePaths.includes('Git/GIT.canvas'));
+  assert.deepEqual(ownerView.changedPaths,[]);
+  await organize('move',['Git'],'Git',{},400);
+  await organize('folder',[],'',{name:'Read.md'},400);
+  await organize('move',['Git'],'',{name:'Docs'});
+  await organize('move',['Read.md'],'',{before:'Docs'});
+  const result=await organize('move',['Media/shot.png'],'Docs',{name:'diagram.png'});
+  assert.equal(result.notes[1].id,vault.notes[1].id);
+  assert.equal(result.notes[0].text,'[[Docs/Intro|Read]]\n![Example](Docs/diagram.png)\n`[[Git/Intro]]`');
+  assert.equal(result.media[0].id,vault.media[0].id);
+  assert.equal(result.settings.design.featuredCanvas,'Docs/GIT.canvas');
+  assert.equal(JSON.parse(result.resources[0].text).nodes[0].file,'Docs/diagram.png');
+  assert.equal(JSON.parse(result.resources[0].text).plugin,'private-extension');
+  assert.equal((await collections.vaults.findOne({})).fileHistory[0].path,'Docs/GIT.canvas');
+  assert.deepEqual(await (await call(site)).json(),preview);
+  assert.match((await call(`${site}/media/${vault.media[0].id}`)).headers.get('content-disposition'),/shot.png/);
+  await patch({action:'publish'},400);
+  const reviewed=await patch({action:'preview',settings:result.settings});
+  assert.deepEqual(reviewed.preview.order,['Read.md','Docs','Docs/GIT.canvas','Docs/Intro.md','Docs/diagram.png']);
+  await organize('folder',[],'',{name:'Empty'});
+  const copied=await organize('copy',['Read.md','Docs/GIT.canvas'],'Empty');
+  assert.equal(copied.notes.length,5);
+  assert.equal(copied.resources.length,2);
+  assert.deepEqual(copied.settings.resourcePaths,['Docs/GIT.canvas']);
+  const removed=await organize('trash',['Empty']);
+  assert.equal(removed.trash[0].path,'Empty/Read.md');
+  assert.equal(removed.resources.length,1);
+  await patch({action:'organize',revision:2,command:{operation:'trash',paths:['Docs'],destination:''}},409);
+});
+
+test('existing vault import is atomic, private, revision checked and preserves history and sharing',databaseTest,async t=>{
+  const {origin,collections}=await fixture(t);
+  const headers={Origin:origin,'Content-Type':'application/json'};
+  const call=(path,method='GET',body)=>fetch(origin+API_PATH+path,{method,headers,body:JSON.stringify(body)});
+  const signup=await call('/auth/register','POST',{email:`${randomUUID()}@example.com`,password:randomUUID()});
+  headers.Cookie=signup.headers.get('set-cookie').split(';')[0];
+  const base=`/workspaces/${(await collections.workspaces.findOne({}))._id}/vaults`;
+  const {id}=await (await call(base,'POST',{name:'Garden',notes:[{path:'Map.md',text:'Before'},{path:'Keep.md',text:'Keep'}],
+    resources:[{path:'Map.canvas',text:'{"nodes":[]}'},{path:'Keep.base',text:'views: []'}]})).json();
+  const path=`${base}/${id}`;
+  const vault=await (await call(path)).json(),note=vault.notes[0];
+  const patch=body=>call(path,'PATCH',body);
+  const settings={...vault.settings,included:[note.id]};
+  assert.equal((await patch({action:'preview',revision:1,settings})).status,200);
+  assert.equal((await patch({action:'publish',revision:2})).status,200);
+  assert.equal((await patch({action:'preview',revision:3,settings})).status,200);
+  await collections.vaults.updateOne({},{ $set:{canvasEditors:[{path:'Map.canvas',id:randomUUID()}],favoriteIds:[note.id]} });
+  const incoming={action:'import',revision:4,notes:[{path:'map.md',text:'After'},{path:'New.md',text:'New'}],
+    resources:[{path:'Map.canvas',text:'{"nodes":[],"custom":1}'}],replace:['Map.md','Map.canvas'],shared:['Map.canvas']};
+  for(const override of [{replace:[]},{shared:[]},{notes:[{path:'session-private.md',text:'private'}]},
+    {notes:[{path:'Keep.base/note.md',text:'conflict'}]},{notes:[{path:'_Site.md',text:'private'}]}])
+    assert.equal((await patch({...incoming,...override})).status,400);
+  assert.equal((await call(`${path}/preview/4`)).status,200);
+  assert.equal((await patch(incoming)).status,200);
+  assert.equal((await patch(incoming)).status,409);
+  assert.equal((await call(`${path}/preview/4`)).status,409);
+  assert.equal((await patch({action:'publish',revision:5})).status,400);
+  const next=await (await call(path)).json();
+  assert.deepEqual(next.notes[0],{...note,text:'After'});
+  assert.deepEqual(next.notes[1],vault.notes[1]);
+  assert.deepEqual(next.resources[1],vault.resources[1]);
+  assert.deepEqual(next.settings.included,[note.id]);
+  assert.deepEqual(next.favoriteIds,[note.id]);
+  assert.deepEqual(next.sharedPaths,['Map.canvas']);
+  const stored=await collections.vaults.findOne({});
+  assert.equal(stored.history[0].text,'Before');
+  assert.equal(stored.fileHistory[0].text,'{"nodes":[]}');
+  assert.deepEqual(stored.live.notes,[note]);
+});
 
 test('reader metadata and resources only include supported public fields', () => {
   const approved = new Set(['Map.canvas', 'Trail.md', 'Table.base']);
@@ -344,14 +499,22 @@ test('dedicated public hostname only serves published snapshots and reader asset
   const clean=await call('/s/guides');
   assert.equal(clean.headers['set-cookie'],undefined);
   assert.ok(clean.text.includes(`<link rel="canonical" href="${publicOrigin}/s/guides">`));
-  const map='/s/guides/sitemap.xml';
+  const map='/s/guides/sitemap.xml',feed='/s/guides/rss.xml';
+  assert.equal((await call(feed)).status,404);
+  assert.equal((await fetch(origin+feed,{redirect:'manual'})).headers.get('location'),publicOrigin+feed);
   assert.equal((await call(map)).status,404);
   assert.equal((await fetch(origin+map,{redirect:'manual'})).headers.get('location'),publicOrigin+map);
   const id=randomUUID(),hidden=randomUUID();
   await collections.vaults.updateOne({_id:insertedId},{$set:{
-    'live.design':{discovery:'sitemap',language:'hi'},
-    'live.notes':[{id,path:'Start.md'},{id:hidden,path:'Hidden.md',unlisted:true}],
+    'live.design':{discovery:'sitemap',language:'hi',rss:true},publishedAt:new Date(),
+    'live.notes':[{id,path:'Start.md',text:'# Start'},{id:hidden,path:'Hidden.md',unlisted:true}],
   }});
+  const rss=await call(feed);
+  assert.equal(rss.headers['set-cookie'],undefined);
+  assert.equal(rss.status,200);
+  assert.ok(rss.text.includes(`${publicOrigin}/s/guides/n/${id}`));
+  assert.doesNotMatch(rss.text,/private|Hidden/);
+  assert.ok((await call('/s/guides')).text.includes(`href="${publicOrigin}${feed}"`));
   const sitemap=await call(map);
   assert.equal(sitemap.status,200);
   assert.equal(sitemap.headers['set-cookie'],undefined);

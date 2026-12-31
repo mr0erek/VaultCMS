@@ -1,0 +1,44 @@
+.tools.explorer { padding:.85rem .65rem;gap:.55rem;min-height:0 }
+.explorer>.row,.explorer .vault-filter {display:flex;align-items:center;gap:.25rem;flex-wrap:wrap}
+.explorer>.row h2 {flex:1;margin:0 .25rem}
+.explorer .search input {min-width:0}
+.vault-filter select {font-size:.8rem;flex:1;min-width:5rem;width:auto;padding:.36rem .45rem}
+.vault-filter .plain,.tools.explorer .saved-tools {padding:.35rem;font-size:.8rem}
+.tools.explorer nav {gap:.1rem;min-height:9rem;scrollbar-width:thin;scrollbar-color:var(--edge) transparent}
+.tools.explorer .utilities {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.2rem}
+.tools.explorer .utilities button {padding:.44rem .24rem;gap:.4rem;font-size:.81rem;overflow-wrap:anywhere}
+.vault-row {display:flex;align-items:center;min-width:0;gap:.1rem;border-radius:.45rem}
+.vault-row:is(:hover,:focus-within,[data-chosen]) {background:var(--tint)}
+.explorer nav .vault-row button:first-of-type {min-width:0;flex:1;gap:.38rem;padding:.37rem .35rem}
+.vault-row[data-kind=Canvas] button:first-of-type svg {color:var(--accent)}
+.vault-row[data-kind=Base] button:first-of-type svg,.file-state[data-status=live] {color:var(--success)}
+.vault-row[data-kind=Media] button:first-of-type svg {color:var(--blue)}
+.file-state[data-status=draft] {color:var(--gold)}
+.vault-row button span {white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.vault-row img {width:1.15rem;height:1.15rem;object-fit:cover;border-radius:.22rem}
+.vault-row input {width:1rem;height:1rem;accent-color:var(--accent)}
+.explorer nav .vault-row .icon {width:1.55rem;padding:.2rem;flex:none;justify-content:center}
+.vault-row .file-state {display:flex;color:var(--muted)}
+.vault-row .file-state svg {width:.72rem;height:.72rem}
+.explorer nav .branch {margin-left:.45rem;padding-left:.25rem}
+.explorer .vault-row[data-over="before"] {outline:none;box-shadow:inset 0 2px var(--accent)}
+.explorer .vault-row[data-over="after"] {outline:none;box-shadow:inset 0 -2px var(--accent)}
+.file-actions {display:grid;gap:.8rem;grid-template-columns:minmax(0,1fr)}
+.file-actions-grid {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.4rem}
+.file-actions :is(label,select) {min-width:0;width:100%}
+.tools.explorer dialog h2 {overflow-wrap:anywhere}
+@media(max-width:850px){
+  body:has(.workspace .explorer) .vault-map:has(>button:not([hidden])) {display:none}
+  .workspace:not(.in-studio) .bar {padding:.45rem .7rem;gap:.4rem}
+  .workspace:not(.in-studio) .bar .actions {gap:.32rem}
+  .workspace:not(.in-studio) .bar button:not(.icon) {font-size:.82rem;padding:.54rem}
+  .workspace:not(.in-studio) .bar strong {max-width:43vw;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .tools.explorer .utilities {grid-template-columns:repeat(3,minmax(0,1fr))}
+  .tools.explorer .utilities button {flex-direction:column;justify-content:center;gap:.2rem}
+  .tools.explorer nav {flex:auto;max-height:45dvh}
+  .explorer nav .vault-row button {min-height:2.65rem}
+  .explorer nav .vault-row .icon {width:2.4rem}
+}
+@media(prefers-reduced-motion:no-preference){
+  .vault-row {transition:background-color .14s ease}
+}

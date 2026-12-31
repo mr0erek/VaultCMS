@@ -1,22 +1,63 @@
-# VaultCMS Cloud (restricted beta)
+# VaultCMS Cloud
 
-Write Markdown in the browser, import Obsidian vaults and publish selected notes and media through Site Studio. Each account can own several workspaces. The Express API stores private vaults and published snapshots in MongoDB.
+Write Markdown, organize an Obsidian vault, and publish selected notes, diagrams, and media from a self-hosted browser workspace.
 
-On **Home**, jump back into recent notes, star favorites, check which sites are live or open a vault’s graph and media library. Use **Ctrl/Cmd + K** to search the workspace. The dashboard and editor follow your system appearance or your saved light or dark theme.
+[Run locally](apps/README.md#run-locally) · [Publishing guide](apps/README.md#knowledge-explorer) · [Self-hosting](apps/README.md#build-and-serve) · [Obsidian desktop](STUDIO.md)
 
-**Site Studio** uses the `vol1` Knowledge Explorer v3.1 reader for both signed-in previews and published websites. Review the selection at desktop, tablet or phone widths, check unresolved links and unused files, then publish. The reader includes search, graph filters, bookmarks, code and diff views, and support for selected Canvas and Base files. [Cloud publishing and import limits](./apps/README.md#knowledge-explorer).
+## Beta update · Explorer, Obsidian, Canvas, knowledge maps, and RSS
 
-Studio autosaves private drafts. Save a named layout in **Presets**, review folder rules, add project covers, arrange folder and tag collections, embed PDFs, and customize Canvas lesson order and evidence. **Transfer** exchanges supported settings with `_Site.md`. **Address** offers permanent `/s/<path>` links, indexing preferences and an optional sitemap. Existing reader URLs continue to work. **Preview website** prepares a revision for explicit publication. Unlisted notes, boards, Bases and media are public by direct link and through the site API.
+- **Organize a whole vault.** [Explorer](apps/README.md#organize-a-vault) shows notes, folders, Canvas boards, Bases and attachments. Drag to reorder, use the row menu to move or rename, or select multiple items. The reviewed order carries through to the published directory and note navigation.
+- **Check Canvas attachments before publishing.** Studio resolves unique bare image names against selected media, flags missing files and lists live paths omitted from the draft. The website adds full-screen boards, linked folder breadcrumbs and an image gallery.
+- **Update an existing vault.** Choose **Import files** in Explorer, review new and changed files, and replace or keep both versions of Markdown, Canvas and Base documents. Replacements keep history. Nothing goes live until you publish.
+- **Route Canvas arrows.** Choose smooth, straight or right-angle connections, adjust endpoints and reverse arrows. The editor, reader and image exports share the routing logic.
+- **Open a board in Obsidian.** The [desktop companion beta](apps/obsidian/README.md) edits local `.canvas` files and supports manual, board-scoped push and pull.
+- **Explore connections.** Open **Map** in the editor to find the shortest link path between notes. Enable the public version under **Site Studio → Navigation**.
+- **Curate an external reading list.** Choose subscriptions under **Site Studio → RSS & Feeds**. Review and publish article links, original XML addresses and an OPML download independently of site updates.
+- **Find recent work.** Select a day on Home or Recent to see notes last updated that day. The seven-day view uses your local calendar.
+- **Previous and Next** cards show your position in the note explorer and follow it across folders in Read, Split, website previews, and published articles. Public navigation skips private and unlisted notes.
+- **Publish a feed** from **Site Studio → Address**. Choose a custom path, turn on RSS, then preview and publish. Readers can subscribe at `/s/<path>/rss.xml` or copy the link from the sidebar.
+- **Follow websites** from **Dashboard → [RSS Reader](apps/README.md#rss-reader)**. Search articles, sort by date, group subscriptions into folders, and save summaries as private Markdown notes. You can mark articles as read and star them during a refresh.
 
-In the private editor, use the Markdown toolbar or type `/` on a new line. Save searches, bookmark notes, compare revisions and author Canvas lessons and Base views. In Site Studio you can inspect exactly what will be public and review previous deployments before republishing.
+## Release notes · December 30, 2026
 
-Open **Canvas** from the vault toolbar to arrange Markdown, file and link cards, connect them with arrows and edit groups on a zoomable board. Canvas and Base files autosave with history and trash. [Share a single Canvas](./apps/README.md#share-a-canvas) with another signed-in editor while keeping linked files and publishing controls private.
+**Restricted beta** · [`5138d04`](https://github.com/mr0erek/VaultCMS/commit/5138d0461670e0b2378f8b0e11794259069328e4) · [Compare with the previous beta](https://github.com/mr0erek/VaultCMS/compare/bc8c80b...5138d04)
 
-Right-click a card or the board for actions. Open **Library** for [architecture diagrams](./apps/README.md#architecture-diagrams), templates, design checks and practice exercises. Press `?` for shortcuts. For handwritten notes, upload a Samsung Notes `.sdocx` in **Media library** and embed a page with `![[Media/Sketch.sdocx#page=2]]`. The experimental viewer keeps originals private. To publish a page, save it to Media as a PNG and select the PNG in Site Studio.
+You can now save a site layout, try a different homepage, and switch back without changing the live site. Studio autosaves drafts privately. Signed-in previews and published sites use the same Knowledge Explorer v3.1 reader.
 
-See the [cloud setup and verification guide](./apps/README.md). Production registration defaults to closed. Configure SMTP for verified signup and recovery, a persistent MFA key for authenticator enrollment, ClamAV for production uploads and a separate publishing hostname for public sites. Keep beta deployments access-controlled until staging and recovery drills pass.
+### Site Studio
 
-For the desktop workflow, see [Vault Site Studio](STUDIO.md). Run `npm run studio` to generate the local plugin. Tests and releases use `template/obsidian/` instead of your personal Obsidian settings. The full template ZIP includes editable notes, including drafts in ordinary folders. Only package a clean demo checkout.
+- **Private presets.** Save up to ten layouts per vault. Review changes before applying a preset. Restoring file selections and folder rules requires separate approval.
+- **Homepages and projects.** Arrange folder collections, tag shelves, PDF viewers, buttons, and Markdown blocks. Add project covers and choose which projects to publish.
+- **Navigation and addresses.** Link directly to notes, folders, tags, boards, Bases, or media. Reserve a permanent `/s/<path>` when you publish, choose indexing preferences, and optionally generate a sitemap. Existing reader links still work.
+- **Settings transfer.** Review supported settings from `_Site.md`, Studio JSON, or theme JSON before applying them. Imported projects start as private drafts.
+
+### Canvas, Bases, and diagrams
+
+- **Canvas editing.** Find vault files from the board, reconnect cards, align groups, and present a diagram. The [architecture library](apps/README.md#architecture-diagrams) includes 19 components, nine templates, and six practice exercises.
+- **Guided lessons.** Change the reading order without moving cards. Attach a listed note, Base, or file to a step, including a specific PDF page. Publishing authored lessons also publishes their answers.
+- **Saving and recovery.** Canvas and Base editors retry temporary save failures. **Repair sizes** can correct invalid card dimensions while preserving connections and custom fields.
+- **Reading.** Search and sort Base results in table, card, or list views. Zoom into Mermaid diagrams, open them fullscreen, or download a PNG.
+
+### Samsung Notes · Experimental
+
+Open `.sdocx` files in the [media library](apps/README.md#media-library) and embed individual pages in private notes or Canvas cards. Originals stay private. To share a page, save it as a PNG and select that image in Studio. Check the result first: embedded PDF backgrounds are skipped, and some handwriting or shapes may render differently.
+
+## Before you publish
+
+1. In **Site Studio → Content**, select the notes and attachments to share. Saved folder rules suggest changes for review. New files stay private until selected.
+2. Choose **Preview website**. Check the desktop, tablet, and phone layouts, then expand **Review public content** to inspect the files and settings.
+3. Choose **Publish website** or **Publish update**. Further edits stay private until you review and publish again.
+
+> [!WARNING]
+> **Unlisted content is public.** Anyone with the link or access to the public site API can read it. To withdraw a file, exclude it and publish the update, or unpublish the site.
+
+## Beta status
+
+Production registration defaults to closed. See the [beta access requirements](apps/README.md#access-during-beta) before opening registration. If you self-host, include `studioPresets` and `rssInboxes` in your private MongoDB backups.
+
+Check [Release safeguards on `beta`](https://github.com/mr0erek/VaultCMS/actions/workflows/verify.yml?query=branch%3Abeta) before deploying. The cloud job reports API, packaged Obsidian companion and browser test results separately.
+
+The [desktop plugin](STUDIO.md) and [static publishing workflow](RELEASE.md) remain available independently of VaultCMS Cloud.
 
 ---
 <!--

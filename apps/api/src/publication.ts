@@ -1,5 +1,7 @@
 import { parse } from 'yaml';
 import { z } from 'zod';
+import {attachment,mediaPath} from '../../vault-paths.mjs';
+import type {Media} from './media.js';
 
 const font = z.enum(['inter','system','atkinson','serif','jetbrains','mono']);
 const blockKey=z.enum(['markdown2','markdown3','markdown4','markdown5','markdown6']);
@@ -36,6 +38,8 @@ const step=z.strictObject({
   }).optional(),
 });
 export const design = z.strictObject({
+  floatingMap:z.boolean().optional(),mapDepth:z.number().int().min(1).max(3).optional(),
+  mapLeft:z.boolean().optional(),mapExpanded:z.boolean().optional(),
   boards:z.array(z.strictObject({
     path:z.string().max(240).regex(/\.canvas$/i),title:z.string().trim().max(160),summary:z.string().trim().max(600),
     guide:z.enum(['inherit','off','cards']),
@@ -43,6 +47,7 @@ export const design = z.strictObject({
   })).max(50).refine(items=>new Set(items.map(item=>item.path)).size===items.length &&
     Buffer.byteLength(JSON.stringify(items.map(b=>b.steps)))<=256*1024).optional(),
   discovery:z.enum(['default','noindex','sitemap']).optional(),
+  rss:z.boolean().optional(),
   projects:z.array(project).max(10).refine(list=>new Set(list.map(p=>p.id)).size===list.length).optional(),
   aliases:z.array(z.strictObject({path:z.string().min(1).max(240),label:z.string().trim().max(80),hidden:z.boolean()}))
     .max(100).refine(a=>new Set(a.map(item=>item.path)).size===a.length).optional(),
@@ -162,6 +167,9 @@ const board = z.object({
       background: z.string().max(240).optional(), backgroundStyle: z.enum(['cover', 'ratio', 'repeat']).optional() }),
   ])).min(1).max(500),
   edges: z.array(z.object({ id, fromNode: id, toNode: id, fromSide: side, toSide: side,
+    vaultRoute:z.enum(['curve','elbow','straight']).optional().catch(undefined),
+    vaultMeta:z.object({fromOffset:z.number().min(0).max(1).optional(),toOffset:z.number().min(0).max(1).optional()})
+      .optional().catch(undefined),
     fromEnd: end, toEnd: end, label: z.string().max(1000).optional(), color })).max(1000).default([]),
 });
 
@@ -223,7 +231,8 @@ function attachLesson(data: z.infer<typeof board>, raw: { nodes: unknown[]; edge
   for (const target of targets) if (counts.has(target)) throw Error('Nested branch');
 }
 
-export function publicResources(files: Resource[], paths: string[], approved: Set<string>, lessons: boolean | ReadonlySet<string> = false) {
+export class CanvasReferenceError extends Error {}
+export function publicResources(files: Resource[], paths: string[], approved: Set<string>, lessons: boolean | ReadonlySet<string> = false, media:Media[]=[]) {
   const selected = files.filter((file) => paths.includes(file.path));
   if (selected.length !== paths.length) throw Error('Invalid resource selection');
   return selected.map(({ path, text }) => {
@@ -241,7 +250,13 @@ export function publicResources(files: Resource[], paths: string[], approved: Se
         data.edges.some((edge) => !ids.has(edge.fromNode) || !ids.has(edge.toNode))) throw Error('Invalid Canvas');
     for (const node of data.nodes) {
       const target = node.type === 'file' ? node.file : node.type === 'group' ? node.background : undefined;
-      if (target !== undefined && (!approved.has(target) || /\.canvas$/i.test(target))) throw Error('Unselected Canvas reference');
+      if(target===undefined)continue;
+      const match=attachment(media,target);
+      const resolved=match?mediaPath(match):target;
+      if(!approved.has(resolved)||/\.canvas$/i.test(resolved))
+        throw new CanvasReferenceError(`${path} → ${target.slice(0,240)}: include every file referenced by this Canvas. Check the path and selection in Content.`);
+      if(node.type==='file')node.file=resolved;
+      if(node.type==='group')node.background=resolved;
     }
     return { path, text: JSON.stringify(data) };
   });

@@ -16,11 +16,11 @@ const action=z.discriminatedUnion('action',[
 ]);
 
 function capture(settings:Vault['settings']): Vault['settings'] {
-  const {slug,design,...rest}=settings;
+  const {slug,design,authorReader,...rest}=settings;
   if(!design) return rest;
   // Publishing permissions and independently edited project/board data
   // stay with the current draft, even when a layout is restored.
-  const {discovery,metadata,walkthrough,autoGuide,lessons,boards,projects,...layout}=design;
+  const {discovery,rss,metadata,walkthrough,autoGuide,lessons,boards,projects,...layout}=design;
   return {...rest,design:layout};
 }
 

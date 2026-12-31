@@ -11,6 +11,8 @@ export type Side = 'left' | 'right' | 'top' | 'bottom';
 export type Link = {
   id: string; fromNode: string; toNode: string; label?: string; lessonBranch?: string; color?: string;
   protocol?: SystemEdgeData;
+  vaultRoute?:'curve'|'elbow'|'straight';
+  vaultMeta?:{fromOffset?:number;toOffset?:number};
   fromSide?: Side; toSide?: Side; fromEnd?: 'none' | 'arrow'; toEnd?: 'none' | 'arrow';
 };
 export type Board = { nodes: Card[]; edges: Link[] };

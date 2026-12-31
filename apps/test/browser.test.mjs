@@ -8,6 +8,7 @@ import { generateSync } from 'otplib';
 import { EventEmitter, once } from 'node:events';
 import { fixture } from '../api/test/fixture.mjs';
 import { inkNote } from './ink.mjs';
+import { edgePath } from '../web/reader/edge-path.js';
 
 const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64');
 const button = (scope, name) => scope.getByRole('button', { name, exact: true });
@@ -36,8 +37,8 @@ async function openBrowser(t, registrationOpen = true, options = {}, pageOptions
   return { origin, page, newPage };
 }
 
-async function workspace(t, pageOptions) {
-  const { origin, page, newPage } = await openBrowser(t,true,{},pageOptions);
+async function workspace(t, pageOptions, options={}) {
+  const { origin, page, newPage } = await openBrowser(t,true,options,pageOptions);
   const click = (name) => button(page, name).click();
   const submit = (name) => button(page.getByRole('dialog'), name).click();
   const editor = page.locator('.cm-content');
@@ -57,6 +58,204 @@ async function workspace(t, pageOptions) {
   await button(page, 'Create vault').waitFor();
   return { origin, page, newPage, click, submit, editor, newNote };
 }
+
+test('unified Explorer reorders folders and files, resolves bare images and publishes the reviewed tree',async t=>{
+  const {page,click,submit,newPage}=await workspace(t);
+  await click('Import vault');
+  await page.getByLabel('Vault name').fill('Study');
+  await page.getByLabel(/Include supported media/).check();
+  const zip=zipSync({
+    'Intro.md':strToU8('# Zeta'), 'Docs/Chapter.md':strToU8('# Alpha'),
+    'Art/Image.png':png,'Art/Second.png':png,
+    'GIT.canvas':strToU8(JSON.stringify({nodes:[{id:'photo',type:'file',file:'Image.png',x:0,y:0,width:300,height:200}],edges:[]})),
+    'Index.base':strToU8('views: [{type: table, name: Library}]'),
+  });
+  await page.locator('input[accept*="zip"]').setInputFiles({name:'study.zip',mimeType:'application/zip',buffer:Buffer.from(zip)});
+  await page.getByText(/2 notes selected · 2 media/).waitFor();
+  await submit('Import vault');
+  const tree=page.getByRole('navigation',{name:'Vault files'});
+  await button(tree,'Index.base').waitFor();
+  await button(tree,'Second.png').click();
+  await page.locator('.media-detail strong',{hasText:'Second.png'}).waitFor();
+  await submit('Close');
+  await button(tree,'GIT.canvas').click();
+  await page.locator('.board-card img').first().waitFor();
+  await click('Done');
+  await click('New folder');
+  await page.getByLabel('Name',{exact:true}).fill('Archive');
+  await submit('Create folder');
+  await button(tree,'Archive').waitFor();
+  await button(tree,'Index.base').dragTo(button(tree,'Archive'));
+  await tree.locator('[title="Archive/Index.base"]').waitFor();
+  await button(tree,'Actions for Intro.md').click();
+  await submit('Move up');
+  await page.getByText('Saved',{exact:true}).waitFor();
+  await button(tree,'Actions for Intro.md').click();
+  await submit('Move up');
+  await page.getByText('Saved',{exact:true}).waitFor();
+  await page.reload();
+  await tree.locator('[title="Archive/Index.base"]').waitFor();
+  await click('read');
+  await page.locator('.note-pager .next',{hasText:'Chapter'}).waitFor();
+  await click('Site Studio');
+  for(const path of ['Intro.md','Docs/Chapter.md','GIT.canvas','Art/Image.png','Art/Second.png'])
+    await page.getByLabel(path,{exact:true}).check();
+  await page.getByText(/1 reference resolved/).waitFor();
+  await click('Preview website');
+  const preview=page.frameLocator('iframe[title="Private website preview"]');
+  const check=async scope=>{
+    await scope.locator('.hero').waitFor();
+    const rows=await scope.locator('#rail .site-menu .nav-group').filter({hasText:'Vault folders'}).locator('.nav-link span').allTextContents();
+    assert.deepEqual(rows,['Art','Zeta','Docs','GIT']);
+    await scope.locator('#rail .site-menu a',{hasText:'Zeta'}).click();
+    await scope.locator('.note-pager .next',{hasText:'Alpha'}).click();
+    await scope.locator('.shelf-byline a',{hasText:'Docs'}).waitFor();
+    await scope.locator('#rail .site-menu a',{hasText:'GIT'}).click();
+    await scope.locator('.canvas-node img').first().waitFor();
+  };
+  await check(preview);
+  await click('Publish website');
+  const visitor=await newPage();
+  const url=await page.getByText('View site',{exact:true}).getAttribute('href');
+  await visitor.goto(url);
+  await check(visitor);
+  await button(visitor,'Full screen').click();
+  await button(visitor,'Exit full screen').click();
+  await visitor.goto(url+'#files/Art');
+  await button(visitor,'Gallery · 2').click();
+  await visitor.locator('.photo-grid button').first().click();
+  await button(visitor,'Next').click();
+  await visitor.locator('.photo-view strong',{hasText:'Second.png'}).waitFor();
+  for(const width of [320,390,768,1360]){
+    await visitor.setViewportSize({width,height:844});
+    assert.ok(await fits(visitor));
+    await page.setViewportSize({width,height:844});
+    assert.ok(await fits(page));
+  }
+  await visitor.keyboard.press('Escape');
+  await visitor.locator('.photo-view').waitFor({state:'detached'});
+});
+
+test('floating map explains shortest paths without private or unlisted intermediates',async t=>{
+  const {page,click,submit,newPage}=await workspace(t);
+  await click('Import vault');
+  await page.getByLabel('Vault name').fill('Network');
+  const zip=zipSync(Object.fromEntries(Object.entries({
+    Start:'[[Middle]] [[Hidden]] [[Private]]',Middle:'[[End]]',End:'Finish',Hidden:'[[End]]',Private:'[[End]]',Island:'Disconnected',
+  }).map(([name,links])=>[name+'.md',strToU8(`# ${name}\n\n${links}`)])));
+  await page.locator('input[accept*="zip"]').setInputFiles({name:'notes.zip',mimeType:'application/zip',buffer:Buffer.from(zip)});
+  await submit('Import vault');
+  await page.locator('button[title="Start.md"]').first().click();
+  async function explore(scope){
+    await button(scope,'Open floating graph').click();
+    await scope.getByLabel('Find a connection').fill('End');
+    await scope.locator('.map-results button').first().click();
+    await scope.getByText(/2 links · shortest connection/).waitFor();
+    assert.match(await scope.locator('.map-steps').innerText(),/Middle/);
+  }
+  await explore(page);
+  await page.getByLabel('Find a connection').fill('Island');
+  await page.keyboard.press('Enter');
+  await page.getByText('No link path found.').waitFor();
+  assert.ok(await button(page,'Open selected note').evaluate(el=>el===document.activeElement));
+  await click('Toggle pinned note');
+  assert.equal(await button(page,'Toggle pinned note').getAttribute('aria-pressed'),'true');
+  await page.keyboard.press('Escape');
+  assert.ok(await button(page,'Open floating graph').evaluate(el=>el===document.activeElement));
+  await click('Site Studio');
+  assert.equal(await page.locator('.vault-map').count(),0);
+  for(const name of ['Start','Middle','End','Hidden'])await page.getByLabel(name+'.md',{exact:true}).check();
+  await page.getByText('Unlisted notes · 0').click();
+  await page.getByLabel('Make unlisted: Hidden.md').check();
+  await click('Navigation');
+  await page.getByLabel('Floating knowledge graph').check();
+  await click('Preview website');
+  const preview=page.frameLocator('iframe[title="Private website preview"]');
+  await preview.locator('.shelf-list a',{hasText:'Start'}).first().click();
+  await explore(preview);
+  await click('Publish website');
+  const visitor=await newPage({viewport:mobile,reducedMotion:'reduce'});
+  await visitor.goto(await page.getByText('View site',{exact:true}).getAttribute('href'));
+  await visitor.locator('.shelf-list a',{hasText:'Start'}).first().click();
+  await explore(visitor);
+  assert.doesNotMatch(await visitor.locator('.vault-map').textContent(),/Private|Hidden|Island/);
+  await button(visitor,'Open selected note').click();
+  await visitor.locator('article.md h1',{hasText:'End'}).waitFor();
+  assert.ok(await fits(visitor));
+  await button(visitor,'Return to first note').click();
+  await visitor.locator('article.md h1',{hasText:'Start'}).waitFor();
+});
+
+test('existing vault import compares source, skips unchanged paths and renders Canvas arrows',async t=>{
+  const {page,click,editor,newNote}=await workspace(t);
+  await click('Create vault');
+  await page.getByLabel('Vault name').fill('Garden');
+  await button(page.getByRole('dialog'),'Create vault').click();
+  await newNote('Guide/Map','Original');
+  const board={nodes:['a','b'].map((id,i)=>({id,x:0,y:i*260,width:220,height:120,type:'text',text:id})),
+    edges:[{id:'line',fromNode:'a',toNode:'b',fromEnd:'arrow',toEnd:'none',label:'Up'}]};
+  const zip=zipSync({'Guide/Map.md':strToU8('After'),'Guide/Trail.md':strToU8('New'),
+    'Map.canvas':strToU8(JSON.stringify(board)),'Table.base':strToU8('views: [{type: list}]'),'.obsidian/private.md':strToU8('Hidden')});
+  async function load(){
+    await click('Import files');
+    await page.locator('.import-drop input[accept]').setInputFiles({name:'Garden.zip',mimeType:'application/zip',buffer:Buffer.from(zip)});
+  }
+  await load();
+  const action=page.getByLabel('Action for Guide/Map.md');
+  await action.waitFor();
+  assert.equal(await action.inputValue(),'skip');
+  await page.getByText('Compare source').click();
+  await page.locator('.import-diff ins',{hasText:'After'}).waitFor();
+  assert.equal(await page.getByLabel('Current · Guide/Map.md').inputValue(),'Original');
+  await action.selectOption('replace');
+  await click('Import selected (4)');
+  await page.getByText(/Imported 4 files privately/).waitFor();
+  assert.equal(await editor.innerText(),'After');
+  await load();
+  await page.getByText(/4 unchanged/).waitFor();
+  assert.ok(await button(page,'Import selected (0)').isDisabled());
+  await click('Close');
+  await click('Canvas');
+  const edge=page.locator('.react-flow__edge-path').first();
+  await edge.waitFor({state:'attached'});
+  assert.match(await edge.getAttribute('d'),/^M 110,128 C/);
+  assert.match(await edge.getAttribute('marker-start'),/^url/);
+  await page.locator('.react-flow__edge-interaction').first().dispatchEvent('click');
+  await page.getByLabel('Connection label').waitFor();
+  assert.equal(await page.getByLabel('Arrow').inputValue(),'start');
+  await page.getByLabel('Line routing').selectOption('elbow');
+  await page.getByLabel('Arrow').selectOption('both');
+  assert.match(await edge.getAttribute('d'),/ Q /);
+  assert.match(await edge.getAttribute('marker-end'),/^url/);
+  await click('Share');
+  await click('Generate Obsidian code');
+  const token=await page.getByLabel('Temporary access code').inputValue();
+  assert.equal(token.length,43);
+  const url=new URL('/api/v1/obsidian/canvas',page.url()).href;
+  const opts={headers:{Authorization:'Bearer '+token}};
+  assert.equal((await (await page.request.get(url,opts)).json()).path,'Map.canvas');
+  await click('Disconnect Obsidian');
+  await page.getByLabel('Temporary access code').waitFor({state:'hidden'});
+  await button(page,'Disconnect Obsidian').waitFor({state:'hidden'});
+  assert.equal((await page.request.get(url,opts)).status(),404);
+  await click('Close');
+  await click('File tools');
+  await click('Import files');
+  await page.locator('.import-drop').waitFor();
+  await page.getByLabel('Destination folder').selectOption('Guide');
+  await page.locator('.import-drop input[accept]').setInputFiles([
+    {name:'Map.md',mimeType:'text/markdown',buffer:Buffer.from('![[missing.png]]')},
+    ...['first.png','second.png'].map(name=>({name,mimeType:'image/png',buffer:png})),
+  ]);
+  await action.selectOption('copy');
+  await page.getByText(/1 unresolved reference/).waitFor();
+  await page.getByLabel('Upload after documents').check();
+  await page.route('**/media?name=second.png*',r=>r.fulfill({status:503,json:{error:'Upload interrupted.'}}));
+  await click('Import selected (3)');
+  await page.getByText(/Saved 1 document.*1 of 2 attachments/).waitFor();
+  await page.reload();
+  await page.locator('button[title="Guide/Map copy.md"]').first().waitFor({state:'attached'});
+});
 
 test('email signup, authenticator enrollment, recovery login and password reset in the browser', async t => {
   const inbox = new EventEmitter();
@@ -446,6 +645,12 @@ test('dashboard favorites, search, appearance, Studio and workspace switching', 
   await page.locator('.inspector').waitFor({ state: 'hidden' });
   await page.getByText('My vaults', { exact: true }).click();
   await page.locator('.note-row').first().getByText('Coast').waitFor();
+  const week=page.getByRole('group',{name:'Filter notes by last update'});
+  assert.equal(await week.getByRole('button').count(),7);
+  await week.locator('button:enabled').last().click();
+  assert.equal(await week.locator('[aria-pressed=true]').count(),1);
+  await click('Clear day');
+  assert.equal(await week.locator('[aria-pressed=true]').count(),0);
   await page.reload();
   await page.locator('html[data-theme=dark]').waitFor({ state: 'attached' });
   await page.locator('.star[aria-pressed=true]').waitFor();
@@ -621,7 +826,7 @@ test('PDF drop, generated audio and video previews', async (t) => {
   ]);
   await page.getByText('Uploaded 2 of 2 files.').waitFor();
   await page.waitForFunction(() => document.querySelector('.media-detail video')?.videoWidth === 64);
-  await click('silence.wav');
+  await button(page.getByRole('dialog',{name:'Media library'}),'silence.wav').click();
   await page.waitForFunction(() => document.querySelector('.media-detail audio')?.duration === 1);
   await click('Insert into note');
   await page.getByText('Saved', { exact: true }).waitFor();
@@ -890,6 +1095,207 @@ test('private media, explicit publication, anonymous reading and revocation', as
   await page.getByText(/Site unpublished/).waitFor();
   await visitor.reload();
   await visitor.getByText(/not published/).waitFor();
+});
+
+test('Studio author reader publishes reviewed articles and OPML independently of the private inbox',async t=>{
+  let title='First edition';
+  const {page,click,newPage,submit,newNote,origin}=await workspace(t,{},{
+    feedLoader:async url=>({url:url.href,title:'News & Science',entries:[{
+      id:'a'.repeat(64),title,summary:'Excerpt <img src=x>',date:'2026-02-01T00:00:00.000Z',url:'https://example.org/post',
+    }]}),
+  });
+  const headers={Origin:origin};
+  const [{id}]=(await (await page.request.get(origin+'/api/v1/workspaces')).json()).workspaces;
+  const inbox=origin+`/api/v1/workspaces/${id}/rss`;
+  const change=data=>page.request.patch(inbox,{headers,data});
+  await change({action:'add',version:0,url:'https://example.org/rss.xml',folder:'Private category'});
+  await change({action:'add',version:1,url:'https://example.org/rss?token=private',folder:''});
+  const feed=(await (await page.request.get(inbox)).json()).feeds[0];
+  await click('Create vault');
+  await page.getByLabel('Vault name').fill('Journal');
+  await submit('Create vault');
+  await newNote('Welcome','# Welcome');
+  await click('Site Studio');
+  await page.getByLabel('Welcome.md',{exact:true}).check();
+  await click('RSS & Feeds');
+  await page.getByLabel('Show my selected feeds publicly').check();
+  await page.getByLabel('News & Science').check();
+  await page.getByText(/1 source excluded/).waitFor();
+  await click('Preview website');
+  const preview=page.frameLocator('iframe[title="Private website preview"]');
+  await preview.locator('.home-feeds button').click();
+  await preview.getByText(/First edition/).waitFor();
+  title='Second edition';
+  assert.ok((await change({action:'refresh',version:2,id:feed.id})).ok());
+  await click('Publish website');
+  const visitor=await newPage({viewport:mobile});
+  const url=await page.getByText('View site',{exact:true}).getAttribute('href');
+  await visitor.goto(url);
+  await visitor.locator('.home-feeds button').click();
+  await visitor.getByText(/First edition/).waitFor();
+  const site=await (await visitor.request.get(origin+'/api/v1/sites/'+new URL(url).searchParams.get('site'))).text();
+  assert.match(site,/First edition/);
+  assert.doesNotMatch(site,/Second edition|Private category|token=|starred|refreshed|received/);
+  assert.equal(await visitor.locator('.author-reader img,.rss-subscribe').count(),0);
+  const download=visitor.waitForEvent('download');
+  await button(visitor,'Download OPML').click();
+  const xml=await readFile(await (await download).path(),'utf8');
+  assert.match(xml,/News &amp; Science/);
+  assert.match(xml,/xmlUrl="https:\/\/example.org\/rss.xml"/);
+  assert.doesNotMatch(xml,/private/i);
+  assert.ok(await fits(visitor));
+});
+
+test('RSS Reader organizes private subscriptions and saves safe Markdown',async t=>{
+  const {page,click,submit}=await workspace(t,{},{
+    feedLoader:async url=>({url:url.href,title:'Trail news',entries:[{
+      id:'a'.repeat(64),title:'New trails',summary:'Walks [[Map]] ![image](https://example.org/photo)',date:'',
+      url:'https://example.org/walks',
+    }]}),
+  });
+  await click('Create vault');
+  await page.getByLabel('Vault name').fill('Clips');
+  await submit('Create vault');
+  await page.getByRole('link',{name:'My vaults'}).click();
+  await click('RSS Reader');
+  await click('Add feed');
+  await page.getByLabel('Website or feed URL').fill('https://example.org/feed');
+  await page.getByLabel('Folder (optional)').fill('Outdoors');
+  await submit('Subscribe');
+  await click('Outdoors');
+  const search=page.getByRole('searchbox',{name:'Search articles'});
+  await search.fill('missing title');
+  await page.getByText('No matching articles in this view.').waitFor();
+  await click('Clear search');
+  await search.fill('tRAils');
+  await page.getByLabel('Article order').selectOption('oldest');
+  await page.locator('.feed-article').waitFor();
+  await search.clear();
+  const refreshStarted=new EventEmitter();
+  const release=new EventEmitter();
+  await page.route('**/rss',async route=>{
+    if(route.request().method()==='PATCH' && route.request().postDataJSON().action==='refresh'){
+      refreshStarted.emit('ready');
+      await once(release,'go',{signal:AbortSignal.timeout(10000)});
+    }
+    await route.continue();
+  });
+  const started=once(refreshStarted,'ready',{signal:AbortSignal.timeout(20000)});
+  await click('Refresh feeds');
+  await started;
+  try {
+    await page.getByLabel('Feeds checked').waitFor();
+    await click('Star article');
+    assert.equal(await page.getByLabel('Star article').getAttribute('aria-pressed'),'true');
+  } finally { release.emit('go'); }
+  await page.getByText('Feeds refreshed.').waitFor();
+  await page.unroute('**/rss');
+  await click('Mark read');
+  await click('Refresh feeds');
+  await page.getByText('Feeds refreshed.').waitFor();
+  await page.clock.setFixedTime(new Date(Date.now()+16*60000));
+  const automatic=page.waitForResponse(response=>response.url().endsWith('/rss') &&
+    response.request().method()==='PATCH' && response.request().postDataJSON().action==='refresh');
+  await page.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')));
+  assert.equal((await automatic).status(),200);
+  await page.getByRole('button',{name:/^Unread/}).click();
+  await page.getByText(/caught up/).waitFor();
+  await page.getByRole('button',{name:/^Starred/}).click();
+  await page.setViewportSize(mobile);
+  assert.ok(await fits(page));
+  assert.equal(await page.getByLabel('Star article').getAttribute('aria-pressed'),'true');
+  await page.locator('.source',{hasText:'Trail news'}).click();
+  await click('Move');
+  await page.getByLabel('Folder (optional)').fill('Nature');
+  await submit('Save folder');
+  await click('Nature');
+  await click('Save as note');
+  await submit('Save private note');
+  await page.getByRole('link',{name:'Open note'}).click();
+  await click('read');
+  await page.locator('.prose a[href="https://example.org/walks"]').waitFor();
+  assert.equal(await page.locator('.prose img,.prose .wikilink').count(),0);
+  await click('Site Studio');
+  assert.equal(await page.getByLabel('RSS/New trails.md',{exact:true}).isChecked(),false);
+  await page.setViewportSize({width:1280,height:800});
+  await page.getByRole('link',{name:'My vaults'}).click();
+  await click('RSS Reader');
+  await page.locator('.source',{hasText:'Trail news'}).click();
+  page.once('dialog',dialog=>dialog.accept());
+  await click('Unsubscribe');
+  await button(page,'Follow your first feed').waitFor();
+  await click('Recent');
+  await page.locator('.note-row',{hasText:'New trails'}).waitFor();
+});
+
+test('Markdown pager follows the explorer across folders in Read, Split, preview and published notes',async t=>{
+  const {page,click,submit,origin,newPage}=await workspace(t);
+  await click('Import vault');
+  await page.getByLabel('Vault name').fill('Guide');
+  const zip=zipSync(Object.fromEntries(['B/Next','A/Start','Final','B/Hidden','Private'].map(path=>[path+'.md',strToU8('# '+path.split('/').at(-1))])));
+  await page.locator('input[accept*="zip"]').setInputFiles({name:'guide.zip',mimeType:'application/zip',buffer:Buffer.from(zip)});
+  await page.getByText(/5 notes selected/).waitFor();
+  await submit('Import vault');
+  await page.locator('button[title="A/Start.md"]').first().click();
+  await click('read');
+  const pager=page.locator('.note-pager');
+  assert.equal(await pager.locator('.next strong').innerText(),'Hidden');
+  await pager.locator('.next').click();
+  await click('split');
+  assert.equal(await pager.getByLabel('Position in note explorer').getAttribute('value'),'2');
+  assert.deepEqual(await pager.locator('strong').allTextContents(),['Start','Next']);
+  await pager.locator('.next').click();
+  await page.locator('.prose h1',{hasText:'Next'}).waitFor();
+  await page.locator('.cm-content',{hasText:'# Next'}).waitFor();
+  await click('Site Studio');
+  for(const path of ['A/Start','B/Next','B/Hidden','Final']) await page.getByLabel(path+'.md',{exact:true}).check();
+  await page.getByText('Unlisted notes · 0').click();
+  await page.getByLabel('Make unlisted: B/Hidden.md').check();
+  await click('Address');
+  assert.ok(await page.getByLabel('Publish RSS feed').isDisabled());
+  await page.getByLabel('Custom path').fill('guide');
+  await page.getByLabel('Publish RSS feed').check();
+  await click('Preview website');
+  const preview=page.frameLocator('iframe[title="Private website preview"]');
+  await preview.locator('.shelf-list a',{hasText:'Start'}).first().click();
+  const next=preview.locator('.note-pager .next');
+  assert.equal(await next.locator('strong').innerText(),'Next');
+  await next.click();
+  await preview.locator('.note-pager .prev').waitFor();
+  assert.equal(await preview.getByLabel('Position in note explorer').getAttribute('max'),'3');
+  const order=await preview.locator('.note-pager strong').allTextContents();
+  assert.deepEqual(order,['Start','Final']);
+  assert.equal((await page.request.get(origin+'/s/guide/rss.xml')).status(),404);
+  await click('Publish website');
+  const url=await page.getByText('View site',{exact:true}).getAttribute('href');
+  const visitor=await newPage();
+  await visitor.goto(url);
+  const rss=visitor.locator('.rss-subscribe a');
+  assert.equal(await rss.getAttribute('href'),'/s/guide/rss.xml');
+  assert.equal(await visitor.locator('link[type="application/rss+xml"]').getAttribute('href'),url+'/rss.xml');
+  await visitor.context().grantPermissions(['clipboard-read','clipboard-write']);
+  await button(visitor,'Copy RSS feed URL').click();
+  assert.equal(await visitor.evaluate(()=>navigator.clipboard.readText()),url+'/rss.xml');
+  const entries=await (await visitor.request.get(url+'/rss.xml')).text();
+  assert.equal(entries.match(/<item>/g).length,3);
+  assert.doesNotMatch(entries,/Private|Hidden/);
+  await visitor.locator('.shelf-list a',{hasText:'Start'}).first().click();
+  const nav=visitor.locator('.note-pager');
+  await nav.locator('.next').click();
+  await nav.locator('.prev').waitFor();
+  assert.deepEqual(await nav.locator('strong').allTextContents(),order);
+  assert.equal(await nav.getByLabel('Position in note explorer').getAttribute('value'),'2');
+  assert.ok(visitor.url().startsWith(url+'/n/'));
+  await visitor.setViewportSize(mobile);
+  assert.ok(await fits(visitor));
+  const widths=await nav.locator('a').evaluateAll(items=>items.map(a=>a.offsetWidth));
+  assert.equal(widths.length,2);
+  assert.equal(widths[0],widths[1]);
+  await nav.locator('.next').click();
+  await visitor.locator('article.md h1',{hasText:'Final'}).waitFor();
+  assert.equal(await nav.locator('.next').count(),0);
+  await nav.locator('.prev').click();
+  await visitor.locator('article.md h1',{hasText:'Next'}).waitFor();
 });
 
 test('Studio imports visibility safely, autosaves, restores and publishes clean mobile reader links',async t=>{
@@ -1317,8 +1723,18 @@ test('Knowledge Explorer publishes only the reviewed library, graph, guided Canv
       { id: 'start', type: 'file', file: 'Start.md', x: 0, y: 0, width: 340, height: 250, plugin: 'private-plugin' },
       { id: 'finish', type: 'text', text: 'Read the map', x: 420, y: 0, width: 220, height: 150 },
     ],
-    edges: [{ id: 'path', fromNode: 'start', toNode: 'finish' }],
+    edges: [{ id: 'path', fromNode: 'start', toNode: 'finish',fromEnd:'arrow',toEnd:'none',
+      vaultRoute:'elbow',vaultMeta:{fromOffset:.3,toOffset:.6,extra:'private-extension'} }],
   });
+  const raw=JSON.parse(board);
+  const geometry=edgePath(raw.nodes[0],raw.nodes[1],raw.edges[0]).d;
+  async function checkConnection(scope) {
+    const path=scope.locator('path[data-line-index="0"]').first();
+    await path.waitFor({state:'attached'});
+    assert.equal(await path.getAttribute('d'),geometry);
+    assert.match(await path.getAttribute('marker-start'),/^url/);
+    assert.equal(await path.getAttribute('marker-end'),null);
+  }
   const files = {
     'Start.md': '---\ntags: [coast]\naliases: [Portside]\nkey: private-key\n---\n# Lighthouse\n\nTry [[Walk]]\n\n![[List.base]]\n\n```js\nconst flag = true;\n```\n\n```mermaid\nsequenceDiagram\n  autonumber\n  Browser->>Server: Send request\n  Server-->>Browser: Return rows\n  Note over Browser,Server: Complete\n```',
     'Walk.md': '---\nprerequisites: [Start.md, Secret.md]\nwriteup: Guide\nwriteup_canvas: Boards/Map.canvas\n---\n# Walking route\n\nFrom the shore',
@@ -1361,6 +1777,8 @@ test('Knowledge Explorer publishes only the reviewed library, graph, guided Canv
   await click('Preview website');
   const preview = page.frameLocator('iframe[title="Private website preview"]');
   await preview.locator('.hero h1', { hasText: 'Field guide' }).waitFor();
+  await preview.locator('.board-preview .text-link').click();
+  await checkConnection(preview);
   const url = await page.getByLabel('Open private preview').getAttribute('href');
   const visitor = await newPage();
   await visitor.goto(origin + url);
@@ -1377,11 +1795,19 @@ test('Knowledge Explorer publishes only the reviewed library, graph, guided Canv
   await visitor.locator('[data-example="0"]').click();
   await visitor.locator('.diff-mode:visible').getByText(/Draft site/).first().waitFor();
   await visitor.locator('.board-preview .text-link').click();
+  await checkConnection(visitor);
   await visitor.locator('.guide-progress', { hasText: 'Step 1 of 2' }).waitFor();
   await visitor.locator('.guide-description:visible',{hasText:'Read the map'}).first().waitFor();
   const published=await response.json();
   const walk=published.notes.find(n=>n.path==='Walk.md');
-  assert.deepEqual(JSON.parse(published.resources.find(r=>r.path==='Boards/Map.canvas').text).nodes.map(n=>n.id),['start','finish']);
+  const publishedBoard=JSON.parse(published.resources.find(r=>r.path==='Boards/Map.canvas').text);
+  assert.deepEqual(publishedBoard.nodes.map(n=>n.id),['start','finish']);
+  const exportedSvg=await visitor.evaluate(async raw=>{
+    const {canvasSvg}=await import('/reader/canvas-image.js');
+    return canvasSvg({...raw,title:'Map'},{palette:[],line:'#222',soft:'#555',text:'#111',node:'#eee',background:'#fff'}).svg;
+  },publishedBoard);
+  assert.ok(exportedSvg.includes(`d="${geometry}"`));
+  assert.match(exportedSvg,/marker-start="url\(#image-arrow-0\)"/);
   assert.equal(await visitor.locator('.guide-evidence-link:visible',{hasText:'Route information'}).first().getAttribute('href'),`#notes/${walk.id}`);
   await visitor.locator('[data-guide-move="next"]').click();
   await visitor.locator('.guide-progress', { hasText: 'Step 2 of 2' }).waitFor();

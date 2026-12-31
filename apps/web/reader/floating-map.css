@@ -1,0 +1,46 @@
+.vault-map {
+  --map-bg:var(--theme-surface,var(--surface));--map-edge:var(--theme-line,var(--edge));
+  --map-ink:var(--theme-text,var(--text));--map-accent:var(--theme-accent,var(--accent));
+  --map-soft:var(--theme-soft,var(--muted));
+  position:fixed;bottom:1.7rem;right:1.1rem;z-index:24;max-width:100vw;max-height:94dvh;
+  font:500 .86rem/1.5 system-ui,sans-serif;color:var(--map-ink);text-align:left;
+}
+.vault-map[data-left=true] {left:1.1rem;right:auto}
+.vault-map [hidden] {display:none!important}
+.vault-map :is(button,input,select) {background:var(--map-bg);color:inherit;border:1px solid var(--map-edge);border-radius:.65rem;cursor:pointer;padding:.4rem .65rem;min-height:2.2rem;min-width:0;font:inherit}
+.vault-map input {flex:1;cursor:text;width:auto}
+.vault-map select {width:auto}
+.vault-map :is(button,summary):hover {color:var(--map-accent);border-color:var(--map-accent)}
+.vault-map>button,.vault-map>section {border:1px solid var(--map-edge);box-shadow:0 10px 40px #05091d25;background:var(--map-bg);border-radius:1rem}
+.vault-map>button {padding:.65rem 1rem;color:var(--map-accent);font-weight:700}
+.vault-map>section {display:grid;grid-template-columns:minmax(0,1fr);gap:.55rem;width:min(24rem,94vw);max-width:94vw;max-height:82dvh;overflow:auto;resize:both;min-width:min(18rem,94vw);min-height:16rem;padding:.85rem;overscroll-behavior:contain}
+.vault-map[data-full=true][data-open=true] {inset:4dvh 4vw auto}
+.vault-map[data-full=true] section {width:92vw!important;height:92dvh!important;max-height:92dvh;resize:none}
+.vault-map :is(header,.map-row) {display:flex;gap:.35rem;align-items:center}
+.vault-map header strong {cursor:move;touch-action:none;flex:1}
+.vault-map .map-view {border-radius:.75rem;background:radial-gradient(var(--map-edge) .8px,transparent 1px) center/15px 15px;min-height:130px;overflow:hidden}
+.vault-map svg {display:block;width:100%;height:clamp(150px,27dvh,260px);cursor:grab;touch-action:none}
+.vault-map[data-full=true] svg {height:55dvh}
+.vault-map :is(line,.map-curve) {stroke:var(--map-soft);opacity:.48;fill:none}
+.vault-map :is(line,.map-curve).lit {stroke:var(--map-accent);stroke-width:3;opacity:1}
+.vault-map g {cursor:pointer;fill:var(--map-soft)}
+.vault-map g:is(.origin,.lit,:focus,:hover) {fill:var(--map-accent)}
+.vault-map text {font-size:14px;font-weight:600;paint-order:stroke;stroke:var(--map-bg);stroke-width:4}
+.vault-map :is(button,summary,input,select,g):focus-visible {outline:2px solid var(--map-accent);outline-offset:1px}
+.vault-map button[aria-pressed=true] {border-color:var(--map-accent);color:var(--map-accent)}
+.vault-map .map-info {display:grid;gap:.35rem;overflow-wrap:anywhere}
+.vault-map small {color:var(--map-soft);font-size:.8rem}
+.vault-map .map-results:empty {display:none}
+.vault-map :is(.map-results,details,.map-steps) {max-height:8rem;overflow:auto;overflow-wrap:anywhere}
+.vault-map :is(details,.map-steps,.map-results) button {white-space:normal;display:inline-block;max-width:100%;overflow-wrap:anywhere;padding:.2rem .35rem;border:0;color:var(--map-accent)}
+@media(max-width:700px) {
+  .vault-map[data-open=true] {inset:auto 2vw 1rem}
+  .vault-map>section {width:96vw;max-width:96vw;resize:none}
+  .vault-map header strong {cursor:default}
+}
+@media(prefers-reduced-motion:no-preference) {
+  .vault-map section {animation:map-in .18s ease-out}
+  .vault-map circle {transition:transform .15s}
+  .vault-map g:is(:hover,:focus) circle {transform:scale(1.28)}
+  @keyframes map-in {from{opacity:0;translate:0 6px}}
+}

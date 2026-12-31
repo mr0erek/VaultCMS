@@ -1,6 +1,8 @@
 import { Zip, ZipPassThrough, strToU8 } from 'fflate';
 import { mediaUrl, type NoteFile, type Vault } from './api';
 import { selection, type Archive } from './importRules';
+import {mediaPath} from '../../vault-paths.mjs';
+export const importedPath=new WeakMap<File,string>();
 export { mediaExtensions } from './importRules';
 
 const decoder = new TextDecoder('utf-8', { fatal: true });
@@ -33,7 +35,10 @@ export async function readNotes(files: File[], includeMedia: boolean) {
   for (const { path, file } of entries) {
     const kind = include(path, file.size);
     if (!kind) { skipped++; continue; }
-    if (kind === 'media') media.push(file);
+    if (kind === 'media') {
+      if(archive||file.webkitRelativePath)importedPath.set(file,path);
+      media.push(file);
+    }
     else (kind === 'resource' ? resources : notes).push({ path, text: decoder.decode(await file.arrayBuffer()) });
   }
   if (notes.length > 300 || resources.length > 50) throw Error('Choose up to 300 notes and 50 Canvas or Base files.');
@@ -60,7 +65,7 @@ export async function downloadVault(vault: Vault, endpoint: string) {
     if (!response.ok) throw Error('Attachment unavailable');
     const bytes = new Uint8Array(await response.arrayBuffer());
     if (bytes.length !== file.size) throw Error('Incomplete attachment');
-    add(`Media/${file.name}`, bytes);
+    add(mediaPath(file), bytes);
   }
   zip.end();
   const link = document.createElement('a');

@@ -10,11 +10,14 @@ import { findMedia } from './MediaPreview';
 import { FolderRules, UnlistedFiles, visibility } from './StudioVisibility';
 import { readerTags } from '../../reader-tags.mjs';
 import './studio.css';
+import {Rss} from 'lucide-react';
+import StudioFeeds from './StudioFeeds';
+import {attachment,mediaPath} from '../../vault-paths.mjs';
 
 const Transfer=lazy(()=>import('./StudioTransfer'));
 const Projects=lazy(()=>import('./StudioProjects'));
 const Presets=lazy(()=>import('./StudioPresets'));
-const panels={Content:FolderTree,Design:Palette,Homepage:LayoutTemplate,Navigation:ListTree,Projects:BriefcaseBusiness,Identity:UserRound,Links:Link2,Address:Globe,Presets:Layers,History,Transfer:ArrowLeftRight};
+const panels={Content:FolderTree,Design:Palette,Homepage:LayoutTemplate,Navigation:ListTree,Projects:BriefcaseBusiness,Identity:UserRound,Links:Link2,'RSS & Feeds':Rss,Address:Globe,Presets:Layers,History,Transfer:ArrowLeftRight};
 type Panel=keyof typeof panels;
 type Update=(next:StudioSettings)=>void;
 type Props={
@@ -43,8 +46,8 @@ function content(vault:Vault,includeMetadata:boolean) {
       tags:locked?[]:readerTags(body,includeMetadata?propertyTags:[])});
   }
   for(const {path} of vault.resources ?? []) files.push({path,id:path,group:'resourcePaths',locked:privatePath(path)});
-  for(const {id,name,mime} of vault.media) if(!/\.sdocx$/i.test(name)) {
-    files.push({path:`Media/${name}`,id,group:'mediaIds',locked:false,pdf:mime==='application/pdf',image:mime.startsWith('image/')});
+  for(const {id,name,mime,path} of vault.media) if(!/\.sdocx$/i.test(name)) {
+    files.push({path:mediaPath({path,name}),id,group:'mediaIds',locked:false,pdf:mime==='application/pdf',image:mime.startsWith('image/')});
   }
   return files.sort((a,b)=>a.path.localeCompare(b.path,undefined,{numeric:true}));
 }
@@ -63,29 +66,42 @@ function dependencies(vault:Vault,settings:StudioSettings,files:Entry[]) {
       if(target) {suggest(target.path);continue;}
       const ref=href.replace(/^#wiki\//,'');
       const media=findMedia(vault.media,ref);
-      if(media) suggest(`Media/${media.name}`);
+      if(media) suggest(mediaPath(media));
       else {
         try {suggest(decodeURIComponent(ref.split('#')[0]));} catch { /* malformed reference */ }
       }
     }
   }
+  const boards:string[]=[];
   for(const file of vault.resources ?? []) if(settings.resourcePaths?.includes(file.path) && /\.canvas$/i.test(file.path)) {
     try {
       const board=JSON.parse(file.text);
+      const missing=new Set<string>();
+      let count=0;
       for(const node of board.nodes) {
-        if(node?.type==='file') suggest(node.file);
-        if(node?.type==='group') suggest(node.background);
+        const ref=node?.type==='file'?node.file:node?.type==='group'?node.background:undefined;
+        if(!ref)continue;
+        const match=attachment(vault.media,ref);
+        const target=match?mediaPath(match):ref;
+        const entry=paths.get(target);
+        if(!entry||entry.locked||/\.canvas$/i.test(target)||!settings[entry.group]?.includes(entry.id)){
+          missing.add(target);suggest(target);
+        }else count++;
       }
-    } catch { /* The server validates malformed boards on review. */ }
+      boards.push(`${file.path} · ${board.nodes.length} ${board.nodes.length===1?'card':'cards'} · ${count} ${count===1?'reference':'references'} resolved`+
+        (missing.size?`. Check path or selection: ${[...missing].join(', ')}`:''));
+    } catch {boards.push(`${file.path} · Check Canvas source`);}
   }
-  return [...references.values()];
+  return {suggestions:[...references.values()],boards};
 }
 
 function PublicationTree({vault,files,settings,update}:{vault:Vault;files:Entry[];settings:StudioSettings;update:Update}) {
   const [query,search]=useState('');
   const [filter,show]=useState('All');
-  const suggestions=useMemo(()=>dependencies(vault,settings,files),[vault,settings.included,settings.resourcePaths,settings.mediaIds,files]);
+  const {suggestions,boards}=useMemo(()=>dependencies(vault,settings,files),[vault,settings.included,settings.resourcePaths,settings.mediaIds,files]);
   const selected=(file:Entry)=>settings[file.group]?.includes(file.id) ?? false;
+  const included=new Set(files.filter(selected).map(f=>f.path));
+  const omitted=vault.livePaths?.filter(p=>!included.has(p))??[];
   const matches=files.filter(file=>file.path.toLowerCase().includes(query.trim().toLowerCase()) &&
     (filter==='All' || (filter==='Selected'?selected(file):!selected(file))));
   function toggle(items:Entry[],on:boolean) {
@@ -147,6 +163,13 @@ function PublicationTree({vault,files,settings,update}:{vault:Vault;files:Entry[
         {matches.length?branch(matches):<small>{files.length?'No matching files.':'Create a note in the editor to get started.'}</small>}
       </div>
       <small>Folder checkboxes select the visible files now. New files stay private.</small>
+      {!!(boards.length||omitted.length)&&<section className="studio-options" style={{overflowWrap:'anywhere'}}>
+        <strong>Publication check</strong>
+        {boards.map(message=><p key={message}>{message}</p>)}
+        {!!omitted.length&&<details open><summary>Live paths omitted · {omitted.length}</summary>
+          <small>These paths will disappear from the site on publication. Check moved files and exclusions.</small>
+          {omitted.map(path=><div key={path}>{path}</div>)}</details>}
+      </section>}
       <FolderRules files={files} settings={settings} update={update}/>
       {!!suggestions.length && <details className="studio-options">
         <summary>Excluded references · {suggestions.length}</summary>
@@ -219,7 +242,8 @@ function Address({settings,update,vault}:{settings:StudioSettings;update:Update;
     {!vault.publicSlug && <label>Custom path (optional)
       <input autoCapitalize="none" spellCheck={false} maxLength={48} value={settings.slug ?? ''} placeholder="my-notebook"
         onChange={e=>update({...settings,slug:e.target.value.toLowerCase() || undefined,
-          ...(!e.target.value && settings.design?.discovery==='sitemap' && {design:{...settings.design,discovery:'default'}})})}/>
+          ...(!e.target.value && (settings.design?.discovery==='sitemap' || settings.design?.rss) &&
+            {design:{...settings.design,rss:false,discovery:settings.design.discovery==='sitemap'?'default':settings.design.discovery}})})}/>
     </label>}
     <small>{vault.publicSlug?'This address is reserved for this vault, even when offline.':'Use 3–48 lowercase letters, numbers and single hyphens. Preview checks availability. The path becomes permanent when published.'}</small>
     <small>Your original reader link continues to work while published.</small>
@@ -234,6 +258,17 @@ function Address({settings,update,vault}:{settings:StudioSettings;update:Update;
       <div className="studio-address"><strong>Sitemap after publishing</strong><small>{link}/sitemap.xml</small>
         <small>Includes the homepage and listed note URLs only.</small></div>:
       !slug && <small>Choose a custom path to enable a sitemap.</small>}
+    <label className="check"><input type="checkbox" disabled={!slug || !validSlug(slug)}
+      checked={!!settings.design?.rss} onChange={e=>update({...settings,design:{...settings.design,rss:e.target.checked}})}/>
+      Publish RSS feed</label>
+    <small>{!slug?'Choose a custom path first. ':''}Subscribers receive listed note titles, summaries or excerpts, dates and links. Feed apps may keep copies after withdrawal.</small>
+    {settings.design?.rss && slug && validSlug(slug) && <div className="studio-address">
+      <strong>RSS after publishing</strong><small>{link}/rss.xml</small>
+      <button className="secondary" onClick={async()=>{
+        try {await navigator.clipboard.writeText(link+'/rss.xml');status('RSS link copied');}
+        catch {status('Copy the RSS link shown below.');}
+      }}><Copy/>Copy RSS link</button>
+    </div>}
     <strong>Publishing host</strong><small>{origin.origin}</small>
     {['localhost','127.0.0.1','[::1]'].includes(origin.hostname)
       ? <p>Local preview environment. This address only works on this computer. Internet hosting requires a deployment.</p>
@@ -304,6 +339,7 @@ export default function Studio({vault,settings,workspaceId,endpoint,busy,savingS
         </Suspense>}
         {panel==='Links' && <Links links={settings.design?.links} change={links=>edit({...settings,design:{...settings.design,links}})}/>}
         {panel==='Address' && <Address {...{settings,vault}} update={edit}/>}
+        {panel==='RSS & Feeds' && <StudioFeeds {...{settings,vault,endpoint}} update={edit} address={()=>select('Address')}/>}
         {panel==='Presets' && <Suspense fallback={<small>Opening presets…</small>}>
           <Presets {...{endpoint,settings,files}} revision={vault.revision} canSave={!busy && !unsavedSettings}
             apply={next=>{edit(next);select('Content');}}/>

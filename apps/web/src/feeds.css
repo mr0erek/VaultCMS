@@ -1,0 +1,74 @@
+.feeds > [role=status] { margin-bottom: 1rem; font-size:.9rem }
+.feeds .feed-saving { position:absolute; clip-path:inset(50%); width:1px; height:1px; overflow:hidden }
+.feeds svg { width:1.05rem; height:1.05rem; flex:none }
+.feed-empty { display:grid; justify-items:center; text-align:center; gap:1rem; padding:clamp(2rem,7vw,6rem) 1rem }
+.feed-empty p { max-width:26rem }
+.feed-empty .tile { width:3.5rem; height:3.5rem }
+.feed-empty svg { width:1.7rem; height:1.7rem }
+.feed-layout { display:grid; grid-template-columns:minmax(12rem,24%) minmax(0,1fr); align-items:start; gap:1.3rem }
+.sources { display:grid; gap:.4rem; grid-template-columns:minmax(0,1fr); padding:.8rem; position:sticky; top:1rem; max-height:calc(100dvh - 2rem); overflow:auto }
+.sources button { width:100%; justify-content:start; text-align:left; padding:.65rem; font-size:.86rem }
+.sources .source { padding-left:1.65rem }
+.sources button small { margin-left:auto }
+.sources > small { border-top:1px solid var(--line); padding:.9rem .45rem .25rem; font-size:.76rem }
+.feed-list { padding:0 }
+.feed-picker { display:none }
+.feed-progress,.feed-controls { display:flex; align-items:center; gap:.7rem }
+.feed-progress { margin-bottom:1rem; flex-wrap:wrap }
+.feed-progress progress { height:.4rem; min-width:0; flex:1; accent-color:var(--accent) }
+.feed-controls { padding:1rem 1rem 0 }
+.feed-controls .search { width:auto; flex:1; min-width:0; display:flex; gap:.1rem }
+.feed-controls .search:focus-within { border-color:var(--accent) }
+.feed-controls select { width:auto; font-size:.82rem; padding:.5rem; background:var(--surface) }
+.feed-details,.feed-tabs { padding:1rem }
+.feed-details { padding-bottom:0 }
+.feed-tabs,.feed-list .actions { gap:.35rem }
+.feed-list button { padding:.5rem .7rem; font-size:.82rem }
+.feed-article { border-top:1px solid var(--line); padding:1.05rem clamp(1rem,2vw,1.75rem) }
+.feed-article .row { flex-wrap:nowrap }
+.feed-article .row small { min-width:0; display:block; overflow-wrap:anywhere }
+.feed-article .row b { font-weight:550 }
+.feed-article[data-unread=true] .row b { color:var(--accent) }
+.feed-article[data-unread=true] .row b::before { content:""; display:inline-block; width:.48rem; height:.48rem; border-radius:50%; background:currentColor; margin-right:.45rem; vertical-align:.08rem }
+.feed-article[data-unread=false] h2 a { font-weight:550 }
+.feed-summary summary { display:block; margin-top:.7rem; font-size:.94rem; line-height:1.7; overflow-wrap:anywhere }
+.feed-summary summary b { font-size:.84rem; color:var(--accent) }
+.feed-summary[open] summary :is(span,b:first-of-type),.feed-summary:not([open]) summary b:last-child { display:none }
+.feed-article h2 a { color:inherit; font-size:1.17rem; line-height:1.4 }
+.feed-article h2 a:hover { color:var(--accent) }
+.feed-article p { margin-top:.7rem; line-height:1.7; font-size:.94rem }
+.feed-article .actions { margin:.85rem 0 0 -.7rem }
+.feed-article .actions svg { color:var(--accent); width:.95rem }
+.feeds dialog form { margin-top:1.25rem }
+@media (prefers-reduced-motion:no-preference) {
+  .feed-article, .feed-summary[open] p, .feed-tabs small { animation:ui-enter .16s ease-out }
+  .feed-article { transition:background-color .16s }
+  .feed-article h2 svg { transition:translate .18s }
+  .feed-article h2 a:hover svg { translate:2px -2px }
+}
+@media (hover:hover) {
+  .feed-article:hover { background:color-mix(in srgb,var(--raised) 45%,transparent) }
+}
+@media (max-width: 960px) {
+  .feed-layout { grid-template-columns:minmax(0,1fr); gap:.7rem }
+  .feed-picker { display:flex; gap:.55rem; justify-content:start; padding:.75rem; min-width:0 }
+  .feed-picker span { white-space:nowrap; text-overflow:ellipsis; overflow:hidden }
+  .feed-picker small { margin-left:auto; white-space:nowrap; font-weight:400; font-size:.75rem }
+  .feed-picker[aria-expanded=true] svg:last-child { rotate:180deg }
+  .sources[data-expanded=false] { display:none }
+  .sources { max-height:16rem; position:static }
+  @media (prefers-reduced-motion:no-preference) {
+    .sources { animation:ui-enter .16s ease-out }
+    .feed-picker svg { transition:rotate .16s }
+  }
+}
+@media (max-width:540px) {
+  .feed-tabs { padding:.75rem .5rem }
+  .feed-tabs button { font-size:.78rem; padding:.45rem; gap:.25rem }
+  .feed-tabs button small { font-size:.72rem }
+  .feed-controls { padding:.8rem .75rem 0; gap:.4rem; flex-wrap:wrap }
+  .feed-controls .search { flex-basis:10rem }
+  .feed-controls select { font-size:.78rem }
+  .feed-list .star { min-height:44px; min-width:44px }
+  .feed-list .actions button { min-height:40px }
+}

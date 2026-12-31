@@ -1,18 +1,20 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState, type FormEvent } from 'react';
+import { Rss } from 'lucide-react';
 import { ArrowUpRight, BookOpen, Boxes, ChevronDown, Clock3, FilePenLine, Globe, History, House, LogOut, Menu, Monitor, Moon, PanelLeft, Paperclip, Plus, RefreshCw, Search, Star, Sun, Trash2, Upload, X } from 'lucide-react';
 import { ApiError, errorMessage, formatBytes, request, uploadFile, vaultsPath, type NoteFile, type Theme, type User, type Workspace } from './api';
 import { Brand } from './App';
 import { Security } from './Security';
 import { SharedBoards } from './SharedBoards';
-import { mediaExtensions, readNotes } from './files';
+import { importedPath, mediaExtensions, readNotes } from './files';
 import { ReleaseHistory } from './ReleaseHistory';
 import { Overview, WorkspaceSearch, type Item } from './Overview';
 
 type Dialog = 'workspace' | 'vault' | 'import';
+const FeedReader=lazy(()=>import('./FeedReader'));
 const sections = [
   ['home', 'Home', House], ['vaults', 'My vaults', Boxes], ['recent', 'Recent', Clock3],
   ['favorites', 'Favorites', Star], ['unpublished', 'Unpublished', FilePenLine], ['media', 'Media', Paperclip],
-  ['websites', 'Websites', Globe], ['releases', 'Imported releases', History], ['trash', 'Trash', Trash2],
+  ['rss', 'RSS Reader', Rss], ['websites', 'Websites', Globe], ['releases', 'Imported releases', History], ['trash', 'Trash', Trash2],
 ] as const;
 
 function CreateDialog({ mode, close, create }: {
@@ -58,7 +60,7 @@ function CreateDialog({ mode, close, create }: {
       for (const [index, file] of media.entries()) {
         setProgress(`Uploading ${index + 1} of ${media.length} · ${file.name}`);
         try {
-          revision = (await uploadFile(vault.endpoint, revision, file)).revision;
+          revision = (await uploadFile(vault.endpoint, revision, file,importedPath.get(file))).revision;
         } catch (cause) {
           setError(`Vault created with ${index} of ${media.length} attachments. ${file.name}: ${errorMessage(cause)} Add remaining files in the media library.`);
           setCreated(vault.route);
@@ -86,7 +88,7 @@ function CreateDialog({ mode, close, create }: {
         <label className="check"><input type="checkbox" checked={includeMedia} disabled={busy}
           onChange={(e) => { setIncludeMedia(e.target.checked); setFiles(undefined); setError(''); }} />
           Include supported media in the private library</label>
-        {includeMedia && <small>Choose files with unique names. Attachments are collected under Media/ on export.</small>}
+        {includeMedia && <small>Choose unique attachment names. Folder and ZIP imports retain their paths.</small>}
         <div className="actions">
           <label className="btn secondary">Files or ZIP<input className="file-picker" type="file" multiple accept={`.md,.markdown,.canvas,.base,.zip${includeMedia ? ',' + mediaExtensions : ''}`} disabled={busy} onChange={(e) => select(e.target)} /></label>
           <label className="btn secondary">Choose folder<input className="file-picker" type="file" multiple {...{ webkitdirectory: '' }} disabled={busy} onChange={(e) => select(e.target)} /></label>
@@ -248,7 +250,7 @@ export function Dashboard({ user, initialWorkspace, section, onSessionEnd, onThe
           {key === 'favorites' && !!items && <span>{items.reduce((n, v) => n + v.notes.filter((note) => v.favoriteIds?.includes(note.id)).length, 0)}</span>}
         </button>)}
       </nav>}
-      <div className="space-info"><BookOpen />{items?.length ?? 0} vaults · {formatBytes(items?.reduce((sum, v) => sum + v.mediaBytes, 0) ?? 0)} media</div>
+      <div className="space-info"><BookOpen />{items?.length ?? 0} {items?.length===1?'vault':'vaults'} · {formatBytes(items?.reduce((sum, v) => sum + v.mediaBytes, 0) ?? 0)} media</div>
     </aside>
     <div className="desk" inert={mobileMenu}>
       <header className="desk-bar">
@@ -258,7 +260,7 @@ export function Dashboard({ user, initialWorkspace, section, onSessionEnd, onThe
         <button className="plain find" aria-label="Search workspace" disabled={!items} onClick={() => setSearch(true)}>
           <Search /><span>Search workspace</span><kbd>Ctrl K</kbd>
         </button>
-        {view !== 'releases' && <button className="icon reload" aria-label="Refresh overview" title="Refresh overview"
+        {view !== 'releases' && view !== 'rss' && <button className="icon reload" aria-label="Refresh overview" aria-busy={refreshing} title="Refresh overview"
           disabled={refreshing || !id} onClick={() => { setError(''); setRefresh((n) => n + 1); }}><RefreshCw /></button>}
         <label className="appearance" title={`Appearance: ${theme}`}><Appearance />
           <select aria-label="Appearance" disabled={savingTheme} value={theme} onChange={(event) => saveTheme(event.target.value as Theme)}>
@@ -281,7 +283,9 @@ export function Dashboard({ user, initialWorkspace, section, onSessionEnd, onThe
       {error && <p className="error" role="alert">{error} <button onClick={() => location.reload()}>Retry</button></p>}
       {!workspaces && !error && <p role="status">Loading workspaces…</p>}
       {workspaces && !workspace && <button onClick={() => setMode('workspace')}>Create workspace</button>}
-      {workspace && (view === 'releases' ? <ReleaseHistory key={workspace.id} workspace={workspace} onSessionEnd={onSessionEnd} /> : <>
+      {workspace && (view === 'rss' ? <Suspense fallback={<p>Loading reader…</p>}>
+        <FeedReader key={workspace.id} workspace={workspace} vaults={items ?? []} saved={()=>setRefresh(n=>n+1)} onSessionEnd={onSessionEnd} />
+      </Suspense> : view === 'releases' ? <ReleaseHistory key={workspace.id} workspace={workspace} onSessionEnd={onSessionEnd} /> : <>
         <div className="row heading">
           <div><p className="eyebrow">{workspace.name} / Workspace</p><h1>{view === 'home' ? 'Workspace overview' : label}</h1></div>
           <div className="actions">
@@ -289,8 +293,10 @@ export function Dashboard({ user, initialWorkspace, section, onSessionEnd, onThe
             <button onClick={() => setMode('vault')}><Plus /> Create vault</button>
           </div>
         </div>
-        {!items && !error && <p role="status">Loading vaults…</p>}
-        {items && <Overview items={items} workspace={workspace.id} view={view} favorite={favorite} />}
+        {!items && !error && <div className="overview-loading" role="status">
+          <small>Loading vaults…</small><div aria-hidden="true"><i/><i/><i/><i/></div>
+        </div>}
+        {items && <Overview key={view} items={items} workspace={workspace.id} view={view} favorite={favorite} />}
       </>)}
       </main>
     </div>

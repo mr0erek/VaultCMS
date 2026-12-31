@@ -251,6 +251,22 @@ summary { cursor: pointer; color: var(--accent); }
 .panes .cm-content { padding: 1.5rem clamp(1rem, 3vw, 3rem); line-height: 1.8; }
 .panes .cm-line { overflow-wrap: anywhere; }
 .panes .prose { background: var(--surface); padding: 1.5rem clamp(1rem, 3vw, 3rem); }
+.panes .prose:focus-visible { outline-offset:-3px }
+.panes.read .prose > * { max-width:48rem; margin-inline:auto }
+.panes.read .prose > .attachment { max-width:min(100%,48rem) }
+@media (prefers-reduced-motion:no-preference) {
+  .panes.read .prose { animation:ui-enter .16s ease-out }
+  @supports (animation-timeline:scroll()) {
+    @keyframes reading-distance { from { transform:scaleX(0) } to { transform:scaleX(1) } }
+    @media (min-width:851px) {
+      .panes .prose::before {
+        content:""; display:block; position:sticky; top:-1.5rem; z-index:1;
+        height:3px; margin:-3px calc(-1 * clamp(1rem,3vw,3rem)) 0; background:var(--accent);
+        transform-origin:left; transform:scaleX(0); animation:reading-distance linear both; animation-timeline:scroll(nearest);
+      }
+    }
+  }
+}
 fieldset { border: 1px solid var(--line); padding: .8rem; min-width: 0; border-radius: .6rem; }
 legend { font-size: .88rem; }
 .check { display: flex; align-items: center; overflow-wrap: anywhere; padding: .28rem 0; }

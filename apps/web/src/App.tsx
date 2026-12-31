@@ -144,7 +144,7 @@ export default function Cloud() {
     return () => controller.abort();
   }, []);
 
-  const editor = /^#\/vault\/([a-f0-9]{24})\/([a-f0-9]{24})(?:\/(studio|canvas|canvas-saved|new|media|trash|graph|[a-f0-9-]{36}))?$/.exec(route);
+  const editor = /^#\/vault\/([a-f0-9]{24})\/([a-f0-9]{24})(?:\/(studio|canvas(?:\/[^/]+)?|canvas-saved|new|import|media|trash|graph|[a-f0-9-]{36}))?$/.exec(route);
   const shared = /^#\/shared-canvas\/([a-f0-9-]{36})$/.exec(route);
   const loading = shared || editor?.[3]==='canvas' ? <CanvasLoading /> : <p className="center" role="status">Opening VaultCMS…</p>;
   if (site) return loading;

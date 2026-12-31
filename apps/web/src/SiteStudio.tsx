@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import {mediaPath} from '../../vault-paths.mjs';
 import { ArrowDown, ArrowUp, ExternalLink, Globe, GripVertical, Maximize2, Minimize2, Monitor, Smartphone, Tablet } from 'lucide-react';
 import { errorMessage, request, themes, type Design, type ShortcutTarget, type Site, type StudioSettings, type Vault } from './api';
 import { BlockEditor, blockLabels, blockTargets } from './StudioBlocks';
@@ -86,7 +87,7 @@ export function SiteOptions({ vault, settings, update, busy, panel, listed }: {
   const blocks=design.customBlocks ?? [];
   const images = vault.media.filter(file => file.mime.startsWith('image/') && settings.mediaIds?.includes(file.id) && !settings.unlistedMedia?.includes(file.id));
   const change = (patch: Design) => update({ ...settings, design: { ...design, ...patch } });
-  const toggle = (name: 'cover' | 'folders' | 'tags' | 'graph' | 'about' | 'walkthrough' | 'metadata' | 'lessons'|'showMeta'|'diagrams'|'autoGuide'|'motion', label: string, enabled = true) =>
+  const toggle = (name: 'cover' | 'folders' | 'tags' | 'graph' | 'about' | 'walkthrough' | 'metadata' | 'lessons'|'showMeta'|'diagrams'|'autoGuide'|'motion'|'floatingMap'|'mapLeft'|'mapExpanded', label: string, enabled = true) =>
     <label className="check"><input type="checkbox" checked={design[name] ?? enabled}
       onChange={event => change({ [name]: event.target.checked })} />{label}</label>;
   const choose = (name: 'diffNote'|'featuredNote', label: string, fallback: string) =>
@@ -227,10 +228,21 @@ export function SiteOptions({ vault, settings, update, busy, panel, listed }: {
     {design.menuMode!=='manual' && toggle('folders','Vault folders')}
     {design.menuMode!=='manual' && design.folders!==false && <DirectoryLabels design={design} change={change} paths={[
       ...selected.map(n=>n.path),...resourcePaths.filter(p=>!settings.unlistedResources?.includes(p)),
-      ...vault.media.filter(f=>settings.mediaIds?.includes(f.id) && !settings.unlistedMedia?.includes(f.id)).map(f=>`Media/${f.name}`)
+      ...vault.media.filter(f=>settings.mediaIds?.includes(f.id) && !settings.unlistedMedia?.includes(f.id)).map(mediaPath)
     ]}/>}
     {toggle('tags','Tag list')}
     {toggle('graph','Graph navigation and overview')}
+    {design.graph!==false && <>
+      {toggle('floatingMap','Floating knowledge graph',false)}
+      {design.floatingMap && <>
+        <label>Initial graph depth<select value={design.mapDepth??1} onChange={e=>change({mapDepth:Number(e.target.value)})}>
+          <option value={1}>1 hop</option><option value={2}>2 hops</option><option value={3}>3 hops</option>
+        </select></label>
+        {toggle('mapLeft','Dock on the left',false)}
+        {toggle('mapExpanded','Open automatically',false)}
+        <small>Readers can trace connections between listed notes. Reading trails last until the page reloads.</small>
+      </>}
+    </>}
     {design.menuMode!=='manual' && toggle('about','About page link')}
     <details className="studio-options" open><summary>Order primary links</summary>
       <Order labels={primaryLinks} items={design.navigation ?? Object.keys(primaryLinks)} change={navigation => change({ navigation })} />
@@ -465,7 +477,7 @@ export function SitePreview({ workspaceId, vault, preview, busy, publish, rollba
         {[...preview.notes, ...(preview.resources ?? [])].map(file => <details key={file.path}>
           <summary>{file.path}{file.unlisted?' · Unlisted':''}</summary><pre>{JSON.stringify(file, null, 2)}</pre>
         </details>)}
-        {preview.media?.map(file => <div key={file.id}>Media/{file.name} · {file.mime} · {file.size} bytes{file.unlisted?' · Unlisted':''}</div>)}
+        {preview.media?.map(file => <div key={file.id}>{mediaPath(file)} · {file.mime} · {file.size} bytes{file.unlisted?' · Unlisted':''}</div>)}
       </details>
     </div>
     <div className="site-stage" ref={stage}>

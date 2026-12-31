@@ -9,11 +9,40 @@ import { CanvasLoading } from './CanvasLoading';
 import { useCanvasFiles } from './useCanvasFiles';
 import './resources.css';
 import { CanvasIllustration } from './CanvasChrome';
+import {mediaPath} from '../../vault-paths.mjs';
 
 type Version = NoteFile & { id: string; at: string; revision: number };
-type Props = { endpoint: string; dirty: RefObject<boolean>; vault?: Vault; home?: string; initial?: Parameters<typeof useCanvasFiles>[2] };
+type Props = { endpoint: string; dirty: RefObject<boolean>; vault?: Vault; home?: string; initial?: Parameters<typeof useCanvasFiles>[2];openPath?:string };
 const panels = { history: 'File history', trash: 'File trash', share: 'Share canvas' };
 const timestamp = (at: string) => new Date(at).toLocaleString();
+
+function ObsidianAccess({endpoint,path,store}:{endpoint:string;path:string;store:ReturnType<typeof useCanvasFiles>}) {
+  const [token,setToken]=useState('');
+  const [pending,setPending]=useState(false);
+  const [error,fail]=useState('');
+  const device=store.saved?.devices?.find(d=>d.path===path);
+  async function change(enable:boolean) {
+    setPending(true);fail('');setToken('');
+    try {
+      const result=await request<{token?:string}>(endpoint+'/obsidian',{
+        method:'POST',body:JSON.stringify({enable,revision:store.revision(),path}),
+      });
+      setToken(result.token??'');
+      await store.sync();
+    } catch(e){fail(errorMessage(e));}
+    finally{setPending(false);}
+  }
+  return <fieldset><legend>Obsidian Canvas</legend>
+    <small>Allow the companion plugin to pull and replace this board for one hour. Keep the access code private. Generating another code revokes the previous one.</small>
+    {device && <small>Access expires {timestamp(device.expires)}</small>}
+    {error && <small role="alert">{error}</small>}
+    <button className="secondary" disabled={pending||store.busy} onClick={()=>change(true)}>Generate Obsidian code</button>
+    {token && <><small>Server: {location.origin}</small>
+      <label>Temporary access code<input type="password" readOnly value={token} onFocus={e=>e.target.select()}/></label>
+      <button onClick={()=>navigator.clipboard.writeText(token).catch(()=>fail('Select and copy the code manually.'))}>Copy code</button></>}
+    {(device||token) && <button className="plain danger" disabled={pending||store.busy} onClick={()=>change(false)}>Disconnect Obsidian</button>}
+  </fieldset>;
+}
 
 function Conflicts({ store }: { store: ReturnType<typeof useCanvasFiles> }) {
   const { paths, remote } = store.conflict!;
@@ -23,6 +52,7 @@ function Conflicts({ store }: { store: ReturnType<typeof useCanvasFiles> }) {
       <p>Content or editing access changed. Choose a version for each affected file. Copy any text you need before continuing. Other files merge automatically.</p>
       {paths.map(path => <fieldset key={path}><legend>{path}</legend>
         {remote.editors?.some(editor => editor.path === path) && <p>Editors with access: {remote.editors.filter(editor => editor.path === path).map(editor => editor.label).join(', ')}</p>}
+        {remote.devices?.filter(d=>d.path===path).map(d=><p key={path}>Obsidian can read and replace this board until {timestamp(d.expires)}.</p>)}
         <div className="base-controls">{(['local','remote'] as const).map(side => <div key={side}>
           <label>{side === 'local' ? 'Your edits' : 'Latest saved version'}
             <textarea readOnly rows={8} value={(side === 'local' ? store.files : remote.files).find(item => item.path === path)?.text ?? '(Deleted)'} />
@@ -68,11 +98,11 @@ function SwitchFile({files, recent, select, close}:{
   </Modal>;
 }
 
-export default function Resources({ endpoint, dirty, vault, home, initial }: Props) {
+export default function Resources({ endpoint, dirty, vault, home, initial,openPath }: Props) {
   const store = useCanvasFiles(endpoint, dirty, initial);
   const { files, saved, busy, error, setError, change, sync, closed, conflict } = store;
   const recentKey = `vaultcms:recent:${endpoint}`;
-  const [path, setPath] = useState(()=>recentFiles(recentKey)[0] ?? '');
+  const [path, setPath] = useState(()=>openPath??recentFiles(recentKey)[0] ?? '');
   const [switching,setSwitching] = useState(false);
   const [destination, setDestination] = useState('');
   const [name, setName] = useState('');
@@ -109,6 +139,7 @@ export default function Resources({ endpoint, dirty, vault, home, initial }: Pro
   const repair = useMemo(()=>file && canvas && !board ? repairDimensions(file.text) : undefined,[file,canvas,board]);
   const base = useMemo(() => file && !canvas && baseDocument(file.text), [file, canvas]);
   const editors = saved?.editors?.filter(item => item.path === file?.path) ?? [];
+  const linked = saved?.devices?.some(item=>item.path===file?.path&&Date.parse(item.expires)>Date.now());
   // A remote deletion can switch the selected file. Never carry a pending
   // recipient code or a history selection over to the replacement.
   useEffect(() => {
@@ -214,6 +245,7 @@ export default function Resources({ endpoint, dirty, vault, home, initial }: Pro
       <button type="submit" disabled={!name.trim() || files.length>=50}><Workflow />New Canvas</button>
       <button type="button" className="secondary" disabled={!name.trim() || files.length>=50} onClick={()=>create('.base')}><Table2 />New Base</button>
     </div>
+    {home && <button type="button" className="plain" disabled={!!destination || !!conflict} onClick={()=>leave(`${home}/import`)}><FolderOpen/>Import files</button>}
   </form>;
   const trashButton = vault && <button className="plain" disabled={locked} onClick={()=>{setChoicesOpen(false);setPanel('trash');}}><Trash2 /> File trash ({saved.trash?.length ?? 0})</button>;
   return <main className={`resource-editor${focus ? ' focused' : ''}`} ref={editor} inert={store.deleting || converting}>
@@ -234,7 +266,7 @@ export default function Resources({ endpoint, dirty, vault, home, initial }: Pro
         {file && <><i className={error?'failed':pending?'pending':''} /><span>{error?'Check save':pending ? store.saving ? 'Saving…' : 'Unsaved' : 'Saved'}</span></>}
       </small>
       {!focus && file && <>
-        {vault && canvas && <button className="secondary" disabled={locked} onClick={() => setPanel('share')} aria-label="Share"><Share2 /><span>Share{editors.length ? ` (${editors.length})` : ''}</span></button>}
+        {vault && canvas && <button className="secondary" disabled={locked} onClick={() => setPanel('share')} aria-label="Share"><Share2 /><span>Share{editors.length ? ` (${editors.length})` : linked?' · Obsidian':''}</span></button>}
         <button aria-label="Done" title="Save and return" disabled={!!destination || !!conflict} onClick={()=>leave(home ? `${home}/canvas-saved` : back)}>
           <Check /><span>Done</span></button>
       </>}
@@ -302,7 +334,7 @@ export default function Resources({ endpoint, dirty, vault, home, initial }: Pro
         } : undefined}
         undo={stack.past.length ? () => step(stack.past, stack.future) : undefined}
         redo={stack.future.length ? () => step(stack.future, stack.past) : undefined}
-        paths={currentVault ? [...currentVault.notes.map(item => item.path), ...currentVault.media.map(item => `Media/${item.name}`),
+        paths={currentVault ? [...currentVault.notes.map(item => item.path), ...currentVault.media.map(mediaPath),
           ...files.filter(item => /\.base$/i.test(item.path)).map(item => item.path)] : []} />
         : base && <div className="base-editor"><BaseEditor key={`${file.path}:${store.epoch}`} data={base} update={update}
           notes={currentVault?.notes} home={home} leave={leave} /></div>}
@@ -316,7 +348,7 @@ export default function Resources({ endpoint, dirty, vault, home, initial }: Pro
             <summary>{timestamp(item.at)} · revision {item.revision}</summary>
             <textarea readOnly rows={8} value={item.text} aria-label="Saved source" />
             <button disabled={locked || item.path !== file?.path} onClick={() => {
-              if (confirm(`Restore this version? The change will autosave${editors.length ? ' and be visible to current editors' : ''}.`)) { update(item.text); setPanel(undefined); }
+              if (confirm(`Restore this version? The change will autosave${editors.length || linked ? ' and be visible to current editors or linked devices' : ''}.`)) { update(item.text); setPanel(undefined); }
             }}>Restore version</button>
           </details>)}
         </>}
@@ -332,6 +364,8 @@ export default function Resources({ endpoint, dirty, vault, home, initial }: Pro
         </>}
         {panel === 'share' && file && <>
           <strong>{file.path}</strong>
+          {!editors.length && <ObsidianAccess key={file.path} {...{endpoint,path:file.path,store}}/>}
+          {linked && <small>Granting another editor access will disconnect Obsidian.</small>}
           <p>Editors can read and change the entire Canvas source, including file paths, plugin fields and lesson answers. Linked notes, media and publishing controls stay private.</p>
           {editors.map(item => <div className="row" key={item.id}>{item.label}
             <button className="secondary danger" disabled={locked} onClick={() => void sync({ action: 'revoke', id: item.id })}>Revoke</button></div>)}

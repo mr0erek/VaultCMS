@@ -21,10 +21,10 @@ function Review({preset,settings,files,apply}:Pick<Props,'files'|'settings'|'app
   const changed=choices.filter(({file,state})=>state!==visibility(settings,file));
   const count=saved.included.length+(saved.mediaIds?.length ?? 0)+(saved.resourcePaths?.length ?? 0);
   const missing=count-choices.filter(item=>item.state!=='private').length;
-  const {discovery,metadata,walkthrough,autoGuide,lessons,boards,projects}=settings.design ?? {};
+  const {discovery,rss,metadata,walkthrough,autoGuide,lessons,boards,projects}=settings.design ?? {};
   const next:StudioSettings={
     ...settings,title:saved.title,theme:saved.theme,
-    design:{...saved.design,discovery,metadata,walkthrough,autoGuide,lessons,boards,projects},
+    design:{...saved.design,discovery,rss,metadata,walkthrough,autoGuide,lessons,boards,projects},
     visibilityRules:restoreRules?saved.visibilityRules:settings.visibilityRules,
   };
   const draft=restoreFiles?restoreSelection(settings,next,choices):pruneDesign(next);
@@ -40,7 +40,7 @@ function Review({preset,settings,files,apply}:Pick<Props,'files'|'settings'|'app
       <dt>Public links</dt><dd>{(layout?.links?.length ?? 0)+(layout?.homeBlocks?.filter(b=>b.kind==='button' &&
         !layout.homeNote && !layout.homeCanvas && layout.sections?.includes(b.key)).length ?? 0)}</dd>
     </dl>
-    <small>Restores the profile, design, homepage and navigation. Your address, indexing, metadata permissions, projects and existing lesson preferences stay with the current vault.</small>
+    <small>Restores the profile, design, homepage and navigation. Your address, RSS, indexing, metadata permissions, projects and existing lesson preferences stay with the current vault.</small>
     <details><summary>Inspect layout and public text</summary>
       <pre>{JSON.stringify({title:saved.title,theme:saved.theme,design:saved.design},null,2)}</pre>
     </details>

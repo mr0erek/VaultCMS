@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import {mediaPath,pathsConflict} from '../../vault-paths.mjs';
 import { openAsBlob } from 'node:fs';
 import { samsungArchive } from './samsungArchive.js';
 import { pipeline } from 'node:stream/promises';
@@ -24,6 +25,7 @@ const supported = new Map([
 ]);
 
 export interface Media {
+  path?:string;
   id: string;
   name: string;
   size: number;
@@ -31,14 +33,15 @@ export interface Media {
 }
 export interface StoredMedia extends Media { backend: keyof Storage }
 
-export function describe({ id, name, size, mime }: Media): Media {
-  return { id, name, size, mime };
+export function describe({ id, name, size, mime, path }: Media): Media {
+  return { id, name, size, mime, ...(path && {path}) };
 }
 export function mediaUsage(storage: Storage) {
   return { backend: storage.r2 ? 'r2' : storage.local ? 'local' : 'disabled', fileLimit, vaultLimit, countLimit };
 }
 
 const upload = z.object({
+  path:z.string().max(240).optional(),
   name: z.string().trim().min(1).max(150).refine((name) => !/^[._]|[\\/:*?"<>|#\[\]\x00-\x1f\x7f]/.test(name)),
   revision: z.coerce.number().int().positive(),
 });
@@ -80,8 +83,11 @@ export function publishedMedia(vaults: Collection<Vault>, storage: Storage): Req
   return async (request, response) => {
     const _id = objectId(String(request.params.siteId));
     const vault = _id && await vaults.findOne({ _id, 'live.media.id': String(request.params.fileId) },
-      { projection: { media: 1 } });
+      { projection: { media: 1, 'live.media':1 } });
     if (!vault) return response.status(404).json({ error: 'Attachment not found.' });
+    // Serve the name from the published snapshot even after a private rename.
+    const published=vault.live?.media.find(m=>m.id===request.params.fileId);
+    if(published)vault.media=vault.media?.map(m=>m.id===published.id?{...m,name:published.name}:m);
     return sendFile(request, response, vault, storage);
   };
 }
@@ -92,7 +98,8 @@ export function mediaRouter(db: Collections, storage: Storage, options: UploadOp
   router.use(async (request, response, next) => {
     const _id = objectId(String(request.params.id));
     const vault = _id && await vaults.findOne({ _id, workspaceId: response.locals.workspaceId },
-      { projection: { workspaceId: 1, media: 1, revision: 1, 'live.media': 1, 'settings.design': 1 } });
+      { projection: { workspaceId: 1, media: 1, revision: 1, 'live.media': 1, 'settings.design': 1,
+        'notes.path':1,'resources.path':1,folders:1 } });
     if (!vault) return response.status(404).json({ error: 'Vault not found.' });
     response.locals.vault = vault;
     next();
@@ -122,7 +129,11 @@ export function mediaRouter(db: Collections, storage: Storage, options: UploadOp
     const backend = storage.r2 ? 'r2' : 'local';
     const store = storage[backend];
     if (!store) return response.status(503).json({ error: unavailable });
-    const file = { id: randomUUID(), name, size, mime, backend } satisfies StoredMedia;
+    const path=input.data.path??`Media/${name}`;
+    if(path.split('/').at(-1)!==name || path.split('/').some(p=>!p||/^[._]|[. ]$|[\\:*?"<>|#\[\]\x00-\x1f]/.test(p)) ||
+      pathsConflict([path,...vault.notes.map(f=>f.path),...(vault.resources??[]).map(f=>f.path),...existing.map(mediaPath)],vault.folders))
+      return response.status(400).json({error:'Choose a valid attachment folder.'});
+    const file = { id: randomUUID(), name, size, mime, backend,...(input.data.path&&{path}) } satisfies StoredMedia;
     const key = keyFor(vault, file.id);
     const outcome = await stageUpload(db, options, request, response.locals.ownerId, size, async (source, stillActive) => {
       const detected = mime===samsung ? undefined : await fileTypeFromFile(source).catch(() => undefined);

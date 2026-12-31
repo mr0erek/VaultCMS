@@ -2,6 +2,7 @@ import { MongoServerError, type Db, type ObjectId } from 'mongodb';
 import type { ReleaseManifest } from '../../release-manifest.mjs';
 import type { Site, Vault } from './vaults.js';
 import type { StoredMedia } from './media.js';
+import type { Inbox } from './inbox.js';
 
 export interface User {
   email: string;
@@ -41,6 +42,7 @@ export async function openCollections(db: Db) {
   const workspaces = db.collection<Workspace>('workspaces');
   const releases = db.collection<Release>('releases');
   const vaults = db.collection<Vault>('vaults');
+  const rssInboxes = db.collection<Inbox>('rssInboxes');
   // Keep the private Studio library outside the vault's bounded content and
   // release document. Its _id is the vault id, with one version per library.
   const studioPresets = db.collection<{
@@ -60,6 +62,7 @@ export async function openCollections(db: Db) {
     users.createIndex({ email: 1 }, { unique: true }),
     users.createIndex({ canvasCode: 1 }, { unique: true, sparse: true }),
     vaults.createIndex({ 'canvasEditors.userId': 1 }, { sparse: true }),
+    vaults.createIndex({ 'canvasDevices.digest': 1 }, { sparse:true }),
     tickets.createIndex({ expires: 1 }, { expireAfterSeconds: 0 }),
     limits.createIndex({ expires: 1 }, { expireAfterSeconds: 0 }),
     events.createIndex({ at: 1 }, { expireAfterSeconds: 30 * 86400 }),
@@ -75,7 +78,7 @@ export async function openCollections(db: Db) {
     releases.createIndex({ workspaceId: 1, createdAt: -1, _id: -1 }),
   ]);
 
-  return { users, workspaces, releases, vaults, studioPresets, deployments, tickets, limits, events, uploads, removals };
+  return { users, workspaces, releases, vaults, rssInboxes, studioPresets, deployments, tickets, limits, events, uploads, removals };
 }
 
 export function isDuplicateKey(error: unknown) {

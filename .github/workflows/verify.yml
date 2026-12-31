@@ -48,6 +48,8 @@ jobs:
   cloud:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
+    env:
+      TEST_MONGODB_URI: mongodb://127.0.0.1:27017
     services:
       mongo:
         image: mongo:8.0@sha256:409c6c0c62512e19f2b24460e17d5114ed147d555ef4b782d72c902cb816c81c
@@ -70,8 +72,15 @@ jobs:
       - run: npm audit --audit-level=high
       - run: npm run typecheck
       - run: npm run build
-      - run: npm exec -- playwright install --with-deps chromium
-      - name: Run API and browser tests with a disposable database
-        env:
-          TEST_MONGODB_URI: mongodb://127.0.0.1:27017
-        run: npm run test:integration
+      - run: npm run build:obsidian
+      - id: browsers
+        run: npm exec -- playwright install --with-deps chromium
+      # Keep reporting independent failures once the build and browser are ready.
+      - name: Run API tests with disposable MongoDB
+        run: node --test --test-concurrency=1 --test-reporter=./test/ci.mjs api/test/*.test.mjs
+      - name: Test the packaged Obsidian companion against the local API
+        if: ${{ !cancelled() && steps.browsers.outcome == 'success' }}
+        run: node --test --test-reporter=./test/ci.mjs obsidian/test.mjs
+      - name: Run browser workflows with disposable MongoDB
+        if: ${{ !cancelled() && steps.browsers.outcome == 'success' }}
+        run: node --test --test-reporter=./test/ci.mjs test/browser.test.mjs

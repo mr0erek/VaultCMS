@@ -5,6 +5,7 @@ import { mergeFiles } from './canvasModel';
 type State = {
   revision: number; files: NoteFile[];
   editors?: { id: string; label: string; path: string }[];
+  devices?: {path:string;expires:string}[];
   trash?: { id: string; path: string; at: string }[];
 };
 export function loadCanvas(endpoint: string, signal: AbortSignal) {
@@ -16,6 +17,10 @@ type Action = { action: 'share'; code: string; path: string; label: string }
 type Conflict = { remote: State; paths: string[]; merged: NoteFile[] };
 const equal = (a: NoteFile[], b: NoteFile[]) => a.length === b.length &&
   a.every((file, i) => file.path === b[i].path && file.text === b[i].text);
+function newAccess(previous:State,remote:State,path?:string) {
+  return remote.editors?.some(e=>(!path||e.path===path)&&!previous.editors?.some(p=>p.id===e.id)) ||
+    remote.devices?.some(d=>(!path||d.path===path)&&!previous.devices?.some(p=>p.path===d.path&&p.expires===d.expires));
+}
 
 // Keep one request in flight. A save acknowledges exactly the files submitted;
 // edits made during that request remain dirty until the next acknowledgement.
@@ -51,7 +56,7 @@ export function useCanvasFiles(endpoint: string, dirty: RefObject<boolean>, init
     const attempted = uncertain.current;
     uncertain.current = undefined;
     if (previous && attempted && remote.revision === previous.revision+1 && equal(remote.files,attempted)
-        && !remote.editors?.some(editor=>!previous.editors?.some(prior=>prior.id===editor.id))) {
+        && !newAccess(previous,remote)) {
       server.current = remote;
       change(local.current);
       return;
@@ -70,9 +75,8 @@ export function useCanvasFiles(endpoint: string, dirty: RefObject<boolean>, init
         paths.push(path);
         return [];
       }
-      // Don't silently send a pending edit to a newly granted editor.
-      if (!equal(at(previous.files), at(mine)) && remote.editors?.some(editor => editor.path === path &&
-          !previous.editors?.some(prior => prior.id === editor.id))) {
+      // Don't silently send a pending edit to a new editor or linked device.
+      if (!equal(at(previous.files), at(mine)) && newAccess(previous,remote,path)) {
         paths.push(path);
         return [];
       }

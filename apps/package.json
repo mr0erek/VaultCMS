@@ -9,6 +9,7 @@
     "node": ">=22.13.0"
   },
   "scripts": {
+    "build:obsidian": "node obsidian/build.mjs",
     "dev": "node dev.mjs",
     "build": "npm run build --workspaces",
     "start": "npm run start -w @vaultcms/api",

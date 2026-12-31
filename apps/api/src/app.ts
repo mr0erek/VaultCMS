@@ -11,8 +11,11 @@ import { isDuplicateKey, type openCollections, type Release } from './db.js';
 import { appearance, releaseInput, workspaceInput } from './validation.js';
 import { publicSite, siteSlug, vaultRouter } from './vaults.js';
 import { publishedMedia } from './media.js';
+import { publicFeed } from './publicFeed.js';
+import { inboxRouter } from './inbox.js';
+import type { loadFeed } from './feedSource.js';
 import { scanFile, type Scan } from './uploads.js';
-import { sharedCanvas } from './canvas.js';
+import { sharedCanvas, obsidianCanvas } from './canvas.js';
 import type { Storage } from './storage.js';
 
 export const API_PATH = '/api/v1';
@@ -35,6 +38,7 @@ interface AppOptions {
   mfaKey?: string;
   scanner?: string;
   scan?: Scan;
+  feedLoader?: typeof loadFeed;
   accountMediaBytes?: number;
   proxyHops: number;
 }
@@ -51,7 +55,7 @@ function serializeRelease(release: WithId<Release>) {
 
 export function createApp({
   collections, sessionStore, sessionSecret, origin, production, proxyHops, storage = {}, registrationOpen = !production, sendMail, mfaKey,
-  scanner, scan = scanner ? scanFile(scanner) : undefined, accountMediaBytes = 1024 ** 3, publicOrigin,
+  scanner, scan = scanner ? scanFile(scanner) : undefined, accountMediaBytes = 1024 ** 3, publicOrigin, feedLoader,
 }: AppOptions) {
   const { users, workspaces, releases, vaults } = collections;
   async function ensureWorkspace(ownerId: ObjectId) {
@@ -82,6 +86,8 @@ export function createApp({
   const readerHtml=production ? web+'reader/index.html' : new URL('../../web/public/reader/index.html',import.meta.url);
   const cleanPaths=['/s/:slug','/s/:slug/n/:note'];
   const sitemapPath='/s/:slug/sitemap.xml';
+  const feedPath='/s/:slug/rss.xml';
+  const feed=publicFeed(vaults,publicOrigin ?? origin);
   const escape=(s:string)=>s.replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;');
   const sitemap:RequestHandler=async (req,res)=>{
     res.set('Cache-Control','no-store');
@@ -103,7 +109,7 @@ ${urls.map(url=>`  <url><loc>${escape(url)}</loc></url>`).join('\n')}
     const note=req.params.note;
     if (note && (typeof note!=='string' || !/^[a-f0-9-]{36}$/.test(note))) return res.sendStatus(404);
     const row=value.success && await vaults.findOne({publicSlug:value.data,'live.title':{$exists:true}},
-      {projection:{'live.title':1,'live.design.description':1,'live.design.discovery':1,'live.design.language':1,
+      {projection:{'live.title':1,'live.design.description':1,'live.design.discovery':1,'live.design.language':1,'live.design.rss':1,
         ...(note && {'live.notes.id':1,'live.notes.path':1,'live.notes.unlisted':1})}});
     if (!row || !row.live || !value.success) return res.status(404).type('text').send('This site is not published.');
     const page=note ? row.live.notes.find(n=>n.id===note) : undefined;
@@ -118,6 +124,7 @@ ${urls.map(url=>`  <url><loc>${escape(url)}</loc></url>`).join('\n')}
       .replace('<title>VaultCMS</title>',()=>`<title>${title}</title>
   <meta name="vault-site" content="${row._id.toHexString()}">
   <link rel="canonical" href="${address}">
+  ${row.live!.design?.rss?`<link rel="alternate" type="application/rss+xml" title="${escape(row.live!.title)}" href="${publicOrigin ?? origin}/s/${value.data}/rss.xml">`:''}
   <meta property="og:url" content="${address}">
   <meta property="og:title" content="${title}">
   <meta property="og:description" content="${description}">`)
@@ -132,6 +139,7 @@ ${urls.map(url=>`  <url><loc>${escape(url)}</loc></url>`).join('\n')}
     const publicHost = new URL(publicOrigin).host;
     const published = Router();
     published.get(sitemapPath,sitemap);
+    published.get(feedPath,feed);
     published.get(cleanPaths,cleanSite);
     published.use(API_PATH, anonymous);
     published.use('/reader', express.static(fileURLToPath(new URL('../../web/dist/reader/', import.meta.url)), { dotfiles: 'deny' }));
@@ -145,7 +153,7 @@ ${urls.map(url=>`  <url><loc>${escape(url)}</loc></url>`).join('\n')}
         return published(req, res, next);
       }
       if (host !== appHost) return res.sendStatus(421);
-      if (/^\/s\/[a-z0-9-]+(?:\/n\/[a-f0-9-]{36}|\/sitemap\.xml)?\/?$/.test(req.path)) return res.redirect(307,publicOrigin+req.path);
+      if (/^\/s\/[a-z0-9-]+(?:\/n\/[a-f0-9-]{36}|\/(?:sitemap|rss)\.xml)?\/?$/.test(req.path)) return res.redirect(307,publicOrigin+req.path);
       if (/^\/reader\/(?:index\.html)?\?site=[0-9a-f]{24}$/.test(req.originalUrl)) {
         return res.redirect(307, publicOrigin + req.originalUrl);
       }
@@ -153,9 +161,11 @@ ${urls.map(url=>`  <url><loc>${escape(url)}</loc></url>`).join('\n')}
     });
   } else {
     app.get(sitemapPath,sitemap);
+    app.get(feedPath,feed);
     app.get(cleanPaths,cleanSite);
   }
 
+  api.use('/obsidian/canvas',sharedLimit(collections,sessionSecret,'obsidian',300,'ip'),obsidianCanvas(collections));
   api.use((request, response, next) => {
     response.set('Cache-Control', 'no-store');
     if (writeMethods.has(request.method) && request.get('origin') !== origin) {
@@ -287,6 +297,7 @@ ${urls.map(url=>`  <url><loc>${escape(url)}</loc></url>`).join('\n')}
   });
 
   workspaceRoutes.use('/:workspaceId/vaults', vaultRouter(collections, storage, { scan, production, accountMediaBytes }));
+  workspaceRoutes.use('/:workspaceId/rss', inboxRouter(collections,sharedLimit(collections,sessionSecret,'rss',60,'account'),feedLoader));
   const releaseRoutes = Router();
   releaseRoutes.use(smallBody);
   releaseRoutes.get('/', async (_request, response) => {

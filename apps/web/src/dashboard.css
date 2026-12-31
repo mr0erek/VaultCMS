@@ -57,6 +57,42 @@
 .note-list { padding: 0; overflow: hidden; }
 .note-list > .row { padding: 1.3rem; }
 .note-list > p { padding: 0 1.3rem 1rem; }
+.edit-week { padding:0 1.25rem 1rem; container-type:inline-size }
+.edit-week > .row { min-height:1.8rem; margin-bottom:.45rem; gap:.25rem }
+.edit-week small,.edit-week .plain { font-size:.78rem }
+.edit-week .plain { color:var(--accent); padding:.25rem .45rem }
+.edit-week [role=group] { display:grid; grid-template-columns:repeat(7,minmax(0,1fr)); gap:.42rem }
+.edit-week [role=group] button {
+  display:grid; grid-template-columns:minmax(0,1fr); gap:.22rem; padding:.55rem .4rem;
+  font-variant-numeric:tabular-nums; background:var(--base); color:inherit; border:1px solid var(--line);
+}
+.edit-week [role=group] button:disabled { opacity:1; color:var(--muted) }
+.edit-week button span { color:var(--muted); font-size:.72rem; font-weight:500; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+.edit-week button b { font-weight:640; font-size:.96rem }
+.edit-week [role=group] button:is([aria-pressed=true],:enabled:hover) { background:var(--tint); color:var(--accent); border-color:var(--accent) }
+.edit-week i { display:block; height:3px; border-radius:3px; background:var(--line); overflow:hidden }
+.edit-week i i { background:var(--accent); transform-origin:left }
+.overview-loading > div { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:1rem; margin-top:1rem }
+.overview-loading i { height:6rem; border-radius:1rem; background:linear-gradient(110deg,var(--surface) 15%,var(--raised),var(--surface) 85%) 100% 0/240% 100% }
+@container (max-width: 23rem) {
+  .edit-week [role=group] { gap:.2rem }
+  .edit-week [role=group] button { padding:.45rem .12rem }
+  .edit-week button span { font-size:.65rem }
+  .edit-week button b { font-size:.8rem }
+}
+@media (prefers-reduced-motion:no-preference) {
+  @keyframes refresh-spin { to { transform:rotate(360deg) } }
+  @keyframes star-pop { 45% { transform:scale(1.24) rotate(10deg) } }
+  @keyframes activity-in { from { transform:scaleX(0) } }
+  .dashboard button[aria-busy=true] svg { animation:refresh-spin 1s linear infinite }
+  .star[aria-pressed=true] svg { animation:star-pop .28s ease-out }
+  .edit-week i i { transition:transform .28s; animation:activity-in .36s ease-out }
+  .overview-loading i { animation:shimmer 1.4s linear infinite }
+  .metrics,.overview,.collection > .vault-grid { animation:ui-enter .2s ease-out }
+  .metrics .tile { transition:transform .22s }
+  .metrics a:is(:hover,:focus-visible) .tile { transform:rotate(-6deg) scale(1.06) }
+  .edit-week button:enabled:hover { translate:0 -2px }
+}
 .note-row { padding: .85rem 1rem .85rem 1.3rem; border-top: 1px solid var(--line); }
 .note-row:is(:hover,:focus-within) { background: color-mix(in srgb, var(--raised) 65%, transparent) }
 .note-row:is(:hover,:focus-within) > a svg { color: var(--accent) }
@@ -130,10 +166,17 @@
   .metrics a { padding: .75rem; gap: .6rem; }
   .tile { width: 2.2rem; height: 2.2rem; }
   .metrics small { font-size: .76rem; }
+  .metrics a:last-child strong { font-size:clamp(.87rem,4vw,1.1rem) }
   .note-list > .row, .note-row { padding: .9rem; }
+  .edit-week { padding-inline:.7rem }
   .first-vault { flex-direction: column-reverse; }
   .first-vault > svg { width: 65%; }
   .workspace .bar { padding: .6rem .8rem; gap: .4rem; }
   .workspace .bar .actions { gap: .2rem; }
   .workspace .bar .actions:last-child { width: 100%; justify-content: space-between; }
+}
+@media (max-width:360px) {
+  .metrics a { padding:.65rem .45rem; gap:.4rem }
+  .metrics .tile { width:1.9rem; height:1.9rem }
+  .metrics .tile svg { width:1rem }
 }

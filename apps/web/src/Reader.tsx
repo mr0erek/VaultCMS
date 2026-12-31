@@ -1,4 +1,5 @@
 import Markdown from 'react-markdown';
+import type { ReactNode } from 'react';
 import remarkGfm from 'remark-gfm';
 import remarkFrontmatter from 'remark-frontmatter';
 import { visit } from 'unist-util-visit';
@@ -50,10 +51,12 @@ export function findNote(notes: Note[], href: string, source: string) {
     notes.find((item) => key(item.path) === key(path)) ?? (matches.length === 1 ? matches[0] : undefined);
 }
 
-export function Article({ note, notes, open, media = [], endpoint }: {
+export function Article({ note, notes, open, media = [], endpoint, children, reading=false }: {
+  reading?: boolean;
+  children?: ReactNode;
   note: Note; notes: Note[]; open: (id: string) => void; media?: Media[]; endpoint: string;
 }) {
-  return <article className="prose">
+  return <article className="prose" tabIndex={reading?-1:undefined} aria-label={reading?noteName(note.path):undefined}>
     <Markdown skipHtml remarkPlugins={[remarkFrontmatter, remarkGfm, wikiLinks]} components={{
       img: ({ alt, src }) => {
         const file = typeof src === 'string' && findMedia(media, src);
@@ -71,5 +74,6 @@ export function Article({ note, notes, open, media = [], endpoint }: {
           : <span className="unresolved" title="Note unavailable">{children}</span>;
       },
     }}>{note.text}</Markdown>
+    {children}
   </article>;
 }

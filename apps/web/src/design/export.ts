@@ -1,6 +1,7 @@
 import { caption, color, type Board } from '../canvasModel';
 import { toDesign } from './upstream/ai-format';
 import { graph } from './model';
+import { edgeLanes, edgePath } from '../../reader/edge-path.js';
 
 export function download(blob: Blob, filename: string) {
   const a = document.createElement('a');
@@ -12,15 +13,14 @@ export function download(blob: Blob, filename: string) {
 // Never collect rendered DOM: linked notes and owner-only attachment previews stay out.
 export function diagram(board: Board, resolution=2, transparent=false) {
   const nodes = board.nodes;
-  const minX = Math.min(...nodes.map(n => n.x)) - 32, minY = Math.min(...nodes.map(n => n.y)) - 32;
-  const w = Math.max(...nodes.map(n => n.x + n.width)) - minX + 32;
-  const h = Math.max(...nodes.map(n => n.y + n.height)) - minY + 32;
+  const minX = Math.min(...nodes.map(n => n.x)) - 50, minY = Math.min(...nodes.map(n => n.y)) - 50;
+  const w = Math.max(...nodes.map(n => n.x + n.width)) - minX + 50;
+  const h = Math.max(...nodes.map(n => n.y + n.height)) - minY + 50;
   const scale = Math.min(resolution, 4096/w, 4096/h);
   const width = Math.ceil(w*scale), height = Math.ceil(h*scale);
   const esc = (text: string) => text.replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;')
     .replace(/[\x00-\x08\x0b\x0c\x0e-\x1f]/g,'');
   const parts = [`<svg xmlns="http://www.w3.org/2000/svg" viewBox="${minX} ${minY} ${w} ${h}" width="${width}" height="${height}" font-family="sans-serif" font-size="15" fill="#202940">
-    <defs><marker id="arrow" orient="auto-start-reverse" refX="8" refY="4" markerWidth="8" markerHeight="8"><path d="M0 0 L8 4 L0 8Z"/></marker></defs>
     <rect x="${minX}" y="${minY}" width="${w}" height="${h}" fill="${transparent?'none':'#f5f6fa'}"/>`];
   const byId = new Map(nodes.map(n => [n.id,n]));
   for (const n of [...nodes].sort((a,b) => Number(b.type==='group')-Number(a.type==='group'))) {
@@ -31,14 +31,13 @@ export function diagram(board: Board, resolution=2, transparent=false) {
       <rect x="1" y="1" width="${Math.max(0,n.width-2)}" height="${Math.max(0,n.height-2)}" rx="10" stroke="${fill}" stroke-width="2" fill="${n.type==='group'?fill:'white'}" fill-opacity="${n.type==='group'?'.12':'1'}"/>
       ${lines.slice(0,Math.floor(n.height/20)).map((line,i)=>`<text x="10" y="${21+i*20}">${esc(line)}</text>`).join('')}</svg>`);
   }
-  function end(id: string, side: string) {
-    const n = byId.get(id)!;
-    return [n.x+n.width*(side==='left'?0:side==='right'?1:.5), n.y+n.height*(side==='top'?0:side==='bottom'?1:.5)];
-  }
-  for (const e of board.edges) {
-    const [x,y] = end(e.fromNode,e.fromSide ?? 'right'), [u,v] = end(e.toNode,e.toSide ?? 'left');
-    parts.push(`<path d="M${x} ${y} L${u} ${v}" stroke="${color(e.color) ?? '#5b647d'}" stroke-width="2" marker-end="${e.toEnd==='none'?'none':'url(#arrow)'}" marker-start="${e.fromEnd==='arrow'?'url(#arrow)':'none'}"/>
-      <text x="${(x+u)/2}" y="${(y+v)/2-5}" text-anchor="middle">${esc(e.label ?? '')}</text>`);
+  const lanes=edgeLanes(board.edges);
+  for (const [i,e] of board.edges.entries()) {
+    const {d,x,y}=edgePath(byId.get(e.fromNode)!,byId.get(e.toNode)!,e,lanes.get(e.id));
+    const stroke=color(e.color)??'#5b647d',marker=`url(#arrow-${i})`;
+    parts.push(`<defs><marker id="arrow-${i}" viewBox="0 0 10 10" orient="auto-start-reverse" markerUnits="userSpaceOnUse" refX="10" refY="5" markerWidth="13" markerHeight="13"><path fill="${stroke}" d="M0 0 10 5 0 10Z"/></marker></defs>
+      <path d="${d}" fill="none" stroke="${stroke}" stroke-width="2" marker-end="${e.toEnd==='none'?'none':marker}" marker-start="${e.fromEnd==='arrow'?marker:'none'}"/>
+      <text x="${x}" y="${y-5}" stroke="#f5f6fa" stroke-width="4" paint-order="stroke" text-anchor="middle">${esc(e.label ?? '')}</text>`);
   }
   return { width, height, svg: new Blob([...parts,'</svg>'], { type: 'image/svg+xml' }) };
 }

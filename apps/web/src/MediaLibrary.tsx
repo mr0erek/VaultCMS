@@ -5,6 +5,7 @@ import { MediaPreview } from './MediaPreview';
 import { mediaExtensions } from './files';
 
 interface Props {
+  initialId?:string;
   endpoint: string;
   vault: Vault;
   dropped: File[];
@@ -14,10 +15,10 @@ interface Props {
   insert?: (file: Media, page?:number) => void;
 }
 
-export function MediaLibrary({ endpoint, vault, dropped, busy, working, changed, insert }: Props) {
+export function MediaLibrary({ endpoint, vault, dropped, busy, working, changed, insert,initialId }: Props) {
   const { media, storage } = vault;
   const [query, setQuery] = useState('');
-  const [selected, setSelected] = useState('');
+  const [selected, setSelected] = useState(initialId??'');
   const [dragging, setDragging] = useState(false);
   const [status, setStatus] = useState('');
   const [error, setError] = useState('');
