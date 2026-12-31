@@ -100,7 +100,13 @@ Each operation revokes all sessions and linked devices. Resetting MFA requires v
 - `local`: Compose persists `/var/lib/vaultcms/media` in the `media` volume. When using host bind mounts, provision ownership for the container's `node` user. Ensure all replicas share the same storage.
 - `r2`: configure `R2_ACCOUNT_ID`, `R2_BUCKET`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`. Keep the bucket private and scope access to the required objects.
 - `s3`: configure `S3_BUCKET`, `S3_REGION`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY`; optionally `S3_ENDPOINT` and `S3_FORCE_PATH_STYLE=true`. Use HTTPS except on an isolated private network. Allow object get, put and delete. Disable public ACLs and direct website hosting.
-- Optional MinIO: set `COMPOSE_PROFILES=scan,minio` and independent `MINIO_ROOT_USER` and `MINIO_ROOT_PASSWORD` values. Start `docker compose up -d minio`. Use a trusted MinIO client on the isolated Compose `objects` network to create a private bucket and a separate scoped service credential. Configure the app's `S3_*` values with those credentials, `S3_REGION=us-east-1`, `S3_ENDPOINT=http://minio:9000`, `S3_FORCE_PATH_STYLE=true`, `STORAGE_DRIVER=s3`. Keep root credentials out of the app. Review image support and security updates before production use.
+
+### Optional MinIO
+
+1. Enable the `scan` and `minio` profiles with `COMPOSE_PROFILES=scan,minio`.
+2. Generate independent values for `MINIO_ROOT_USER` and `MINIO_ROOT_PASSWORD`. Keep them out of the app.
+3. Start `docker compose up -d minio`. Use a trusted MinIO client on the isolated Compose `objects` network to create a private bucket and a separate scoped service credential.
+4. Supply that credential and bucket in the app's S3 settings. Set `S3_REGION=us-east-1`, `S3_ENDPOINT=http://minio:9000`, `S3_FORCE_PATH_STYLE=true` and `STORAGE_DRIVER=s3`. Review image support and security updates before production use.
 
 ## Uploads and scanning
 
