@@ -282,7 +282,9 @@ legend { font-size: .88rem; }
 .site-health[open] { width: 100%; max-height: 25vh; overflow: auto; background: var(--surface); border-radius: .6rem; padding: .75rem; }
 .site-health > div { margin-top: .5rem; overflow-wrap: anywhere; }
 .site-health pre { white-space: pre-wrap; overflow-wrap: anywhere; }
-.site-stage { min-height: 320px; flex: 1; overflow: hidden; display: flex; justify-content: center; background: var(--raised); border-radius: .65rem; }
+/* The iframe's unscaled layout box is larger than the stage. Keep focus
+   changes inside the reader from scrolling the stage under the toolbar. */
+.site-stage { min-height: 320px; flex: 1; overflow: clip; display: flex; justify-content: center; background: var(--raised); border-radius: .65rem; }
 .site-stage iframe { flex: none; transform-origin: top center; border: 0; }
 .prose { font-size: 1.05rem; line-height: 1.8; overflow-wrap: anywhere; }
 .prose p { color: inherit; }

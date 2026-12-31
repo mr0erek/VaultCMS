@@ -145,14 +145,27 @@ test('floating map explains shortest paths without private or unlisted intermedi
   await page.locator('input[accept*="zip"]').setInputFiles({name:'notes.zip',mimeType:'application/zip',buffer:Buffer.from(zip)});
   await submit('Import vault');
   await page.locator('button[title="Start.md"]').first().click();
-  async function explore(scope){
+  async function explore(scope, inPreview=false){
     await button(scope,'Open floating graph').click();
     // The panel slides into position, including inside the scaled Studio iframe.
     await scope.locator('.vault-map > section').evaluate(async panel=>{
       await Promise.all(panel.getAnimations().map(animation=>animation.finished));
     });
-    await scope.getByLabel('Find a connection').fill('End');
-    await scope.locator('.map-results button').filter({hasText:/^End\.md$/}).click();
+    const search=scope.getByLabel('Find a connection');
+    const result=scope.locator('.map-results button').filter({hasText:/^End\.md$/});
+    if (inPreview) {
+      await search.fill('End');
+      await search.press('ArrowDown');
+      assert.ok(await result.evaluate(el=>el===document.activeElement));
+      await result.press('Enter');
+      await scope.locator('.map-steps').waitFor();
+      await button(scope,'Clear focus').click();
+      await scope.locator('.map-steps').waitFor({state:'detached'});
+    }
+    await search.fill('End');
+    if (inPreview) assert.deepEqual(await page.locator('.site-stage').evaluate(stage=>
+      [stage.scrollLeft,stage.scrollTop]),[0,0]);
+    await result.click();
     await scope.locator('.map-info').getByText(/2 links · shortest connection/).waitFor();
     assert.match(await scope.locator('.map-steps').innerText(),/Middle/);
   }
@@ -176,7 +189,7 @@ test('floating map explains shortest paths without private or unlisted intermedi
   const preview=page.frameLocator('iframe[title="Private website preview"]');
   await preview.locator('.shelf-list a',{hasText:'Start'}).first().click();
   await preview.locator('article.md h1',{hasText:'Start'}).waitFor();
-  await explore(preview);
+  await explore(preview,true);
   await click('Publish website');
   const visitor=await newPage({viewport:mobile,reducedMotion:'reduce'});
   await visitor.goto(await page.getByText('View site',{exact:true}).getAttribute('href'));
@@ -898,6 +911,7 @@ test('Canvas touch controls, file search, card editing and responsive board fit'
     assert.ok(await fits(page));
     assert.ok(await page.locator('.card-dock').evaluate(dock=>dock.scrollWidth<=dock.clientWidth));
   }
+  await page.locator('.canvas-status',{hasText:/^Saved$/}).waitFor();
 });
 
 test('Canvas commands, architecture, review, layout, presentation and exports', async t => {
