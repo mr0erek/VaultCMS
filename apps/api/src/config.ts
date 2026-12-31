@@ -11,7 +11,7 @@ const settings = z.object({
   PUBLIC_ORIGIN: z.url({ protocol: /^https$/ }).optional(),
   PORT: z.coerce.number().int().min(1).max(65535).default(3001),
   HOST: z.string().min(1).optional(),
-  MFA_KEY: z.string().regex(/^[0-9a-f]{64}$/i).optional(),
+  MFA_KEY: z.string().regex(/^[0-9a-f]{64}$/i),
   SMTP_HOST: z.string().trim().min(1).optional(),
   SMTP_PORT: z.coerce.number().int().min(1).max(65535).optional(),
   SMTP_USER: z.string().min(1).optional(),
@@ -34,6 +34,7 @@ export function readConfig(environment: NodeJS.ProcessEnv) {
   }
 
   const env = parsed.data;
+  if (env.MFA_KEY === env.SESSION_SECRET) throw Error('Use independent keys for MFA_KEY and SESSION_SECRET.');
   const production = env.NODE_ENV === 'production';
   const mailFields = [env.SMTP_HOST, env.SMTP_FROM, env.SMTP_USER, env.SMTP_PASSWORD];
   if ((env.SMTP_PORT || mailFields.some(Boolean)) && !mailFields.every(Boolean)) {

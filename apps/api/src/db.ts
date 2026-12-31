@@ -5,6 +5,9 @@ import type { StoredMedia } from './media.js';
 import type { Inbox } from './inbox.js';
 
 export interface User {
+  owner?: true;
+  migrating?: string;
+  loginDigest?: string;
   email: string;
   passwordHash: string;
   disabled?: boolean;
@@ -59,6 +62,7 @@ export async function openCollections(db: Db) {
 
   await Promise.all([
     users.createIndex({ email: 1 }, { unique: true }),
+    users.createIndex({ owner: 1 }, { unique: true, partialFilterExpression: { owner: true } }),
     vaults.createIndex({ 'canvasDevices.digest': 1 }, { sparse:true }),
     tickets.createIndex({ expires: 1 }, { expireAfterSeconds: 0 }),
     limits.createIndex({ expires: 1 }, { expireAfterSeconds: 0 }),
