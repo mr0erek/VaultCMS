@@ -30,6 +30,10 @@ export interface Release extends ReleaseManifest {
   createdAt: Date;
 }
 
+export function ensureOwnerIndex(db:Db) {
+  return db.collection<User>('users').createIndex({owner:1},{unique:true,partialFilterExpression:{owner:true}});
+}
+
 export async function openCollections(db: Db) {
   const users = db.collection<User>('users');
   const workspaces = db.collection<Workspace>('workspaces');
@@ -52,7 +56,7 @@ export async function openCollections(db: Db) {
 
   await Promise.all([
     users.createIndex({ email: 1 }, { unique: true }),
-    users.createIndex({ owner: 1 }, { unique: true, partialFilterExpression: { owner: true } }),
+    ensureOwnerIndex(db),
     vaults.createIndex({ 'canvasDevices.digest': 1 }, { sparse:true }),
     limits.createIndex({ expires: 1 }, { expireAfterSeconds: 0 }),
     events.createIndex({ at: 1 }, { expireAfterSeconds: 30 * 86400 }),

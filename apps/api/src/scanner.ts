@@ -7,7 +7,7 @@ import { once } from 'node:events';
 export function scanFile(endpoint:{host:string;port:number}, fileLimit:number) {
   return async (file:string) => {
     const socket=createConnection(endpoint);
-    const source=createReadStream(file,{highWaterMark:64*1024});
+    let source:ReturnType<typeof createReadStream> | undefined;
     const timer=setTimeout(()=>socket.destroy(Error('Scan timed out')),300000);
     let bytes=0,complete=false;
     const verdict=new Promise<boolean>((resolve,reject)=>{
@@ -25,6 +25,7 @@ export function scanFile(endpoint:{host:string;port:number}, fileLimit:number) {
     });
     const send=async()=>{
       await once(socket,'connect');
+      source=createReadStream(file,{highWaterMark:64*1024});
       socket.write('zINSTREAM\0');
       for await(const chunk of source){
         bytes+=chunk.length;
@@ -43,7 +44,7 @@ export function scanFile(endpoint:{host:string;port:number}, fileLimit:number) {
       return clean;
     } finally {
       clearTimeout(timer);
-      source.destroy();
+      source?.destroy();
       socket.destroy();
     }
   };

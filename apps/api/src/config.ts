@@ -50,7 +50,7 @@ export function readConfig(environment: NodeJS.ProcessEnv) {
   }
 
   const env = parsed.data;
-  if (env.MFA_KEY === env.SESSION_SECRET) throw Error('Use independent keys for MFA_KEY and SESSION_SECRET.');
+  if (env.MFA_KEY.toLowerCase() === env.SESSION_SECRET.toLowerCase()) throw Error('Use independent keys for MFA_KEY and SESSION_SECRET.');
   const production = env.NODE_ENV !== 'development';
   if (env.PORT === env.INTERNAL_PORT) throw Error('Choose distinct PORT and INTERNAL_PORT.');
   if (production && (environment.DEV_CERT || environment.DEV_KEY)) throw Error('Development TLS flags require development mode.');

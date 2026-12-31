@@ -2,7 +2,7 @@ import { createCipheriv, createDecipheriv, createHash, randomBytes, timingSafeEq
 import { ObjectId, type Db, type WithId } from 'mongodb';
 import { verifySync } from 'otplib';
 import { hashPassword } from './auth.js';
-import { openCollections, type User } from './db.js';
+import { ensureOwnerIndex, openCollections, type User } from './db.js';
 import { credentials } from './validation.js';
 
 export const digest = (value: string) => createHash('sha256').update(value).digest('hex');
@@ -45,7 +45,8 @@ export async function requireInstallation(db: Db, key: string) {
 export async function createAdmin(db: Db, id: ObjectId, email: string, password: string, mfa: NonNullable<User['mfa']>) {
   const input = credentials.parse({ email, password });
   const slug = newSlug();
-  const { users } = await openCollections(db);
+  const users = db.collection<User>('users');
+  await ensureOwnerIndex(db);
   // An empty filter matches ANY legacy user. Concurrent upserts on an empty
   // collection are serialized by the unique partial index on owner:true.
   const previous = await users.findOneAndUpdate({}, { $setOnInsert: {

@@ -15,7 +15,7 @@ async function main() {
   const db = client.db(config.database);
   let hidden = false;
   const output = new Writable({ write(data, _, done) { if (!hidden) process.stdout.write(data); done(); } });
-  const prompt = createInterface({ input: process.stdin, output, terminal: !!process.stdin.isTTY });
+  const prompt = createInterface({ input: process.stdin, output, terminal: !!process.stdin.isTTY, historySize:0 });
   const ask = async (label: string) => {
     process.stdout.write(`${label}: `);
     hidden = true;
@@ -35,7 +35,7 @@ async function main() {
     const id = migrating ? objectId(arg) : command === 'create-admin' ? new ObjectId() : owner?._id;
     if (!id) throw Error();
     if (migrating) {
-      const dry = await migrationReport(db, id, config.publicOrigin!);
+      const dry = await migrationReport(db, id, config.publicOrigin);
       console.log(JSON.stringify(dry, null, 2));
       if (!flag) return;
       if (flag !== '--confirm' || confirmation !== dry.confirmation ||
@@ -56,8 +56,8 @@ async function main() {
       const value = command === 'reset-mfa' ? '' : await password();
       const secret = generateSecret();
       console.log(`Authenticator setup key: ${secret}`);
-      const { mfa, codes } = enroll(config.mfaKey!, id, secret, await ask('Six-digit code'));
-      if (migrating) slug = await migrateAdmin(db, id, config.publicOrigin!, confirmation, value, mfa);
+      const { mfa, codes } = enroll(config.mfaKey, id, secret, await ask('Six-digit code'));
+      if (migrating) slug = await migrateAdmin(db, id, config.publicOrigin, confirmation, value, mfa);
       else if (command === 'create-admin') slug = await createAdmin(db, id, email, value, mfa);
       else await recover(db, owner!, { mfa });
       console.log('Save these one-use recovery codes offline:\n' + codes.join('\n'));

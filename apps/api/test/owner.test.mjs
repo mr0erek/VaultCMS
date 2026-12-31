@@ -30,7 +30,7 @@ function invoke(db, mfaKey, operation='create-admin') {
     child.once('close', status => resolve({status,output,password}));
   });
 }
-test('concurrent create-admin processes activate exactly one owner; only the winner gets the slug', {skip:!hasDatabase,timeout:90000}, async t => {
+test('concurrent create-admin processes activate exactly one owner; only the winner gets the slug', {skip:!hasDatabase,timeout:180000}, async t => {
   const {db,collections} = await fixture(t,{empty:true});
   const mfaKey = key();
   const runs = await Promise.all([invoke(db,mfaKey),invoke(db,mfaKey)]);

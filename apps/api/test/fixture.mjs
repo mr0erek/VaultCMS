@@ -41,13 +41,13 @@ export async function fixture(t, { empty = false, ...options } = {}) {
   });
   await client.connect();
   connected = true;
-  const collections = await openCollections(db);
-  if(empty) return {db,collections};
+  if(empty) return {db,collections:await openCollections(db)};
   const mfaKey=randomBytes(32).toString('hex');
   const ownerId=new ObjectId(), secret=generateSecret();
   const {mfa,codes}=enroll(mfaKey,ownerId,secret,generateSync({secret}));
   const email='owner@example.com', password=randomUUID();
   const slug=await createAdmin(db,ownerId,email,password,mfa);
+  const collections = await openCollections(db);
   const credentials={email,password,slug};
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');

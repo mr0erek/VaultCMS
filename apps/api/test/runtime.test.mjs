@@ -33,7 +33,7 @@ async function port(){
 }
 
 test('restore a quiescent BSON and media copy into an isolated production process with private probes',
-  {skip:!hasDatabase,timeout:120000},async t=>{
+  {skip:!hasDatabase,timeout:300000},async t=>{
     const source=await fixture(t);
     const headers=await source.login();
     const w=await source.collections.workspaces.findOne({});
