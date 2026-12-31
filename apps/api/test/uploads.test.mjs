@@ -120,6 +120,33 @@ test('configured limits, stale worker, recorded storage and pending cleanup chec
   await assert.rejects(requireBackends(f.collections,storage,'s3'));
 });
 
+test('raising count above 200 supports Studio and Explorer; a lower limit preserves reads',
+  {skip:!hasDatabase},async t=>{
+    const f=await fixture(t,{countLimit:201});
+    const headers=await f.login();
+    const workspace=await f.collections.workspaces.findOne({});
+    const base=f.origin+'/api/v1/workspaces/'+workspace._id+'/vaults';
+    const call=(url,body,method='PATCH')=>fetch(url,{method,headers,body:JSON.stringify(body)});
+    const {id}=await (await call(base,{name:'Gallery',notes:[{path:'Home.md',text:'Hello'}]},'POST')).json();
+    const vault=base+'/'+id;
+    const info=await (await fetch(vault,{headers})).json();
+    assert.equal(info.storage.countLimit,201);
+    const media=Array.from({length:202},(_,i)=>({name:`image-${i}.png`,id:randomUUID(),size:png.length,mime:'image/png',backend:'local'}));
+    await f.collections.vaults.updateOne({},{$set:{media}});
+    const settings={...info.settings,included:[info.notes[0].id],mediaIds:media.map(m=>m.id)};
+    const preview=()=>call(vault,{action:'preview',revision:1,settings});
+    assert.equal((await preview()).status,400);
+    settings.mediaIds.pop();
+    settings.unlistedMedia=settings.mediaIds.slice();
+    assert.equal((await preview()).status,200);
+    const draft=await (await fetch(vault,{headers})).json();
+    assert.equal(draft.media.length,202);
+    assert.equal(draft.settings.mediaIds.length,201);
+    const move=await call(vault,{action:'organize',revision:2,command:{operation:'move',
+      paths:media.map(m=>'Media/'+m.name),destination:'Pictures'}});
+    assert.equal(move.status,200);
+  });
+
 test('killing a streaming process frees its renewed lease in one minute',{skip:!hasDatabase,timeout:150000},async t=>{
   const f=await fixture(t);
   const upload=await uploader(f);
