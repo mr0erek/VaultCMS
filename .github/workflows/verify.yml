@@ -30,14 +30,38 @@ jobs:
           tar -xzf gitleaks.tar.gz gitleaks
           ./gitleaks git --redact=100 --no-banner --log-opts=HEAD "$GITHUB_WORKSPACE"
       - run: node scripts/check-repository.mjs
-      - name: Validate Compose with disposable settings
+
+  containers:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build and exercise an isolated Compose installation
+        env:
+          COMPOSE_PROJECT_NAME: vaultcms-ci-${{ github.run_id }}-${{ github.run_attempt }}
+          COMPOSE_PROFILES: scan
+          APP_ORIGIN: https://admin.example.org
+          PUBLIC_ORIGIN: https://read.example.org
+        shell: bash
         run: |
-          export APP_ORIGIN=https://admin.example.org PUBLIC_ORIGIN=https://read.example.org
-          export SESSION_SECRET=$(openssl rand -hex 32) MFA_KEY=$(openssl rand -hex 32)
-          export MONGO_ROOT_PASSWORD=$(openssl rand -hex 32) MONGO_APP_PASSWORD=$(openssl rand -hex 32)
-          docker compose --env-file .env.example --profile '*' config --quiet
-      - name: Build the self-hosted runtime without publishing it
-        run: docker build --tag vaultcms-ci .
+          set -euo pipefail
+          for name in SESSION_SECRET MFA_KEY MONGO_ROOT_PASSWORD MONGO_APP_PASSWORD; do
+            value=$(openssl rand -hex 32)
+            echo "::add-mask::$value"
+            export "$name=$value"
+          done
+          compose() { docker compose --env-file .env.example -f docker-compose.yml "$@"; }
+          trap 'compose down --volumes --remove-orphans' EXIT
+          compose --profile '*' config --quiet
+          compose build app
+          compose up -d --wait --wait-timeout 480 mongo clamav
+          # Keep the disposable login in memory and off the command line.
+          owner=$(compose run --rm --no-deps -T -e VAULTCMS_CI=bootstrap app node --input-type=module < ops/compose-check.mjs)
+          compose up -d --wait --wait-timeout 120 app
+          printf '%s' "$owner" | compose exec -T -e VAULTCMS_CI=check app node --input-type=module -e "$(cat ops/compose-check.mjs)"
+          test "$(curl -sS -o /dev/null -w '%{http_code}' -H 'Host: admin.example.org' http://127.0.0.1:3001/)" = 404
 
   desktop:
     runs-on: ubuntu-24.04

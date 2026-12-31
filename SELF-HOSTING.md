@@ -130,6 +130,22 @@ The upload slot lasts 60 seconds, renewed every 15. A crashed worker's slot can 
 3. Rehearse restoration on an isolated network with empty volumes, matching versions and no route to live storage. Restore the database and all objects from one set, restore ownership, the exact MFA key and configuration, and verify checksums. Point every backend at the restored copy. Start dependencies first. Change the session secret and rotate the login slug to invalidate restored sessions and bearer grants before reopening. Verify a fresh MFA login, workspace and file counts, a Range read, scanner health, public snapshots, private previews, RSS and draft denial. Never point a rehearsal cleanup job at a live bucket.
 4. For upgrades, review release notes and image security updates, take a consistent backup, build the reviewed revision, apply any required offline migration, then start dependencies and app. Check readiness, sign-in, uploads and publishing boundaries. To roll back, close traffic, stop the new version and restore the previous code, database, secrets and media together. Reconcile newer writes before reverting. Rehearse rollback before production changes.
 
+### Native backup rehearsal on a small machine
+
+MongoDB Database Tools can process one collection at a time. For a standalone server, stop application writes as above, use a fresh archive path on encrypted storage and supply credentials through a protected Database Tools configuration file. For example:
+
+```sh
+mongodump --config=source.yml --db=vaultcms --archive=vaultcms.gz --gzip --numParallelCollections=1
+```
+
+Copy the matching media and configuration while writers remain stopped. You can shut down the source database before starting the isolated target. Configure `restore.yml` for an **empty, separate** database server. Check the target address before restoring:
+
+```sh
+mongorestore --config=restore.yml --archive=vaultcms.gz --gzip --numParallelCollections=1 --stopOnError
+```
+
+Use the actual database name in the dump command. Keep both YAML files outside Git and restrict their permissions. Follow the verification and credential rotation steps above before opening access. Gzip compression alone does not encrypt the archive.
+
 ## Obsidian and optional access controls
 
 Local board editing works offline. To exchange one board, sign in with MFA, open **Obsidian → Generate Obsidian code**, then enter the admin origin and temporary code in the companion. `GET`, `PUT` and `DELETE /api/v1/obsidian/canvas` use `Authorization: Bearer …` without browser cookies. The server checks the token digest, expiry, board, owner, issuing device and session version. Grants last one hour; pushing requires the current revision. Disconnect, sign out the issuing device or revoke all devices to invalidate access.
