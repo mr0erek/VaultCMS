@@ -69,7 +69,10 @@ export function Graph({ notes, current, links, open, favorites }: {
           className={note.id === highlight ? 'selected' : selected.incoming.has(note) || selected.outgoing.has(note) ? 'neighbor' : ''}
           transform={`translate(${x} ${y})`} onMouseEnter={() => setHighlight(note.id)} onFocus={() => setHighlight(note.id)}
           onClick={() => open(note.id)} onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') open(note.id); }}>
-          <title>{note.path}</title><circle r={note.id === current.id ? 11 : 8} />
+          <title>{note.path}</title>
+          {/* Include the gap between the dot and label in the pointer target. */}
+          <rect x={-16} y={-16} width={32} height={40} fill="transparent" />
+          <circle r={note.id === current.id ? 11 : 8} />
           <text textAnchor="middle" y={27}>{noteName(note.path).slice(0, 18)}</text>
         </g>)}
       </g>

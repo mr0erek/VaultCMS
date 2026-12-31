@@ -294,6 +294,8 @@ test('email signup, authenticator enrollment, recovery login and password reset 
   const other = await newPage();
   await other.goto(`${origin}/#/login`);
   await other.getByText('Forgot password?').click();
+  // The outgoing sign-in form also has an Email field.
+  await other.getByRole('heading', { name: 'Send reset link' }).waitFor();
   await other.getByLabel('Email').fill(email);
   const reset = receive();
   await button(other, 'Send reset link').click();
@@ -1066,6 +1068,7 @@ test('private media, explicit publication, anonymous reading and revocation', as
   await page.getByText('My vaults', { exact: true }).click();
   await page.locator('.sites-home').getByText('My published site').waitFor();
   await click('Unpublished');
+  await page.getByRole('heading', { name: 'Outside the live site' }).waitFor();
   await page.locator('.note-row').getByText('Secrets').waitFor();
   assert.equal(await page.locator('.note-row').count(), 1);
   await click('Websites');
