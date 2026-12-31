@@ -351,7 +351,7 @@ function Editor({ initial, endpoint, dirty, workspaceId, target, theme }: Props 
     return ()=>controller.abort();
   },[isStudio,vault,preview,busy,unsavedSettings,endpoint]);
   useEffect(()=>{
-    if (!isStudio || busy || error || !unsavedSettings || !validStudio(settings)) return;
+    if (!isStudio || busy || error || !unsavedSettings || !validStudio(settings,vault.storage.countLimit)) return;
     const timer=window.setTimeout(()=>void change({action:'saveStudio',settings}),900);
     return ()=>window.clearTimeout(timer);
   },[isStudio,busy,error,settings,unsavedSettings,vault.revision]);

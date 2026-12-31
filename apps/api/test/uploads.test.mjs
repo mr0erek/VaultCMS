@@ -73,6 +73,23 @@ test('clamd INSTREAM frames a 256 MiB file and rejects FOUND, incomplete or unav
   await assert.rejects(scan(path));
 });
 
+// Opt in only with an isolated, authorized test daemon. This sends an
+// antivirus test string to loopback; no production credentials are read.
+const port=Number(process.env.TEST_CLAMD_PORT);
+test('real clamd accepts a maximum-size upload and detects the EICAR test signature',
+  {skip:!port||!hasDatabase,timeout:420000},async t=>{
+    const scan=scanFile({host:'127.0.0.1',port},max);
+    const f=await fixture(t,{fileLimit:max,vaultLimit:max,scan});
+    const upload=await uploader(f);
+    const body=Buffer.alloc(max);
+    png.copy(body);
+    assert.equal((await upload(body)).status,201);
+    const path=join(f.mediaRoot,'test-signature');
+    const eicar=['X5O!P%@AP[4\\PZX54(P^)7CC)7}', '$EICAR-STANDARD-ANTIVIRUS-TEST-FILE!','$H+H*'].join('');
+    await writeFile(path,eicar);
+    assert.equal(await scan(path),false);
+  });
+
 async function uploader(f){
   const headers=await f.login();
   const workspace=await f.collections.workspaces.findOne({});

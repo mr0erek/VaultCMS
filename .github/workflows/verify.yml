@@ -30,6 +30,14 @@ jobs:
           tar -xzf gitleaks.tar.gz gitleaks
           ./gitleaks git --redact=100 --no-banner --log-opts=HEAD "$GITHUB_WORKSPACE"
       - run: node scripts/check-repository.mjs
+      - name: Validate Compose with disposable settings
+        run: |
+          export APP_ORIGIN=https://admin.example.org PUBLIC_ORIGIN=https://read.example.org
+          export SESSION_SECRET=$(openssl rand -hex 32) MFA_KEY=$(openssl rand -hex 32)
+          export MONGO_ROOT_PASSWORD=$(openssl rand -hex 32) MONGO_APP_PASSWORD=$(openssl rand -hex 32)
+          docker compose --env-file .env.example --profile '*' config --quiet
+      - name: Build the self-hosted runtime without publishing it
+        run: docker build --tag vaultcms-ci .
 
   desktop:
     runs-on: ubuntu-24.04
@@ -47,10 +55,22 @@ jobs:
 
   cloud:
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 30
     env:
       TEST_MONGODB_URI: mongodb://127.0.0.1:27017
+      TEST_CLAMD_PORT: "3310"
     services:
+      clamav:
+        image: clamav/clamav:1.4
+        ports:
+          - 127.0.0.1:3310:3310
+        env:
+          CLAMD_CONF_MaxFileSize: 256M
+          CLAMD_CONF_StreamMaxLength: 256M
+          CLAMD_CONF_MaxScanSize: 576M
+          CLAMD_CONF_MaxScanTime: "300000"
+          CLAMD_CONF_ReadTimeout: "300"
+          CLAMD_CONF_AlertExceedsMax: "yes"
       mongo:
         image: mongo:8.0@sha256:409c6c0c62512e19f2b24460e17d5114ed147d555ef4b782d72c902cb816c81c
         ports:

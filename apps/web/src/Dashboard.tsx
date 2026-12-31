@@ -5,6 +5,7 @@ import { ApiError, errorMessage, formatBytes, request, uploadFile, vaultsPath, t
 import { Brand } from './App';
 import { Security } from './Security';
 import { importedPath, mediaExtensions, readNotes } from './files';
+import { mediaLimits } from './importRules';
 import { ReleaseHistory } from './ReleaseHistory';
 import { Overview, WorkspaceSearch, type Item } from './Overview';
 
@@ -87,7 +88,8 @@ function CreateDialog({ mode, close, create }: {
         <label className="check"><input type="checkbox" checked={includeMedia} disabled={busy}
           onChange={(e) => { setIncludeMedia(e.target.checked); setFiles(undefined); setError(''); }} />
           Include supported media in the private library</label>
-        {includeMedia && <small>Choose unique attachment names. Folder and ZIP imports retain their paths.</small>}
+        {includeMedia && <small>Choose unique attachment names. Folder and ZIP imports retain their paths.
+          {' '}Up to {mediaLimits.countLimit} files, {formatBytes(mediaLimits.fileLimit)} each and {formatBytes(mediaLimits.vaultLimit)} per vault.</small>}
         <div className="actions">
           <label className="btn secondary">Files or ZIP<input className="file-picker" type="file" multiple accept={`.md,.markdown,.canvas,.base,.zip${includeMedia ? ',' + mediaExtensions : ''}`} disabled={busy} onChange={(e) => select(e.target)} /></label>
           <label className="btn secondary">Choose folder<input className="file-picker" type="file" multiple {...{ webkitdirectory: '' }} disabled={busy} onChange={(e) => select(e.target)} /></label>

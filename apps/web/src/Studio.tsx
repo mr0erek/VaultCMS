@@ -28,8 +28,11 @@ type Props={
 };
 export type Entry={path:string;id:string;group:'included'|'resourcePaths'|'mediaIds';locked:boolean;desktopId?:string;tags?:string[];pdf?:boolean;image?:boolean};
 const validSlug=(value:string)=>value.length>=3 && value.length<=48 && /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(value);
-export function validStudio(settings:StudioSettings) {
-  return !!settings.title.trim() && (!settings.slug || validSlug(settings.slug));
+function selectionTooLarge(settings:StudioSettings,limit:number) {
+  return Math.max(settings.mediaIds?.length??0,settings.unlistedMedia?.length??0)>limit;
+}
+export function validStudio(settings:StudioSettings,limit:number) {
+  return !selectionTooLarge(settings,limit) && !!settings.title.trim() && (!settings.slug || validSlug(settings.slug));
 }
 
 function content(vault:Vault,includeMetadata:boolean) {
@@ -270,9 +273,9 @@ function Address({settings,update,vault}:{settings:StudioSettings;update:Update;
       }}><Copy/>Copy RSS link</button>
     </div>}
     <strong>Publishing host</strong><small>{origin.origin}</small>
-    {['localhost','127.0.0.1','[::1]'].includes(origin.hostname)
+    {(['localhost','127.0.0.1','[::1]'].includes(origin.hostname)||origin.hostname.endsWith('.localhost'))
       ? <p>Local preview environment. This address only works on this computer. Internet hosting requires a deployment.</p>
-      : <small>{origin.origin===location.origin?'The workspace and reader share a host.':'This server uses a separate reader host.'} The server administrator configures the publishing host.</small>}
+      : <small>This server uses a separate reader host. The server administrator configures the publishing host.</small>}
   </>;
 }
 
@@ -283,6 +286,7 @@ export default function Studio({vault,settings,workspaceId,endpoint,busy,savingS
   const history=useRef({past:[] as StudioSettings[],future:[] as StudioSettings[],last:0,field:null as Element|null});
   const files=useMemo(()=>content(vault,!!settings.design?.metadata),[vault.notes,vault.media,vault.resources,settings.design?.metadata]);
   const locked=busy && !savingStudio;
+  const valid=validStudio(settings,vault.storage.countLimit);
   const stale=unsavedSettings || preview?.revision!==vault.revision;
   function edit(next:StudioSettings) {
     const stack=history.current;
@@ -305,7 +309,7 @@ export default function Studio({vault,settings,workspaceId,endpoint,busy,savingS
   useEffect(()=>{
     function keys(e:KeyboardEvent) {
       if((e.metaKey || e.ctrlKey) && e.key.toLowerCase()==='s') {
-        e.preventDefault();if (!busy && unsavedSettings && validStudio(settings)) save();
+        e.preventDefault();if (!busy && unsavedSettings && valid) save();
       }
     }
     window.addEventListener('keydown',keys);
@@ -355,9 +359,10 @@ export default function Studio({vault,settings,workspaceId,endpoint,busy,savingS
         </>}
       </div>
       <div className="studio-bottom">
-        {!validStudio(settings) && <small className="danger" role="alert">{!settings.title.trim()?'Enter a site title in Content.':'Check your custom path in Address.'}</small>}
+        {!valid && <small className="danger" role="alert">{selectionTooLarge(settings,vault.storage.countLimit)
+          ?`Select at most ${vault.storage.countLimit} media files.`:!settings.title.trim()?'Enter a site title in Content.':'Check your custom path in Address.'}</small>}
         {unsavedSettings && <button className="plain" disabled={busy} onClick={()=>edit(vault.settings)}>Discard settings changes</button>}
-        <button disabled={busy || !count || !validStudio(settings)} onClick={()=>{review();view(true);}}><Eye/>Preview website</button>
+        <button disabled={busy || !count || !valid} onClick={()=>{review();view(true);}}><Eye/>Preview website</button>
         <small><Lock/>Private until you publish</small>
       </div>
     </aside>
@@ -374,7 +379,7 @@ export default function Studio({vault,settings,workspaceId,endpoint,busy,savingS
         <p>{count?'Preview the selection to check links and see the exact public content.':'Choose the notes you want to share. Your private preview appears here as you work.'}</p>
         <div>{(['Content','Design','Homepage','Address'] as const).map((name,i)=>
           <button key={name} aria-label={`Go to ${name}`} className="plain" onClick={()=>select(name)}><span>{!i && count?<Check/>:i+1}</span>{name}<ArrowRight/></button>)}</div>
-        {count>0 && <button className="secondary" disabled={busy || !validStudio(settings)} onClick={review}><PanelsTopLeft/>Build preview</button>}
+        {count>0 && <button className="secondary" disabled={busy || !valid} onClick={review}><PanelsTopLeft/>Build preview</button>}
       </div>}
     </section>
   </main>;

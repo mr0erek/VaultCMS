@@ -137,11 +137,9 @@ export function mediaRouter(db: Collections, storage: Storage, options: UploadOp
       if (mime!==samsung && (!detected || (detected.ext === 'm4a' ? 'audio/mp4' : detected.mime) !== mime)) {
         return { status: 415, body: { error: 'Unsupported media or file contents do not match the extension.' } };
       }
-      {
-        const clean = await options.scan(source).catch(() => undefined);
-        if (clean === undefined) return { status: 503, body: { error: 'Upload scanner unavailable. Retry later.' } };
-        if (!clean) return { status: 422, body: { error: 'File rejected by the upload scanner.' } };
-      }
+      const clean = await options.scan(source).catch(() => undefined);
+      if (clean === undefined) return { status: 503, body: { error: 'Upload scanner unavailable. Retry later.' } };
+      if (!clean) return { status: 422, body: { error: 'File rejected by the upload scanner.' } };
       if (mime===samsung) {
         try { await samsungArchive(await openAsBlob(source)); }
         catch { return { status:415, body:{ error:'Choose an unencrypted Samsung Notes archive with 1–200 pages and at most 48 MiB expanded.' } }; }
