@@ -4,12 +4,24 @@ Use [the installation guide](../SELF-HOSTING.md) for production, recovery and up
 
 ## Run locally
 
-Use Node 24, an isolated loopback MongoDB instance and a local clamd with the [scanner settings](../SELF-HOSTING.md#uploads-and-scanning). From the repository root:
+Use Node 24, native MongoDB 8 and local media storage. Docker Desktop and WSL are optional. For development on a single-user Windows machine, start MongoDB in a separate PowerShell window using a **new, private** data directory:
+
+```powershell
+$data = Join-Path $env:LOCALAPPDATA 'VaultCMS\dev-db'
+New-Item -ItemType Directory -Force -Path $data | Out-Null
+mongod --bind_ip 127.0.0.1 --port 27018 --dbpath "$data" --wiredTigerCacheSizeGB 0.25
+```
+
+This sets the WiredTiger cache to 256 MiB. MongoDB uses additional memory outside that cache. This local instance has no authentication: use only disposable development content on a trusted machine. On a shared machine, configure authenticated MongoDB instead. Stop the API first, then press Ctrl+C in the MongoDB window when finished. The development directory persists across restarts.
+
+From the repository root:
 
 1. Create a trusted local TLS certificate covering both `admin.localhost` and `read.localhost` (for example with mkcert). Resolve both to 127.0.0.1. Keep private keys outside the repository.
 2. Copy `apps/api/.env.example` to `apps/api/.env` on a fresh checkout. Set absolute DEV_CERT and DEV_KEY paths, independent random SESSION_SECRET and MFA_KEY values and a dedicated database. Never reuse production credentials.
 3. Run `npm ci --prefix apps --ignore-scripts`, then `npm run build --prefix apps`. From `apps/api`, run `node --env-file=.env dist/admin.js create-admin`. Complete the authenticator challenge and store the one-time output.
-4. Back at the root, run `npm run dev --prefix apps`. Open the saved HTTPS address. Rebuild and restart for changes. Development uses the same protected bundles, session and MFA checks as production. The dev entry point requires development mode, loopback TLS and no proxy. It is excluded from the runtime image.
+4. Back at the root, run `npm run dev:serve --prefix apps` to reuse the compiled files. After code changes, run `npm run dev --prefix apps` to rebuild and start. Open the saved HTTPS address. Development uses the same protected bundles, session and MFA checks as production. The dev entry point requires development mode, loopback TLS and no proxy. It is excluded from the runtime image.
+
+Keep `CLAMAV_DISABLED=false`. You can leave clamd stopped while writing and reviewing notes. Start it before uploading media, using the [scanner settings](../SELF-HOSTING.md#uploads-and-scanning). Uploads fail closed while the scanner is unavailable. The default local storage driver needs no MinIO process.
 
 ## Find your work
 
@@ -185,6 +197,22 @@ The manifest contains a SHA-256 fingerprint of the site's files and four aggrega
 See [self-hosting](../SELF-HOSTING.md) for configuration, HTTPS, owner recovery, backups and upgrades. The account menu lists browser devices, remaining recovery codes and recent activity. Save edits before signing out everywhere.
 
 ## Verify
+
+### Lightweight native checks
+
+After building, run `npm run test:native --prefix apps` for the security smoke tests. The runner looks for `mongod` on PATH or an absolute executable path in `MONGOD_PATH`. It starts a temporary loopback database on a free port with a 256 MiB WiredTiger cache, runs one test file at a time and removes its database on exit. It ignores `TEST_MONGODB_URI` and never loads `apps/api/.env`. You can stop the development database before testing.
+
+Run additional suites separately as needed:
+
+| Command | Requirements |
+| --- | --- |
+| `npm run test:native --prefix apps -- api` | Full API suite, including a 256 MiB stream and lease recovery. Set `TEST_CLAMD_PORT` only for a dedicated loopback test scanner configured for 256 MiB and EICAR testing. |
+| `npm run test:native --prefix apps -- browser` | Playwright Chromium |
+| `npm run test:native --prefix apps -- obsidian` | Playwright Chromium and `npm run build:obsidian --prefix apps` |
+
+The default smoke tests require neither Chromium nor clamd. Browser and Obsidian tests use separate disposable databases. Rebuild after code changes so the checks exercise the current revision.
+
+### Complete release checks
 
 From the repository root, `npm test` runs the desktop reader and Studio tests. `python3 scripts/check-packages.py` builds both ZIPs in a temporary directory and checks profile isolation. `node scripts/check-repository.mjs` checks for local files that should stay out of Git.
 

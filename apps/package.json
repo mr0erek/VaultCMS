@@ -10,11 +10,13 @@
   },
   "scripts": {
     "build:obsidian": "node obsidian/build.mjs",
-    "dev": "npm run build && node --env-file-if-exists=api/.env dev.mjs",
+    "dev": "npm run build && npm run dev:serve",
+    "dev:serve": "node --env-file-if-exists=api/.env dev.mjs",
     "build": "npm run build --workspaces",
     "start": "npm run start -w @vaultcms/api",
     "typecheck": "tsc -p api --noEmit && tsc -p web --noEmit",
     "test": "npm run test -w @vaultcms/api",
+    "test:native": "node test/native.mjs",
     "test:integration": "node --test --test-concurrency=1 api/test/*.test.mjs test/browser.test.mjs"
   },
   "dependencies": {
