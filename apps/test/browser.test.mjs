@@ -4,7 +4,6 @@ import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
 import { strToU8, unzipSync, zipSync } from 'fflate';
 import { chromium } from 'playwright';
-import { generateSync } from 'otplib';
 import { EventEmitter, once } from 'node:events';
 import { fixture } from '../api/test/fixture.mjs';
 import { inkNote } from './ink.mjs';
@@ -24,7 +23,7 @@ async function openBrowser(t, registrationOpen = true, options = {}, pageOptions
     await browser.close();
     assert.deepEqual(errors, []);
   });
-  const { origin } = await fixture(t, { web: true, registrationOpen, ...options });
+  const { origin, publicOrigin, credentials, codes } = await fixture(t,options);
   const newPage = async (options) => {
     // Separate contexts ensure that visitors never inherit the editor's cookies.
     const page = await browser.newPage(options);
@@ -33,12 +32,12 @@ async function openBrowser(t, registrationOpen = true, options = {}, pageOptions
     return page;
   };
   const page = await newPage(pageOptions);
-  await page.goto(origin);
-  return { origin, page, newPage };
+  await page.goto(origin+'/'+credentials.slug);
+  return { origin, publicOrigin, page, newPage, credentials, codes };
 }
 
 async function workspace(t, pageOptions, options={}) {
-  const { origin, page, newPage } = await openBrowser(t,true,options,pageOptions);
+  const {origin,publicOrigin,page,newPage,credentials,codes}=await openBrowser(t,true,options,pageOptions);
   const click = (name) => button(page, name).click();
   const submit = (name) => button(page.getByRole('dialog'), name).click();
   const editor = page.locator('.cm-content');
@@ -51,12 +50,12 @@ async function workspace(t, pageOptions, options={}) {
     await page.keyboard.insertText(text);
     await page.getByText('Saved', { exact: true }).waitFor();
   }
-  await page.getByText('Get started').click();
-  await page.getByLabel('Email').fill(`${randomUUID()}@example.com`);
-  await page.getByLabel('Password').fill(randomUUID());
-  await click('Create account');
+  await page.getByLabel('Email').fill(credentials.email);
+  await page.getByLabel('Password').fill(credentials.password);
+  await page.getByLabel('Authenticator or recovery code').fill(codes.pop());
+  await click('Sign in');
   await button(page, 'Create vault').waitFor();
-  return { origin, page, newPage, click, submit, editor, newNote };
+  return { origin, publicOrigin, page, newPage, click, submit, editor, newNote };
 }
 
 test('unified Explorer reorders folders and files, resolves bare images and publishes the reviewed tree',async t=>{
@@ -257,60 +256,22 @@ test('existing vault import compares source, skips unchanged paths and renders C
   await page.locator('button[title="Guide/Map copy.md"]').first().waitFor({state:'attached'});
 });
 
-test('email signup, authenticator enrollment, recovery login and password reset in the browser', async t => {
-  const inbox = new EventEmitter();
-  const { page, newPage, origin } = await openBrowser(t, true, { sendMail: async message => inbox.emit('mail', message.text) });
-  const email = `${randomUUID()}@example.com`;
-  const password = randomUUID();
-  const receive = () => once(inbox, 'mail', { signal: AbortSignal.timeout(30000) }).then(([text]) => text.split('\n')[1]);
-  await page.getByText('Get started').click();
-  await page.getByLabel('Email').fill(email);
-  const signup = receive();
-  await button(page, 'Send signup link').click();
-  await page.goto(await signup);
-  await page.getByLabel('New password').fill(password);
-  await button(page, 'Create account').click();
-  await page.getByText(/Password saved/).waitFor();
-  assert.ok(page.url().endsWith('#/account-link'));
-  await page.getByText('Return to VaultCMS').click();
-  const login = async (scope, value) => {
-    await scope.getByLabel('Email').fill(email);
-    await scope.getByLabel('Password', { exact: true }).fill(value);
-    await button(scope, 'Sign in').click();
-  };
-  await login(page, password);
+test('login is isolated, replaces the address and never refers private assets to the slug',async t=>{
+  const {origin,page,credentials,codes}=await openBrowser(t);
+  assert.equal(await page.locator('script[src],link[rel=modulepreload]').count(),0);
+  const refs=[];
+  page.on('request',req=>refs.push(req.headers().referer));
+  await page.getByLabel('Email').fill(credentials.email);
+  await page.getByLabel('Password').fill(credentials.password);
+  await page.getByLabel('Authenticator or recovery code').fill(codes.pop());
+  await button(page,'Sign in').click();
+  await button(page,'Create vault').waitFor();
+  assert.equal(new URL(page.url()).pathname,'/');
+  assert.ok(!JSON.stringify(refs).includes(credentials.slug));
   await page.getByLabel('Account menu').click();
-  await button(page, 'Account security').click();
-  await page.getByText('Verified', { exact: true }).waitFor();
-  await page.getByLabel('Current password').fill(password);
-  await button(page, 'Set up authenticator').click();
-  const secret = await page.locator('.security code').textContent();
-  await page.getByLabel('Six-digit code').fill(generateSync({ secret }));
-  await button(page, 'Confirm authenticator').click();
-  const backup = (await page.locator('.security pre').textContent()).split('\n');
-  assert.equal(backup.length, 8);
-  await button(page, 'I saved my codes').click();
-  await page.getByText('This device').waitFor();
-  const other = await newPage();
-  await other.goto(`${origin}/#/login`);
-  await other.getByText('Forgot password?').click();
-  // The outgoing sign-in form also has an Email field.
-  await other.getByRole('heading', { name: 'Send reset link' }).waitFor();
-  await other.getByLabel('Email').fill(email);
-  const reset = receive();
-  await button(other, 'Send reset link').click();
-  await other.goto(await reset);
-  const next = randomUUID();
-  await other.getByLabel('New password').fill(next);
-  await button(other, 'Reset password').click();
-  await other.getByText(/Password saved/).waitFor();
-  await other.getByText('Return to VaultCMS').click();
-  await login(other, next);
-  await other.getByLabel('Authenticator or recovery code').fill(backup[0]);
-  await button(other, 'Sign in').click();
-  await button(other, 'Create vault').waitFor();
-  await page.reload();
-  await button(page, 'Sign in').waitFor();
+  await button(page,'Account security').click();
+  await page.getByText(/7 recovery codes left/).waitFor();
+  assert.equal((await page.request.get(origin+'/login')).status(),404);
 });
 
 test('private writing tools, saved library, visual Canvas and Base and authored branches', async t => {
@@ -596,14 +557,13 @@ test('Canvas workspace supports gestures, autosave, history, trash and concurren
   assert.ok((await page.locator('.board-surface').boundingBox()).width >= 380);
 });
 
-test('closed beta offers sign-in even on a direct signup link', async (t) => {
-  const { origin, page } = await openBrowser(t, false);
-  await page.getByText('Open your workspace').waitFor();
-  assert.equal(await page.locator('a[href="#/signup"]').count(), 0);
-  await page.goto(`${origin}/#/signup`);
-  await page.getByText('New registrations are closed.').waitFor();
-  await button(page, 'Sign in').waitFor();
-  assert.equal(await button(page, 'Create account').count(), 0);
+test('anonymous root and old hash routes do not serve an app',async t=>{
+  const {origin,page}=await openBrowser(t);
+  for(const path of ['/','/#/signup','/#/login','/admin','/index.html']){
+    assert.equal((await page.goto(origin+path)).status(),404);
+    assert.equal(await page.locator('form').count(),0);
+    await page.goto('about:blank');
+  }
 });
 
 test('dashboard favorites, search, appearance, Studio and workspace switching', async (t) => {
@@ -747,7 +707,7 @@ test('workspace links, navigation, recovery, templates and mobile layout', async
   await page.locator('.identity summary').click();
   page.once('dialog', (dialog) => dialog.accept());
   await click('Sign out everywhere');
-  await page.getByText('Welcome back').waitFor();
+  await page.getByText(/Session closed/).waitFor();
   assert.equal((await page.request.get(`${origin}/api/v1/workspaces`)).status(), 401);
 });
 
@@ -962,7 +922,7 @@ test('Canvas commands, architecture, review, layout, presentation and exports', 
 });
 
 test('private media, explicit publication, anonymous reading and revocation', async (t) => {
-  const { origin, page, newPage, click, submit, editor, newNote } = await workspace(t);
+  const { origin, publicOrigin, page, newPage, click, submit, editor, newNote } = await workspace(t);
   await click('Create vault');
   await page.getByLabel('Vault name').fill('Library');
   await submit('Create vault');
@@ -1027,7 +987,7 @@ test('private media, explicit publication, anonymous reading and revocation', as
   const url = await page.getByText('View site', { exact: true }).getAttribute('href');
   const visitor = await newPage({ viewport: mobile });
   const siteId = new URL(url).searchParams.get('site');
-  await visitor.goto(`${origin}/#/site/${siteId}`);
+  await visitor.goto(`${publicOrigin}/reader/index.html?site=${siteId}`);
   assert.match(await visitor.locator('.hero-image').getAttribute('src'), /\/sites\//);
   await visitor.locator('.shelf-list a').first().click();
   assert.ok(visitor.url().startsWith(`${url}#notes/`));
@@ -1054,19 +1014,19 @@ test('private media, explicit publication, anonymous reading and revocation', as
   await page.getByRole('checkbox', { name: 'My image.png' }).uncheck();
   await click('Preview website');
   await button(page, 'Publish update').waitFor();
-  assert.equal((await visitor.request.get(origin + livePath)).status(), 200);
+  assert.equal((await visitor.request.get(publicOrigin + livePath)).status(), 200);
   await click('Publish update');
   await page.getByText(/Website published/).waitFor();
-  assert.equal((await visitor.request.get(origin + livePath)).status(), 404);
+  assert.equal((await visitor.request.get(publicOrigin + livePath)).status(), 404);
   await click('History');
   await page.getByText('Deployment history', { exact: true }).click();
   await page.getByRole('button', { name: /^Review deployment #/ }).click();
   await reader.locator('.hero-image').waitFor();
-  assert.equal((await visitor.request.get(origin + livePath)).status(), 404);
+  assert.equal((await visitor.request.get(publicOrigin + livePath)).status(), 404);
   page.once('dialog', dialog => dialog.accept());
   await page.getByRole('button', { name: /^Republish deployment #/ }).click();
   await page.getByText(/Website published/).waitFor();
-  assert.equal((await visitor.request.get(origin + livePath)).status(), 200);
+  assert.equal((await visitor.request.get(publicOrigin + livePath)).status(), 200);
   await click('Content');
   assert.equal(await page.getByRole('checkbox', { name: 'My image.png' }).isChecked(), false);
   await click('History');
@@ -1079,12 +1039,12 @@ test('private media, explicit publication, anonymous reading and revocation', as
 
 test('Studio author reader publishes reviewed articles and OPML independently of the private inbox',async t=>{
   let title='First edition';
-  const {page,click,newPage,submit,newNote,origin}=await workspace(t,{},{
+  const {page,click,newPage,submit,newNote,origin,publicOrigin}=await workspace(t,{},{
     feedLoader:async url=>({url:url.href,title:'News & Science',entries:[{
       id:'a'.repeat(64),title,summary:'Excerpt <img src=x>',date:'2026-02-01T00:00:00.000Z',url:'https://example.org/post',
     }]}),
   });
-  const headers={Origin:origin};
+  const headers={Origin:origin,'X-CSRF-Token':(await (await page.request.get(origin+'/api/v1/auth/me')).json()).csrf};
   const [{id}]=(await (await page.request.get(origin+'/api/v1/workspaces')).json()).workspaces;
   const inbox=origin+`/api/v1/workspaces/${id}/rss`;
   const change=data=>page.request.patch(inbox,{headers,data});
@@ -1113,7 +1073,7 @@ test('Studio author reader publishes reviewed articles and OPML independently of
   await visitor.goto(url);
   await visitor.locator('.home-feeds button').click();
   await visitor.getByText(/First edition/).waitFor();
-  const site=await (await visitor.request.get(origin+'/api/v1/sites/'+new URL(url).searchParams.get('site'))).text();
+  const site=await (await visitor.request.get(publicOrigin+'/api/v1/sites/'+new URL(url).searchParams.get('site'))).text();
   assert.match(site,/First edition/);
   assert.doesNotMatch(site,/Second edition|Private category|token=|starred|refreshed|received/);
   assert.equal(await visitor.locator('.author-reader img,.rss-subscribe').count(),0);
@@ -1209,7 +1169,7 @@ test('RSS Reader organizes private subscriptions and saves safe Markdown',async 
 });
 
 test('Markdown pager follows the explorer across folders in Read, Split, preview and published notes',async t=>{
-  const {page,click,submit,origin,newPage}=await workspace(t);
+  const {page,click,submit,publicOrigin,newPage}=await workspace(t);
   await click('Import vault');
   await page.getByLabel('Vault name').fill('Guide');
   const zip=zipSync(Object.fromEntries(['B/Next','A/Start','Final','B/Hidden','Private'].map(path=>[path+'.md',strToU8('# '+path.split('/').at(-1))])));
@@ -1245,7 +1205,7 @@ test('Markdown pager follows the explorer across folders in Read, Split, preview
   assert.equal(await preview.getByLabel('Position in note explorer').getAttribute('max'),'3');
   const order=await preview.locator('.note-pager strong').allTextContents();
   assert.deepEqual(order,['Start','Final']);
-  assert.equal((await page.request.get(origin+'/s/guide/rss.xml')).status(),404);
+  assert.equal((await page.request.get(publicOrigin+'/s/guide/rss.xml')).status(),404);
   await click('Publish website');
   const url=await page.getByText('View site',{exact:true}).getAttribute('href');
   const visitor=await newPage();
@@ -1279,7 +1239,7 @@ test('Markdown pager follows the explorer across folders in Read, Split, preview
 });
 
 test('Studio imports visibility safely, autosaves, restores and publishes clean mobile reader links',async t=>{
-  const {page,click,submit,newPage,origin}=await workspace(t);
+  const {page,click,submit,newPage,publicOrigin}=await workspace(t);
   await click('Import vault');
   await page.getByLabel('Vault name').fill('Trails');
   const zip=zipSync({
@@ -1327,7 +1287,7 @@ Private body`;
   const preview=page.frameLocator('iframe[title="Private website preview"]');
   await preview.locator('.hero h1',{hasText:'Trail maps'}).waitFor();
   assert.equal(await button(page,'Publish website').count(),0);
-  const url=origin+'/s/trail-maps';
+  const url=publicOrigin+'/s/trail-maps';
   const visitor=await newPage({viewport:mobile});
   assert.equal((await visitor.request.get(url)).status(),404);
   assert.equal((await visitor.request.get(url+'/sitemap.xml')).status(),404);
@@ -1384,7 +1344,7 @@ Private body`;
   await visitor.locator('.hero h1',{hasText:'Trail maps'}).waitFor();
   assert.ok(await visitor.locator('.hero-image').evaluate(async img=>{await img.decode();return img.naturalWidth;}));
   const id=await visitor.locator('meta[name=vault-site]').getAttribute('content');
-  const live=await (await visitor.request.get(`${origin}/api/v1/sites/${id}`)).json();
+  const live=await (await visitor.request.get(`${publicOrigin}/api/v1/sites/${id}`)).json();
   assert.equal(await visitor.locator('html').getAttribute('lang'),'hi');
   assert.equal(await visitor.locator('#rail').getByText('Walks nearby',{exact:true}).count(),1);
   assert.equal(live.visibilityRules,undefined);
@@ -1408,12 +1368,12 @@ Private body`;
   assert.equal(await fits(visitor),true);
   await visitor.goto(`${url}/n/${unlisted.id}`);
   await visitor.locator('article.md',{hasText:'Unselected text'}).waitFor();
-  await visitor.goto(`${origin}/reader/index.html?site=${id}`);
+  await visitor.goto(`${publicOrigin}/reader/index.html?site=${id}`);
   await visitor.locator('.hero h1',{hasText:'Trail maps'}).waitFor();
 });
 
 test('Studio presets restore reviewed selections and homepage collections in private and public readers',async t=>{
-  const {page,newPage,click,submit,origin}=await workspace(t);
+  const {page,newPage,click,submit,publicOrigin}=await workspace(t);
   const doc=await newPage();
   await doc.setContent('<p>Map of the river</p>');
   const pdf=await doc.pdf();
@@ -1555,7 +1515,7 @@ test('Studio presets restore reviewed selections and homepage collections in pri
   const visitor=await newPage();
   await visitor.goto(link);
   await verify(visitor);
-  const live=await visitor.request.get(`${origin}/api/v1/sites/${new URL(link).searchParams.get('site')}`);
+  const live=await visitor.request.get(`${publicOrigin}/api/v1/sites/${new URL(link).searchParams.get('site')}`);
   assert.doesNotMatch(await live.text(),/Private preset name|Hidden entry|Hidden answer/);
   await click('Back to settings');
   await click('Presets');
@@ -1633,7 +1593,7 @@ test('Studio reviews new files against saved rules and publishes only included p
 });
 
 test('Studio unlisted boards, Bases and images open by link and stay out of the directory',async t=>{
-  const {page,click,submit,newPage,origin}=await workspace(t);
+  const {page,click,submit,newPage,publicOrigin}=await workspace(t);
   await click('Import vault');
   await page.getByLabel('Vault name').fill('Drawings');
   await page.getByLabel(/Include supported media/).check();
@@ -1677,7 +1637,7 @@ test('Studio unlisted boards, Bases and images open by link and stay out of the 
   await click('Publish website');
   const url=await page.getByText('View site',{exact:true}).getAttribute('href');
   const visitor=await newPage();
-  const site=await (await visitor.request.get(`${origin}/api/v1/sites/${new URL(url).searchParams.get('site')}`)).json();
+  const site=await (await visitor.request.get(`${publicOrigin}/api/v1/sites/${new URL(url).searchParams.get('site')}`)).json();
   assert.deepEqual([...site.resources,...site.media].map(f=>f.unlisted),[true,true,true]);
   assert.equal(site.design.featuredCanvas,undefined);
   assert.doesNotMatch(JSON.stringify(site),/Private lesson|Do not use/);
@@ -1697,7 +1657,7 @@ test('Studio unlisted boards, Bases and images open by link and stay out of the 
 });
 
 test('Knowledge Explorer publishes only the reviewed library, graph, guided Canvas and Base', async (t) => {
-  const { page, origin, newPage, click, submit } = await workspace(t);
+  const { page, origin, publicOrigin, newPage, click, submit } = await workspace(t);
   const board = JSON.stringify({
     nodes: [
       { id: 'start', type: 'file', file: 'Start.md', x: 0, y: 0, width: 340, height: 250, plugin: 'private-plugin' },
@@ -1761,12 +1721,11 @@ test('Knowledge Explorer publishes only the reviewed library, graph, guided Canv
   await checkConnection(preview);
   const url = await page.getByLabel('Open private preview').getAttribute('href');
   const visitor = await newPage();
-  await visitor.goto(origin + url);
-  await visitor.getByText(/Sign in and rebuild/).waitFor();
+  assert.equal((await visitor.goto(origin + url)).status(),404);
   assert.equal(await visitor.locator('.shelf-list').count(), 0);
   await click('Publish website');
   const live = await page.getByText('View site', { exact: true }).getAttribute('href');
-  const response = await visitor.request.get(`${origin}/api/v1/sites/${new URL(live).searchParams.get('site')}`);
+  const response = await visitor.request.get(`${publicOrigin}/api/v1/sites/${new URL(live).searchParams.get('site')}`);
   assert.doesNotMatch(await response.text(), /private-|Secret\.md|Hidden-cabin|unpublished-base|issues|orphans/);
   await visitor.goto(live);
   const hero = visitor.locator('.hero h1');
@@ -1883,5 +1842,5 @@ test('ZIP round trip omits private files, media deletion and logout', async (t) 
   await page.getByText('Record release', { exact: true }).waitFor();
   await page.locator('.identity summary').click();
   await click('Sign out');
-  await page.getByText('Welcome back').waitFor();
+  await page.getByText(/Session closed/).waitFor();
 });

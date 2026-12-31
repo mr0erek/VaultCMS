@@ -1,3 +1,4 @@
+import { activeOwner } from './owner.js';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import express, { Router, type Response } from 'express';
 import type { ObjectId, WithId } from 'mongodb';
@@ -180,7 +181,7 @@ export function obsidianCanvas(db:Collections) {
     const vault=await db.vaults.findOne({canvasDevices:{$elemMatch:{digest:hash,expires:{$gt:new Date()}}}},{projection});
     const grant=vault?.canvasDevices?.find(d=>d.digest===hash);
     if(!vault||!grant)return missing(res);
-    const user=await db.users.findOne({_id:grant.owner,disabled:{$ne:true},devices:{$elemMatch:{id:grant.device,version:grant.version}}},
+    const user=await db.users.findOne({_id:grant.owner,...activeOwner,devices:{$elemMatch:{id:grant.device,version:grant.version}}},
       {projection:{sessionVersion:1}});
     if(!user||(user.sessionVersion??0)!==grant.version||!await db.workspaces.findOne({_id:vault.workspaceId,ownerId:grant.owner},{projection:{_id:1}}))return missing(res);
     const file=vault.resources?.find(f=>f.path===grant.path);

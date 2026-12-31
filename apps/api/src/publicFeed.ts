@@ -10,7 +10,7 @@ export function publicFeed(vaults:Collection<Vault>, origin:string):RequestHandl
     res.set({'Cache-Control':'no-store','X-Robots-Tag':'noindex'});
     const slug=siteSlug.safeParse(req.params.slug);
     if(!slug.success) return res.sendStatus(404);
-    const row=await vaults.findOne({publicSlug:slug.data,'live.design.rss':true},{
+    const row=await vaults.findOne({workspaceId:{$in:res.locals.publicWorkspaces},publicSlug:slug.data,'live.design.rss':true},{
       projection:{'live.title':1,'live.design.description':1,'live.notes':1,publishedAt:1,listedSince:1},
     });
     if(!row?.live || !row.publishedAt) return res.sendStatus(404);

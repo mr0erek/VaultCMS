@@ -8,7 +8,6 @@
     "rotate-login-slug": "node dist/admin.js rotate-login-slug",
     "reset-password": "node dist/admin.js reset-password",
     "reset-mfa": "node dist/admin.js reset-mfa",
-    "dev": "tsx watch --env-file-if-exists=.env src/server.ts",
     "build": "tsc",
     "start": "node --env-file-if-exists=.env dist/server.js",
     "test": "npm run build && node --test test/*.test.mjs"

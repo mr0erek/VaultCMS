@@ -3,12 +3,13 @@ import { isAbsolute } from 'node:path';
 
 const settings = z.object({
   NODE_ENV: z.enum(['production', 'development', 'test']).optional(),
-  REGISTRATION: z.enum(['open', 'closed']).optional(),
+  REGISTRATION: z.never().optional(),
   MONGODB_URI: z.string().regex(/^mongodb(?:\+srv)?:\/\//, 'Use a MongoDB connection URI'),
   MONGODB_DATABASE: z.string().regex(/^[a-zA-Z0-9_-]{1,63}$/).default('vaultcms'),
   SESSION_SECRET: z.string().min(32),
-  APP_ORIGIN: z.url({ protocol: /^https?$/ }).optional(),
-  PUBLIC_ORIGIN: z.url({ protocol: /^https$/ }).optional(),
+  APP_ORIGIN: z.url({ protocol: /^https$/ }),
+  PUBLIC_ORIGIN: z.url({ protocol: /^https$/ }),
+  INTERNAL_PORT: z.coerce.number().int().min(1).max(65535).default(3002),
   PORT: z.coerce.number().int().min(1).max(65535).default(3001),
   HOST: z.string().min(1).optional(),
   MFA_KEY: z.string().regex(/^[0-9a-f]{64}$/i),
@@ -35,13 +36,12 @@ export function readConfig(environment: NodeJS.ProcessEnv) {
 
   const env = parsed.data;
   if (env.MFA_KEY === env.SESSION_SECRET) throw Error('Use independent keys for MFA_KEY and SESSION_SECRET.');
-  const production = env.NODE_ENV === 'production';
+  const production = env.NODE_ENV !== 'development';
+  if (env.PORT === env.INTERNAL_PORT) throw Error('Choose distinct PORT and INTERNAL_PORT.');
+  if (production && (environment.DEV_CERT || environment.DEV_KEY)) throw Error('Development TLS flags require development mode.');
   const mailFields = [env.SMTP_HOST, env.SMTP_FROM, env.SMTP_USER, env.SMTP_PASSWORD];
   if ((env.SMTP_PORT || mailFields.some(Boolean)) && !mailFields.every(Boolean)) {
     throw Error('SMTP_HOST, SMTP_FROM, SMTP_USER and SMTP_PASSWORD must be configured together.');
-  }
-  if (production && env.REGISTRATION === 'open' && !env.SMTP_HOST) {
-    throw Error('Configure SMTP before opening registration in production.');
   }
   const r2 = {
     account: env.R2_ACCOUNT_ID, bucket: env.R2_BUCKET,
@@ -55,18 +55,18 @@ export function readConfig(environment: NodeJS.ProcessEnv) {
   if (Object.values(r2).some(Boolean) && !storage.success) {
     throw new Error('Check R2_ACCOUNT_ID, R2_BUCKET, R2_ACCESS_KEY_ID and R2_SECRET_ACCESS_KEY. Configure all four together.');
   }
-  const origin = new URL(env.APP_ORIGIN ?? 'http://localhost:5173');
+  const origin = new URL(env.APP_ORIGIN);
   if (origin.username || origin.password || origin.pathname !== '/' || origin.search || origin.hash) {
     throw new Error('APP_ORIGIN must be an origin, such as https://dashboard.example.com.');
   }
-  if (production && (!env.APP_ORIGIN || origin.protocol !== 'https:')) {
-    throw new Error('Set APP_ORIGIN to the dashboard HTTPS origin in production.');
+  const published = new URL(env.PUBLIC_ORIGIN);
+  if (published.hostname.replace(/\.$/,'') === origin.hostname.replace(/\.$/,'') || published.username || published.password ||
+    published.pathname !== '/' || published.search || published.hash) {
+    throw Error('PUBLIC_ORIGIN requires a separate HTTPS hostname without a path or credentials.');
   }
-  const published = env.PUBLIC_ORIGIN && new URL(env.PUBLIC_ORIGIN);
-  if (published && (!production || published.hostname === origin.hostname || published.username || published.password ||
-    published.pathname !== '/' || published.search || published.hash)) {
-    throw Error('PUBLIC_ORIGIN requires production and a separate HTTPS hostname without a path or credentials.');
-  }
+  if (!production && (env.TRUST_PROXY_HOPS || (env.HOST && env.HOST !== '127.0.0.1') ||
+    [origin,published].some(url=>!url.hostname.endsWith('.localhost') || Number(url.port || 443)!==env.PORT)))
+    throw Error('Development requires two *.localhost origins on PORT, loopback only.');
 
   return {
     mongoUri: env.MONGODB_URI,
@@ -78,12 +78,12 @@ export function readConfig(environment: NodeJS.ProcessEnv) {
     smtp: env.SMTP_HOST ? { host: env.SMTP_HOST, port: env.SMTP_PORT ?? 465, from: env.SMTP_FROM!,
       user: env.SMTP_USER!, password: env.SMTP_PASSWORD! } : undefined,
     origin: origin.origin,
-    publicOrigin: published ? published.origin : undefined,
+    publicOrigin: published.origin,
+    internalPort: env.INTERNAL_PORT,
     port: env.PORT,
     host: env.HOST ?? (production ? '0.0.0.0' : '127.0.0.1'),
     proxyHops: env.TRUST_PROXY_HOPS,
     production,
-    registrationOpen: env.REGISTRATION ? env.REGISTRATION === 'open' : !production,
     r2: storage.data,
   };
 }

@@ -18,15 +18,6 @@ export interface User {
   mfa?: { encrypted: string; step: number; backup: string[] };
 }
 
-interface Ticket {
-  _id: string;
-  purpose: 'signup' | 'verify' | 'reset';
-  email: string;
-  userId?: ObjectId;
-  version?: number;
-  expires: Date;
-}
-
 export interface Workspace {
   ownerId: ObjectId;
   name: string;
@@ -54,7 +45,6 @@ export async function openCollections(db: Db) {
   const deployments = db.collection<{
     workspaceId: ObjectId; vaultId: ObjectId; revision: number; publishedAt: Date; archivedAt: Date; site: Site;
   }>('siteDeployments');
-  const tickets = db.collection<Ticket>('accountTickets');
   const limits = db.collection<{ _id: string; expires: Date; count: number }>('requestLimits');
   const events = db.collection<{ userId: ObjectId; event: string; at: Date }>('securityEvents');
   const uploads = db.collection<{ _id: ObjectId; lease: string; expires: Date }>('uploadSlots');
@@ -64,7 +54,6 @@ export async function openCollections(db: Db) {
     users.createIndex({ email: 1 }, { unique: true }),
     users.createIndex({ owner: 1 }, { unique: true, partialFilterExpression: { owner: true } }),
     vaults.createIndex({ 'canvasDevices.digest': 1 }, { sparse:true }),
-    tickets.createIndex({ expires: 1 }, { expireAfterSeconds: 0 }),
     limits.createIndex({ expires: 1 }, { expireAfterSeconds: 0 }),
     events.createIndex({ at: 1 }, { expireAfterSeconds: 30 * 86400 }),
     events.createIndex({ userId: 1, at: -1 }),
@@ -79,7 +68,7 @@ export async function openCollections(db: Db) {
     releases.createIndex({ workspaceId: 1, createdAt: -1, _id: -1 }),
   ]);
 
-  return { users, workspaces, releases, vaults, rssInboxes, studioPresets, deployments, tickets, limits, events, uploads, removals };
+  return { users, workspaces, releases, vaults, rssInboxes, studioPresets, deployments, limits, events, uploads, removals };
 }
 
 export function isDuplicateKey(error: unknown) {

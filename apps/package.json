@@ -10,7 +10,7 @@
   },
   "scripts": {
     "build:obsidian": "node obsidian/build.mjs",
-    "dev": "node dev.mjs",
+    "dev": "npm run build && node --env-file-if-exists=api/.env dev.mjs",
     "build": "npm run build --workspaces",
     "start": "npm run start -w @vaultcms/api",
     "typecheck": "tsc -p api --noEmit && tsc -p web --noEmit",

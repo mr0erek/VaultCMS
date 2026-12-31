@@ -4,9 +4,6 @@ import { defineConfig } from 'vite';
 export default defineConfig({
   plugins: [react()],
   build: { license: { fileName:'licenses.txt' } },
-  server: {
-    port: 5173,
-    strictPort: true,
-    proxy: Object.fromEntries(['/api','/s/'].map(path=>[path,process.env.VAULTCMS_API_TARGET ?? 'http://127.0.0.1:3001'])),
-  },
+  // Only the API may serve this build, even in development.
+  appType: 'custom',
 });

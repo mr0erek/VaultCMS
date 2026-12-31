@@ -7,15 +7,13 @@ import { randomUUID } from 'node:crypto';
 
 async function cloudBoard(t,page) {
   const {fixture}=await import('../api/test/fixture.mjs');
-  const {origin,collections}=await fixture(t);
-  const headers={Origin:origin,'Content-Type':'application/json'};
+  const {origin,collections,login}=await fixture(t);
+  const headers=await login();
   async function owner(path,body,method='POST') {
     const res=await fetch(origin+'/api/v1'+path,{method,headers,body:JSON.stringify(body)});
     assert.ok(res.ok,`${method} ${path} returned ${res.status}`);
-    if(!headers.Cookie)headers.Cookie=res.headers.get('set-cookie').split(';')[0];
     return res.json();
   }
-  await owner('/auth/register',{email:`${randomUUID()}@example.com`,password:randomUUID()});
   const base=`/workspaces/${(await collections.workspaces.findOne({}))._id}/vaults`;
   const file={path:'Cloud.canvas',text:'{"nodes":[],"edges":[]}'};
   const {id}=await owner(base,{name:'Cloud',notes:[{path:'Private.md',text:'local only'}],resources:[file]});

@@ -10,7 +10,7 @@ declare module 'express-session' {
     issuedAt?: number;
     version?: number;
     deviceId?: string;
-    enrollment?: { encrypted: string; expires: number };
+    csrf?: string;
   }
 }
 
@@ -65,6 +65,7 @@ export async function establishSession(request: Request, users: Collection<User>
   request.session.issuedAt = Date.now();
   request.session.version = version;
   request.session.deviceId = id;
+  request.session.csrf = randomBytes(32).toString('base64url');
   await new Promise<void>((resolve, reject) => {
     request.session.save((error) => error ? reject(error) : resolve());
   });

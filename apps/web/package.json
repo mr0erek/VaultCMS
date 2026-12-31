@@ -3,7 +3,6 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "node prepare-reader.mjs && vite",
     "build": "tsc && node prepare-reader.mjs && vite build"
   },
   "dependencies": {

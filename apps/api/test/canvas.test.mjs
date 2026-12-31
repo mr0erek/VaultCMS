@@ -80,11 +80,9 @@ test('design templates, practice solutions and reviewed AI changes preserve Canv
 });
 
 test('Obsidian access is scoped to one board, expires, and is revoked on device sign-out', {skip:!hasDatabase},async t=>{
-  const {origin,collections}=await fixture(t);
-  const headers={Origin:origin,'Content-Type':'application/json'};
+  const {origin,collections,login}=await fixture(t);
+  const headers=await login();
   const call=(route,body)=>fetch(origin+'/api/v1'+route,{method:body?'POST':'GET',headers,body:JSON.stringify(body)});
-  const signup=await call('/auth/register',{email:`${randomUUID()}@example.com`,password:randomUUID()});
-  headers.Cookie=signup.headers.get('set-cookie').split(';')[0];
   const base=`/workspaces/${(await (await call('/workspaces')).json()).workspaces[0].id}/vaults`;
   const file={path:'View.canvas',text:'{"nodes":[]}'};
   const {id}=await (await call(base,{name:'Test',notes:[{path:'Hidden.md',text:'Secret'}],
@@ -123,17 +121,16 @@ test('Obsidian access is scoped to one board, expires, and is revoked on device 
 });
 
 test('retired collaboration endpoints and actions cannot grant access', { skip: !hasDatabase }, async t => {
-  const { origin, collections } = await fixture(t);
+  const {origin,login}=await fixture(t);
+  const headers=await login();
   const call = async (cookie, path, status, body, method = body ? 'PUT' : 'GET') => {
-    const res = await fetch(`${origin}/api/v1${path}`, { method, headers: { Cookie: cookie, Origin: origin,
+    const res = await fetch(`${origin}/api/v1${path}`, { method, headers: { ...headers, Cookie: cookie, Origin: origin,
       ...(body && { 'Content-Type': 'application/json' }) }, body: JSON.stringify(body) });
     assert.equal(res.status, status, `${method} ${path}: ${res.status}`);
     if (status === 204) return;
-    if (path === '/auth/register') return res.headers.get('set-cookie').split(';')[0];
     return res.json();
   };
-  const register = () => call('', '/auth/register', 201, { email: `${randomUUID()}@example.com`, password: randomUUID() }, 'POST');
-  const owner = await register();
+  const owner=headers.Cookie;
   const workspace = (await call(owner, '/workspaces', 200)).workspaces[0];
   const vaults = `/workspaces/${workspace.id}/vaults`;
   const file = { path: 'Design.canvas', text: '{"nodes":[]}' };

@@ -48,22 +48,16 @@ test('RSS and Atom parsing, advertised links and public HTTPS restrictions',()=>
 });
 
 async function account(t,options) {
-  const {origin,collections}=await fixture(t,options);
-  const headers={Origin:origin,'Content-Type':'application/json'};
+  const {origin,publicOrigin,collections,login}=await fixture(t,options);
+  const headers=await login();
   const call=(path,body,method=body?'PATCH':'GET')=>fetch(origin+'/api/v1'+path,{method,headers,body:JSON.stringify(body)});
-  async function register(){
-    delete headers.Cookie;
-    const signup=await call('/auth/register',{email:`${randomUUID()}@example.com`,password:randomUUID()},'POST');
-    headers.Cookie=signup.headers.get('set-cookie').split(';')[0];
-  }
-  await register();
   const workspace=`/workspaces/${(await collections.workspaces.findOne({}))._id}`;
-  return {call,workspace,register,origin};
+  return {call,workspace,publicOrigin,origin};
 }
 
 test('RSS inbox preserves article flags on refresh and isolates subscriptions',db,async t=>{
   let source=xml;
-  const {origin,call,workspace,register}=await account(t,{feedLoader:async url=>({url:url.href,...parseFeed(source,url)})});
+  const {origin,call,workspace,publicOrigin}=await account(t,{feedLoader:async url=>({url:url.href,...parseFeed(source,url)})});
   const path=workspace+'/rss';
   const add={action:'add',version:0,url:base.href,folder:'Reading'};
   assert.equal((await fetch(origin+'/api/v1'+path)).status,401);
@@ -92,13 +86,13 @@ test('RSS inbox preserves article flags on refresh and isolates subscriptions',d
     assert.ok(feed.entries.some(entry=>entry.title==='Story 0'));
     assert.ok(!feed.entries.some(entry=>entry.title==='Story 39'));
   }
-  await register();
-  assert.equal((await call(path)).status,404);
-  assert.equal((await call(path,{version:7,action:'remove',id})).status,404);
+  const foreign=path.replace(/workspaces\/[a-f0-9]+/,'workspaces/'+'a'.repeat(24));
+  assert.equal((await call(foreign)).status,404);
+  assert.equal((await call(foreign,{version:7,action:'remove',id})).status,404);
 });
 
 test('RSS publication needs a clean path and approval and follows listed live notes only',db,async t=>{
-  const {origin,call,workspace}=await account(t);
+  const {publicOrigin:origin,call,workspace}=await account(t);
   const notes=[{path:'First.md',text:'---\ntitle: A & B\nsecret: hidden\nsummary: Red & blue\n---\nHello'},
     {path:'Quiet.md',text:'unlisted'}, {path:'Private.md',text:'private'}];
   const {id}=await (await call(workspace+'/vaults',{name:'Test',notes},'POST')).json();

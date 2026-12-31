@@ -82,7 +82,7 @@ async function sendFile(request: Request, response: Response, vault: WithId<Vaul
 export function publishedMedia(vaults: Collection<Vault>, storage: Storage): RequestHandler {
   return async (request, response) => {
     const _id = objectId(String(request.params.siteId));
-    const vault = _id && await vaults.findOne({ _id, 'live.media.id': String(request.params.fileId) },
+    const vault = _id && await vaults.findOne({ _id, workspaceId:{$in:response.locals.publicWorkspaces}, 'live.media.id': String(request.params.fileId) },
       { projection: { media: 1, 'live.media':1 } });
     if (!vault) return response.status(404).json({ error: 'Attachment not found.' });
     // Serve the name from the published snapshot even after a private rename.

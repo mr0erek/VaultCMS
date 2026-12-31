@@ -1,112 +1,120 @@
 import assert from 'node:assert/strict';
-import { randomUUID } from 'node:crypto';
-import { once, EventEmitter } from 'node:events';
 import { test } from 'node:test';
+import { randomUUID } from 'node:crypto';
+import { readdir } from 'node:fs/promises';
+import { ObjectId } from 'mongodb';
 import { generateSync } from 'otplib';
 import { fixture, hasDatabase } from './fixture.mjs';
-import { hashPassword } from '../dist/auth.js';
-import { sharedLimit } from '../dist/security.js';
+import { recover, digest, newSlug } from '../dist/owner.js';
 
-const requireDb = { skip: !hasDatabase };
-const email = 'member@example.com';
-const password = randomUUID();
-
-async function setup(t) {
-  const inbox = new EventEmitter();
-  const { origin, collections } = await fixture(t, { sendMail: async (message) => inbox.emit('mail', message) });
-  async function call(path, body, cookie, method = body ? 'POST' : 'GET') {
-    const response = await fetch(`${origin}/api/v1/auth/${path}`, {
-      method, body: body && JSON.stringify(body),
-      headers: { Origin: origin, 'Content-Type': 'application/json', ...(cookie && { Cookie: cookie }) },
-    });
-    return {
-      status: response.status, cookie: response.headers.get('set-cookie')?.split(';')[0],
-      data: response.status === 204 ? null : await response.json(),
-    };
+const dbTest={skip:!hasDatabase};
+const api='/api/v1';
+test('session required for every private method, gated assets, no signup or public admin',dbTest,async t=>{
+  const {origin,publicOrigin,credentials,login,collections}=await fixture(t);
+  const headers=await login();
+  const w='/workspaces/'+(await collections.workspaces.findOne({}))._id;
+  const v=w+'/vaults/'+new ObjectId();
+  const id=randomUUID();
+  const routes={
+    GET:['/auth/me','/auth/security','/workspaces',w+'/releases',w+'/rss',w+'/vaults',v,
+      ...['feed-choices','deployments','preview/1','history/'+id,'presets','canvas','canvas/history','media/'+id].map(p=>v+'/'+p)],
+    POST:['/auth/logout-all','/workspaces',w+'/releases',w+'/vaults',v+'/presets',v+'/canvas/obsidian',v+'/media'],
+    PATCH:['/auth/appearance',w+'/rss',v,v+'/favorite'],
+    PUT:[v+'/library',v+'/canvas'],DELETE:['/auth/security/devices/'+id,v+'/media/'+id],
+  };
+  routes.HEAD=routes.GET;
+  for(const [method,paths] of Object.entries(routes)) for (const path of paths) {
+    const opts={method,headers:{Origin:origin,Range:'bytes=0-2'}};
+    const res=await fetch(origin+api+path,opts);
+    assert.equal(res.status,401,method+' '+path);
+    assert.equal((await fetch(publicOrigin+api+path,opts)).status,['GET','HEAD'].includes(method)?404:405);
   }
-  async function link(path, body, cookie) {
-    const received = once(inbox, 'mail', { signal: AbortSignal.timeout(10000) });
-    assert.ok([202, 204].includes((await call(path, body, cookie)).status));
-    const [message] = await received;
-    assert.equal(message.to, email);
-    const url = new URL(message.text.split('\n')[1]);
-    assert.equal(url.origin, origin);
-    const [, purpose, token] = url.hash.split('/');
-    assert.equal(await collections.tickets.countDocuments({ _id: token }), 0);
-    return { purpose, token };
+  for (const method of ['GET','PUT','DELETE'])
+    assert.equal((await fetch(origin+api+'/obsidian/canvas',{method,headers})).status,404);
+  for(const path of ['register','forgot','complete','security/verify','security/mfa'])
+    assert.equal((await fetch(origin+api+'/auth/'+path,{method:'POST',headers:{Origin:origin}})).status,404);
+  for(const path of ['/health','/ready','/login','/admin','/index.html','/reader/index.html?preview=x','/']){
+    for(const host of [origin,publicOrigin]) assert.equal((await fetch(host+path)).status,404);
   }
-  return { call, collections, link };
-}
-
-test('verified signup and reset use expiring single-use links; reset invalidates other links and sessions', requireDb, async t => {
-  const { call, collections, link } = await setup(t);
-  const signup = await link('register', { email });
-  assert.equal(await collections.users.countDocuments(), 0);
-  assert.equal((await call('complete', { ...signup, password })).status, 204);
-  assert.equal((await call('complete', { ...signup, password })).status, 400);
-  const session = (await call('login', { email, password })).cookie;
-  assert.equal((await call('security', null, session)).data.verified, true);
-  const unknown = await call('forgot', { email: 'unknown@example.com' });
-  assert.equal(unknown.status, 202);
-  assert.deepEqual(unknown.data, { sent: true });
-  const expired = await link('forgot', { email });
-  await collections.tickets.updateMany({}, { $set: { expires: new Date(0) } });
-  assert.equal((await call('complete', { ...expired, password })).status, 400);
-  const first = await link('forgot', { email });
-  const other = await link('forgot', { email });
-  const next = randomUUID();
-  const results = await Promise.all([first, first].map(action => call('complete', { ...action, password: next })));
-  assert.deepEqual(results.map(r => r.status).sort(), [204, 400]);
-  assert.equal((await call('complete', { ...other, password })).status, 400);
-  assert.equal((await call('security', null, session)).status, 401);
-  assert.equal((await call('login', { email, password })).status, 401);
-  assert.equal((await call('login', { email, password: next })).status, 200);
+  assert.equal((await fetch(publicOrigin+'/'+credentials.slug)).status,404);
+  assert.equal((await fetch(origin+'/',{headers})).status,200);
+  const assets=await readdir(new URL('../../web/dist/assets/',import.meta.url));
+  assert.ok(assets.some(a=>a.includes('worker')));
+  for(const name of assets){
+    for(const host of [origin,publicOrigin]) assert.equal((await fetch(host+'/assets/'+name)).status,404);
+    assert.equal((await fetch(origin+'/assets/'+name,{headers,method:'HEAD'})).status,200);
+  }
+  const other=new ObjectId();
+  await collections.workspaces.insertOne({_id:other,ownerId:new ObjectId(),nameKey:'old'});
+  const {insertedId}=await collections.vaults.insertOne({workspaceId:other,publicSlug:'old',live:{
+    title:'Quarantined',design:{discovery:'sitemap',rss:true},notes:[],media:[{id}]}});
+  assert.equal((await fetch(origin+api+'/workspaces/'+other+'/vaults',{headers})).status,404);
+  for(const path of ['/s/old','/s/old/rss.xml','/s/old/sitemap.xml',api+'/sites/'+insertedId,api+'/sites/'+insertedId+'/media/'+id])
+    assert.equal((await fetch(publicOrigin+path)).status,404);
 });
 
-test('legacy verification, device revocation, TOTP replay prevention, one-time recovery and MFA disable', requireDb, async t => {
-  const { collections, call, link } = await setup(t);
-  await collections.users.insertOne({ email, passwordHash: await hashPassword(password) });
-  const login = code => call('login', { email, password, code });
-  const a = (await login()).cookie;
-  const b = (await login()).cookie;
-  const info = (await call('security', null, a)).data;
-  assert.equal(info.verified, false);
-  assert.equal(info.devices.length, 2);
-  const other = info.devices.find(d => !d.current);
-  assert.equal((await call(`security/devices/${other.id}`, null, a, 'DELETE')).status, 204);
-  assert.equal((await call('security', null, b)).status, 401);
-  const verify = await link('security/verify', {}, a);
-  assert.equal((await call('complete', verify)).status, 204);
-  const before = (await login()).cookie;
-  const enrollment = await call('security/mfa', { action: 'start', password }, a);
-  const secret = enrollment.data.secret;
-  const code = generateSync({ secret });
-  const enabled = await call('security/mfa', { action: 'confirm', code }, a);
-  assert.equal(enabled.status, 200);
-  assert.equal((await call('security', null, before)).status, 401);
-  const [one, two, three] = enabled.data.backup;
-  const stored = JSON.stringify(await collections.users.findOne({ email }));
-  assert.ok(!stored.includes(secret) && !stored.includes(one));
-  assert.equal((await login()).data.factorRequired, true);
-  assert.equal((await login(code)).status, 401);
-  const attempts = await Promise.all([login(one), login(one)]);
-  assert.deepEqual(attempts.map(r => r.status).sort(), [200, 401]);
-  const reset = await link('forgot', { email });
-  assert.equal((await call('complete', { ...reset, password })).status, 204);
-  assert.equal((await login()).data.factorRequired, true);
-  const current = (await login(two)).cookie;
-  assert.equal((await call('security/mfa', { action: 'disable', password, code: three }, current)).status, 200);
-  assert.equal((await login()).status, 200);
-  assert.equal((await collections.events.find().toArray()).some(event => JSON.stringify(event).includes(email)), false);
+test('invalid addresses have a separate IP budget; valid login requires MFA and prevents replay',dbTest,async t=>{
+  const {origin,collections,credentials,secret,codes}=await fixture(t);
+  const url=origin+api+'/auth/login';
+  const post=body=>fetch(url,{method:'POST',headers:{Origin:origin,'Content-Type':'application/json'},body:JSON.stringify(body)});
+  for(const slug of [null,'','bad',undefined,...Array.from({length:32},()=>newSlug())]){
+    const res=await post({...credentials,slug,code:codes[0]});
+    assert.equal(res.status,404);
+    assert.equal(await res.text(),'Not Found');
+    assert.equal(res.headers.get('retry-after'),null);
+  }
+  assert.equal(await collections.limits.countDocuments(),1);
+  const page=await fetch(origin+'/'+credentials.slug);
+  assert.equal(page.headers.get('referrer-policy'),'no-referrer');
+  assert.equal(page.headers.get('cache-control'),'no-store');
+  const html=await page.text();
+  assert.ok(html.includes('Owner sign-in')&&!html.includes(credentials.slug)&&!html.includes('/assets/'));
+  assert.equal((await post(credentials)).status,401);
+  await collections.users.updateOne({},{$set:{'mfa.step':0}});
+  for (const code of [generateSync({secret}),codes[0]]) {
+    const res=await post({...credentials,code});
+    assert.equal(res.status,204);
+    const cookie=res.headers.get('set-cookie');
+    for(const part of ['__Host-','Path=/','Secure','HttpOnly','SameSite=Strict']) assert.ok(cookie.includes(part));
+    assert.doesNotMatch(cookie,/Domain=/i);
+    assert.equal((await post({...credentials,code})).status,401);
+  }
+  for(let i=0;i<8;i++) await post(credentials);
+  assert.equal((await post(credentials)).status,429);
+  assert.ok(!JSON.stringify(await collections.limits.find().toArray()).includes(credentials.email));
 });
 
-test('API replicas share abuse counters without storing email addresses', requireDb, async t => {
-  const { collections } = await fixture(t);
-  const secret = randomUUID();
-  const replica = () => sharedLimit(collections, secret, 'test', 1, 'email');
-  const response = { set() {}, status(status) { return { json: () => status }; } };
-  const send = () => replica()({ body: { email } }, response, () => {});
-  assert.equal(await send(), undefined);
-  assert.equal(await send(), 429);
-  assert.ok(!JSON.stringify(await collections.limits.find().toArray()).includes(email));
+test('CSRF, device revocation, absolute expiry, stale logout, logout-all and CLI rotation',dbTest,async t=>{
+  const {origin,login,db,collections,credentials}=await fixture(t);
+  const call=(path,headers,method='GET')=>fetch(origin+api+path,{headers,method});
+  const first=await login(), second=await login();
+  const logout='/auth/logout';
+  assert.equal((await call(logout,{...first,Origin:'https://other.example'},'POST')).status,403);
+  assert.equal((await call(logout,{...first,'X-CSRF-Token':'wrong'},'POST')).status,403);
+  const info=await (await call('/auth/security',first)).json();
+  const other=info.devices.find(d=>!d.current);
+  assert.equal((await call('/auth/security/devices/'+other.id,first,'DELETE')).status,204);
+  assert.equal((await call('/auth/me',second)).status,401);
+  const sessions=db.collection('sessions');
+  for(const entry of await sessions.find().toArray()){
+    const session={...JSON.parse(entry.session),issuedAt:Date.now()-8*86400000};
+    await sessions.updateOne({_id:entry._id},{$set:{session:JSON.stringify(session)}});
+  }
+  assert.equal((await call('/workspaces',first)).status,401);
+  for(const Cookie of [first.Cookie,'']){
+    const res=await call(logout,{Origin:origin,Cookie},'POST');
+    assert.equal(res.status,204);
+    assert.match(res.headers.get('set-cookie'),/Expires=.*1970/);
+  }
+  const a=await login(), b=await login();
+  assert.equal((await call(logout+'-all',a,'POST')).status,204);
+  for(const h of [a,b]) assert.equal((await call('/workspaces',h)).status,401);
+  const active=await login();
+  const slug=newSlug();
+  await recover(db,await collections.users.findOne({}),{loginDigest:digest(slug)});
+  assert.equal((await call('/workspaces',active)).status,401);
+  assert.equal((await fetch(origin+'/'+credentials.slug)).status,404);
+  assert.equal((await fetch(origin+'/'+slug)).status,200);
+  await collections.users.updateOne({},{$set:{disabled:true}});
+  assert.equal((await fetch(origin+'/'+slug)).status,404);
 });

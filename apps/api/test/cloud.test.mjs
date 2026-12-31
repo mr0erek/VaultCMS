@@ -72,11 +72,9 @@ views:
 });
 
 test('Explorer moves preserve links, publication boundaries and Canvas history',databaseTest,async t=>{
-  const {origin,collections}=await fixture(t);
-  const headers={Origin:origin,'Content-Type':'application/json'};
-  const call=(path,method='GET',body)=>fetch(origin+API_PATH+path,{method,headers,body:JSON.stringify(body)});
-  const signup=await call('/auth/register','POST',{email:`${randomUUID()}@example.com`,password:randomUUID()});
-  headers.Cookie=signup.headers.get('set-cookie').split(';')[0];
+  const {origin,publicOrigin,collections,login}=await fixture(t);
+  const headers=await login();
+  const call=(path,method='GET',body)=>fetch((path.startsWith("/sites/")?publicOrigin:origin)+API_PATH+path,{method,headers,body:JSON.stringify(body)});
   const base=`/workspaces/${(await collections.workspaces.findOne({}))._id}/vaults`;
   const card={id:'img',type:'file',file:'shot.png',x:0,y:0,width:230,height:160};
   const text=JSON.stringify({nodes:[card],edges:[],plugin:'private-extension'});
@@ -140,11 +138,9 @@ test('Explorer moves preserve links, publication boundaries and Canvas history',
 });
 
 test('existing vault import is atomic, private, revision checked and preserves history and device links',databaseTest,async t=>{
-  const {origin,collections}=await fixture(t);
-  const headers={Origin:origin,'Content-Type':'application/json'};
-  const call=(path,method='GET',body)=>fetch(origin+API_PATH+path,{method,headers,body:JSON.stringify(body)});
-  const signup=await call('/auth/register','POST',{email:`${randomUUID()}@example.com`,password:randomUUID()});
-  headers.Cookie=signup.headers.get('set-cookie').split(';')[0];
+  const {origin,publicOrigin,collections,login}=await fixture(t);
+  const headers=await login();
+  const call=(path,method='GET',body)=>fetch((path.startsWith("/sites/")?publicOrigin:origin)+API_PATH+path,{method,headers,body:JSON.stringify(body)});
   const base=`/workspaces/${(await collections.workspaces.findOne({}))._id}/vaults`;
   const {id}=await (await call(base,'POST',{name:'Garden',notes:[{path:'Map.md',text:'Before'},{path:'Keep.md',text:'Keep'}],
     resources:[{path:'Map.canvas',text:'{"nodes":[]}'},{path:'Keep.base',text:'views: []'}]})).json();
@@ -229,11 +225,9 @@ test('Samsung originals reject malformed archives and cannot be explicitly publi
   for (const extra of ['../bad','A.page','nested/note.note','__proto__/entry']) {
     await assert.rejects(samsungArchive(new Blob([zipSync({...files,[extra]:new Uint8Array(90)})])));
   }
-  const { origin, collections }=await fixture(t);
-  const headers = { Origin:origin, 'Content-Type':'application/json' };
-  const call=(path,method,body)=>fetch(origin+API_PATH+path,{method,headers,body:JSON.stringify(body)});
-  const res=await call('/auth/register','POST',{email:`${randomUUID()}@example.com`,password:randomUUID()});
-  headers.Cookie=res.headers.get('set-cookie').split(';')[0];
+  const {origin,publicOrigin,collections,login}=await fixture(t);
+  const headers=await login();
+  const call=(path,method,body)=>fetch((path.startsWith("/sites/")?publicOrigin:origin)+API_PATH+path,{method,headers,body:JSON.stringify(body)});
   const workspace=await collections.workspaces.findOne({});
   const base=`/workspaces/${workspace._id}/vaults`;
   const {id}=await (await call(base,'POST',{name:'Ink',notes:[{path:'Start.md',text:'Hello'}]})).json();
@@ -250,24 +244,22 @@ test('Samsung originals reject malformed archives and cannot be explicitly publi
   const vault=await (await call(path,'GET')).json();
   const settings={theme:'dusk',title:'Ink',included:[vault.notes[0].id],mediaIds:[file.id]};
   assert.equal((await call(path,'PATCH',{action:'preview',revision:2,settings})).status,400);
-  assert.equal((await fetch(`${origin}${API_PATH}/sites/${id}/media/${file.id}`)).status,404);
+  assert.equal((await fetch(`${publicOrigin}${API_PATH}/sites/${id}/media/${file.id}`)).status,404);
 });
 
 test('upload staging enforces scanner decisions, shared quotas and cleanup without deleting referenced files', databaseTest, async t => {
   const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64');
   let verdict = false;
   let staged;
-  const { origin, collections, mediaRoot } = await fixture(t, { accountMediaBytes: png.length, scan: async source => {
+  const { origin, collections, mediaRoot, login } = await fixture(t, { accountMediaBytes: png.length, scan: async source => {
     staged = source;
     assert.deepEqual(await readFile(source), png);
     if (verdict === undefined) throw Error('Offline');
     return verdict;
   } });
   const url = origin + API_PATH;
-  const headers = { Origin: origin, 'Content-Type': 'application/json' };
+  const headers = await login();
   const post = (endpoint, body) => fetch(url + endpoint, { method: 'POST', headers, body: JSON.stringify(body) });
-  const auth = await post('/auth/register', { email: 'scanning@example.com', password: randomUUID() });
-  headers.Cookie = auth.headers.get('set-cookie').split(';')[0];
   const workspace = await collections.workspaces.findOne({});
   const base = `/workspaces/${workspace._id}/vaults`;
   const create = async name => (await (await post(base, { name, notes: [] })).json()).id;
@@ -300,33 +292,24 @@ test('upload staging enforces scanner decisions, shared quotas and cleanup witho
   assert.equal(await collections.removals.countDocuments(), 0);
 });
 
-test('production registration is opt-in and invalid configuration is rejected', () => {
-  const env = { MONGODB_URI: 'mongodb://localhost', SESSION_SECRET: randomUUID() };
-  assert.equal(readConfig(env).registrationOpen, true);
-  const production = { ...env, NODE_ENV: 'production', APP_ORIGIN: 'https://app.example.com' };
-  assert.equal(readConfig(production).registrationOpen, false);
-  assert.throws(() => readConfig({ ...production, REGISTRATION: 'open' }), /SMTP/);
-  assert.equal(readConfig({ ...production, REGISTRATION: 'open', SMTP_HOST: 'example.com', SMTP_FROM: 'server@example.com',
-    SMTP_USER: 'test', SMTP_PASSWORD: randomUUID() }).registrationOpen, true);
-  assert.equal(readConfig({ ...env, REGISTRATION: 'closed' }).registrationOpen, false);
-  assert.throws(() => readConfig({ ...env, REGISTRATION: 'unknown' }), /REGISTRATION/);
-  assert.throws(() => readConfig({ ...env, NODE_ENV: 'prod' }), /NODE_ENV/);
-  assert.throws(() => readConfig({ ...production, APP_ORIGIN: 'http://app.example.com' }), /HTTPS/);
+test('startup requires independent keys, known mode and two HTTPS hosts', () => {
+  const production = { NODE_ENV:'production', MONGODB_URI:'mongodb://localhost', SESSION_SECRET:randomUUID(),
+    MFA_KEY:'a'.repeat(64), APP_ORIGIN:'https://app.example.com', PUBLIC_ORIGIN:'https://sites.example.net' };
+  for(const invalid of [{NODE_ENV:'prod'},{MFA_KEY:undefined},{SESSION_SECRET:production.MFA_KEY},{REGISTRATION:'open'},
+    {APP_ORIGIN:'http://app.example.com'},{PUBLIC_ORIGIN:undefined},{DEV_CERT:'dev'},{INTERNAL_PORT:3001}])
+    assert.throws(()=>readConfig({...production,...invalid}));
   assert.throws(() => readConfig({ ...production, PUBLIC_ORIGIN: 'https://app.example.com:444' }), /PUBLIC_ORIGIN/);
   assert.throws(() => readConfig({ ...production, PUBLIC_ORIGIN: 'https://sites.example.net/other' }), /PUBLIC_ORIGIN/);
   assert.equal(readConfig({ ...production, PUBLIC_ORIGIN: 'https://sites.example.net/' }).publicOrigin, 'https://sites.example.net');
 });
 
 test('Studio presets are private, revision checked and independent of live content and publication approval',databaseTest,async t=>{
-  const {origin}=await fixture(t);
-  const call=(cookie,path,body,method=body?'POST':'GET')=>fetch(origin+API_PATH+path,{
-    method,headers:{Origin:origin,'Content-Type':'application/json',...(cookie && {Cookie:cookie})},body:JSON.stringify(body),
+  const {origin,publicOrigin,login}=await fixture(t);
+  const headers=await login();
+  const call=(cookie,path,body,method=body?'POST':'GET')=>fetch((path.startsWith("/sites/")?publicOrigin:origin)+API_PATH+path,{
+    method,headers:{Origin:origin,'X-CSRF-Token':headers['X-CSRF-Token'],'Content-Type':'application/json',...(cookie && {Cookie:cookie})},body:JSON.stringify(body),
   });
-  const signup=async()=>{
-    const response=await call('','/auth/register',{email:`${randomUUID()}@example.org`,password:randomUUID()});
-    return response.headers.get('set-cookie').split(';')[0];
-  };
-  const owner=await signup(),visitor=await signup();
+  const owner=headers.Cookie,visitor='invalid=1';
   const workspace=(await (await call(owner,'/workspaces')).json()).workspaces[0];
   const base=`/workspaces/${workspace.id}/vaults`;
   const {id}=await (await call(owner,base,{name:'Library',notes:[
@@ -365,7 +348,7 @@ test('Studio presets are private, revision checked and independent of live conte
   assert.doesNotMatch(JSON.stringify(preview),/Omit evidence/);
   assert.doesNotMatch(JSON.stringify(preview),/private-tag|hidden\.example|Label [3-8]|Excluded content/);
   const save={action:'save',revision:2,version:0,name:'My private layout'};
-  for(const [cookie,status] of [['',401],[visitor,404]]) {
+  for(const [cookie,status] of [['',401],[visitor,401]]) {
     assert.equal((await call(cookie,url)).status,status);
     assert.equal((await call(cookie,url,save)).status,status);
   }
@@ -399,11 +382,9 @@ test('Studio presets are private, revision checked and independent of live conte
 });
 
 test('Studio autosaves stay private, expire approval and reserve a clean path only on publication',databaseTest,async t=>{
-  const {origin,collections}=await fixture(t);
-  const headers={Origin:origin,'Content-Type':'application/json'};
-  const call=(path,method='GET',body)=>fetch(origin+API_PATH+path,{method,headers,body:JSON.stringify(body)});
-  const signup=await call('/auth/register','POST',{email:`${randomUUID()}@example.com`,password:randomUUID()});
-  headers.Cookie=signup.headers.get('set-cookie').split(';')[0];
+  const {origin,publicOrigin,collections,login}=await fixture(t);
+  const headers=await login();
+  const call=(path,method='GET',body)=>fetch((path.startsWith("/sites/")?publicOrigin:origin)+API_PATH+path,{method,headers,body:JSON.stringify(body)});
   const base=`/workspaces/${(await collections.workspaces.findOne({}))._id}/vaults`;
   const create=async name=>{
     const {id}=await (await call(base,'POST',{name,notes:[{path:'Page.md',text:'Shared'},{path:'Other.md',text:'Private'}]})).json();
@@ -412,7 +393,7 @@ test('Studio autosaves stay private, expire approval and reserve a clean path on
   const vault=await create('First');
   const path=`${base}/${vault.id}`;
   const patch=(revision,action,settings)=>call(path,'PATCH',{revision,action,settings});
-  const address=origin+'/s/first-site';
+  const address=publicOrigin+'/s/first-site';
   const draft={...vault.settings,slug:'first-site',title:'A <guide> & "more" $&'};
   assert.equal((await patch(1,'saveStudio',draft)).status,200);
   assert.deepEqual((await (await call(path)).json()).settings,draft);
@@ -463,7 +444,7 @@ test('Studio autosaves stay private, expire approval and reserve a clean path on
   assert.equal((await fetch(`${address}/n/${vault.notes[1].id}`)).status,404);
   assert.equal((await patch(6,'saveStudio',{...draft,title:'Private edit'})).status,200);
   assert.equal(await (await fetch(address)).text(),html);
-  assert.equal((await (await fetch(`${origin}${API_PATH}/sites/${vault.id}`)).json()).title,draft.title);
+  assert.equal((await (await fetch(`${publicOrigin}${API_PATH}/sites/${vault.id}`)).json()).title,draft.title);
   assert.equal((await patch(7,'unpublish')).status,200);
   assert.equal((await fetch(address)).status,404);
   assert.equal((await claim()).status,409);
@@ -471,9 +452,11 @@ test('Studio autosaves stay private, expire approval and reserve a clean path on
 
 test('dedicated public hostname only serves published snapshots and reader assets', databaseTest, async t => {
   const publicOrigin = 'https://sites.example.net';
-  const { origin, collections } = await fixture(t, { publicOrigin, production: true });
+  const { origin, collections, login } = await fixture(t, { publicOrigin, production: true });
+  await login();
+  const workspaceId=(await collections.workspaces.findOne({}))._id;
   const live = { title: 'Public', theme: 'paper', notes: [], media: [] };
-  const { insertedId } = await collections.vaults.insertOne({ live, publicSlug:'guides', notes: [{ text: 'private' }] });
+  const { insertedId } = await collections.vaults.insertOne({ workspaceId, live, publicSlug:'guides', notes: [{ text: 'private' }] });
   const host = new URL(publicOrigin).host;
   const call = (path, name = host, method = 'GET') => new Promise((resolve, reject) => {
     httpRequest(origin + path, { method, headers: { Host: name } }, async response => {
@@ -494,16 +477,14 @@ test('dedicated public hostname only serves published snapshots and reader asset
   assert.equal((await fetch(origin + site)).status, 404);
   const path = `/reader/index.html?site=${insertedId}`;
   const redirect = await fetch(origin + path, { redirect: 'manual' });
-  assert.equal(redirect.headers.get('location'), publicOrigin + path);
-  assert.equal((await fetch(origin+'/s/guides',{redirect:'manual'})).headers.get('location'),publicOrigin+'/s/guides');
+  assert.equal(redirect.status,404);
+  assert.equal((await fetch(origin+'/s/guides')).status,404);
   const clean=await call('/s/guides');
   assert.equal(clean.headers['set-cookie'],undefined);
   assert.ok(clean.text.includes(`<link rel="canonical" href="${publicOrigin}/s/guides">`));
   const map='/s/guides/sitemap.xml',feed='/s/guides/rss.xml';
   assert.equal((await call(feed)).status,404);
-  assert.equal((await fetch(origin+feed,{redirect:'manual'})).headers.get('location'),publicOrigin+feed);
   assert.equal((await call(map)).status,404);
-  assert.equal((await fetch(origin+map,{redirect:'manual'})).headers.get('location'),publicOrigin+map);
   const id=randomUUID(),hidden=randomUUID();
   await collections.vaults.updateOne({_id:insertedId},{$set:{
     'live.design':{discovery:'sitemap',language:'hi',rss:true},publishedAt:new Date(),
@@ -535,71 +516,11 @@ test('dedicated public hostname only serves published snapshots and reader asset
   assert.equal((await call(map)).status,404);
 });
 
-test('closed registration preserves existing logins with secure cookies', databaseTest, async (t) => {
-  const { origin, collections } = await fixture(t, { production: true, proxyHops: 1 });
-  const email = 'existing@example.com';
-  const password = randomUUID();
-  await collections.users.insertOne({ email, passwordHash: await hashPassword(password) });
-  const auth = (route) => fetch(`${origin}${API_PATH}/auth/${route}`, {
-    method: 'POST', headers: { Origin: origin, 'Content-Type': 'application/json', 'X-Forwarded-Proto': 'https' },
-    body: JSON.stringify({ email, password }),
-  });
-  const settings = await fetch(`${origin}${API_PATH}/auth/me`);
-  assert.deepEqual(await settings.json(), { user: null, registrationOpen: false });
-  assert.equal((await auth('register')).status, 403);
-  const login = await auth('login');
-  assert.equal(login.status, 200);
-  assert.deepEqual(await login.json(), { user: { email } });
-  const cookie = login.headers.get('set-cookie');
-  for (const attribute of ['Secure', 'HttpOnly', 'SameSite=Lax', 'Path=/api/v1']) assert.ok(cookie.includes(attribute));
-});
-
-test('revoked, disabled and expired sessions lose access to private workspaces', databaseTest, async (t) => {
-  const { origin, collections, db } = await fixture(t);
-  const email = 'member@example.com';
-  const credentials = { email, password: randomUUID() };
-  async function send(route, cookie, body, source = origin) {
-    const response = await fetch(`${origin}${API_PATH}${route}`, {
-      method: body ? 'POST' : 'GET',
-      headers: { Origin: source, 'Content-Type': 'application/json', ...(cookie && { Cookie: cookie }) },
-      body: body && JSON.stringify(body),
-    });
-    const data = response.status === 204 ? null : await response.json();
-    return { status: response.status, ok: response.ok, headers: response.headers, data };
-  }
-  async function signIn(route = '/auth/login') {
-    const response = await send(route, null, credentials);
-    assert.ok(response.ok);
-    return response.headers.get('set-cookie').split(';')[0];
-  }
-  const first = await signIn('/auth/register');
-  const second = await signIn();
-  assert.equal((await send('/auth/logout-all', first, {}, 'https://other.example')).status, 403);
-  assert.equal((await send('/workspaces', second)).status, 200);
-  assert.equal((await send('/auth/logout-all', first, {})).status, 204);
-  for (const cookie of [first, second]) {
-    assert.equal((await send('/workspaces', cookie)).status, 401);
-    assert.equal((await send('/auth/me', cookie)).data.user, null);
-  }
-  const fresh = await signIn();
-  assert.equal((await send('/workspaces', fresh)).status, 200);
-  const sessions = db.collection('sessions');
-  const entry = (await sessions.find().toArray()).find((item) => JSON.parse(item.session).version === 1);
-  const expired = { ...JSON.parse(entry.session), issuedAt: Date.now() - 8 * 86400000 };
-  await sessions.updateOne({ _id: entry._id }, { $set: { session: JSON.stringify(expired) } });
-  assert.equal((await send('/workspaces', fresh)).status, 401);
-  const active = await signIn();
-  await collections.users.updateOne({ email }, { $set: { disabled: true }, $inc: { sessionVersion: 1 } });
-  assert.equal((await send('/workspaces', active)).status, 401);
-  assert.equal((await send('/auth/login', null, credentials)).status, 401);
-  await collections.users.updateOne({ email }, { $unset: { disabled: '' } });
-  assert.equal((await send('/workspaces', active)).status, 401);
-});
-
 test('production storage requires complete R2 credentials and never falls back to disk', () => {
   const env = { MONGODB_URI: 'mongodb://localhost', SESSION_SECRET: randomUUID(),
-    NODE_ENV: 'production', APP_ORIGIN: 'https://app.example.com' };
-  assert.deepEqual(configureStorage(readConfig(env)), {});
+    NODE_ENV: 'production', APP_ORIGIN: 'https://app.example.com', PUBLIC_ORIGIN:'https://public.example.org',
+    MFA_KEY:'a'.repeat(64), STORAGE_DRIVER:'r2' };
+  assert.throws(()=>readConfig(env));
   assert.throws(() => readConfig({ ...env, R2_BUCKET: 'test-bucket' }), /R2_ACCOUNT_ID/);
   const storage = configureStorage(readConfig({ ...env, R2_ACCOUNT_ID: 'a'.repeat(32),
     R2_BUCKET: 'test-bucket', R2_ACCESS_KEY_ID: 'example', R2_SECRET_ACCESS_KEY: 'example' }));
@@ -660,14 +581,15 @@ test('release export contains only a fingerprint and aggregate counts', async ()
   }
 });
 
-test('accounts isolate workspaces and recording the same release is idempotent', databaseTest, async (t) => {
-  const { db, collections, mediaRoot, origin } = await fixture(t);
+test('owner sessions protect workspaces and recording the same release is idempotent', databaseTest, async (t) => {
+  const { db, collections, mediaRoot, origin, publicOrigin, credentials, login:signIn } = await fixture(t);
+  const signed=await signIn();
 
   async function call(route, { body, cookie, method = body === undefined ? 'GET' : 'POST', source = origin } = {}) {
-    const headers = { Origin: source };
+    const headers = { Origin: source, 'X-CSRF-Token':signed['X-CSRF-Token'] };
     if (cookie) headers.Cookie = cookie;
     if (body !== undefined) headers['Content-Type'] = 'application/json';
-    const response = await fetch(`${origin}${API_PATH}${route}`, {
+    const response = await fetch((route.startsWith('/sites/')?publicOrigin:origin)+API_PATH+route, {
       headers, method, body: body === undefined ? undefined : JSON.stringify(body),
     });
     return {
@@ -677,28 +599,19 @@ test('accounts isolate workspaces and recording the same release is idempotent',
     };
   }
 
-  const credentials = { email: 'Owner@example.com', password: 'integration-test password' };
-  const registered = await call('/auth/register', { body: credentials });
-  assert.equal(registered.status, 201);
-  assert.deepEqual(registered.data, { user: { email: 'owner@example.com' } });
-  assert.match(registered.cookie, /HttpOnly/i);
-  assert.match(registered.cookie, /SameSite=Lax/i);
-  const owner = registered.cookie.split(';')[0];
+  const owner = signed.Cookie;
   assert.equal(await db.collection('sessions').countDocuments(), 1);
   const account = await collections.users.findOne({ email: 'owner@example.com' });
   assert.notEqual(account.passwordHash, credentials.password);
 
-  const second = await call('/auth/register', { body: { ...credentials, email: 'other@example.com' } });
-  assert.equal(second.status, 201);
-  const outsider = second.cookie.split(';')[0];
+  const outsider = 'invalid=1';
   const appearance = (body, cookie) => call('/auth/appearance', { method: 'PATCH', cookie, body });
   assert.equal((await appearance({ theme: 'dark' })).status, 401);
   assert.equal((await appearance({ theme: 'invalid' }, owner)).status, 400);
   assert.equal((await appearance({ theme: 'dark', disabled: true }, owner)).status, 400);
   assert.equal((await appearance({ theme: 'dark' }, owner)).status, 204);
   assert.equal((await call('/auth/me', { cookie: owner })).data.user.theme, 'dark');
-  assert.equal((await call('/auth/me', { cookie: outsider })).data.user.theme, undefined);
-  assert.equal((await call('/auth/login', { body: { ...credentials, password: 'incorrect password' } })).status, 401);
+  assert.equal((await call('/auth/me',{cookie:outsider})).status,401);
   assert.equal((await call('/workspaces')).status, 401);
   assert.equal((await call('/workspaces', {
     cookie: owner, body: { name: 'Docs' }, source: 'https://different.example',
@@ -706,8 +619,7 @@ test('accounts isolate workspaces and recording the same release is idempotent',
   const created = await call('/workspaces', { cookie: owner, body: { name: 'Docs' } });
   assert.equal(created.status, 201);
   const { workspace } = created.data;
-  const otherWorkspaces = (await call('/workspaces', { cookie: outsider })).data.workspaces;
-  assert.deepEqual(otherWorkspaces.map(({ name }) => name), ['Personal']);
+  const otherWorkspaces=[{id:randomUUID().replaceAll('-','').slice(0,24)}];
   const personal = (await call('/workspaces', { cookie: owner })).data.workspaces.find(({ name }) => name === 'Personal');
   assert.notEqual(personal.id, otherWorkspaces[0].id);
 
@@ -715,8 +627,8 @@ test('accounts isolate workspaces and recording the same release is idempotent',
   const manifest = {
     version: 1, fingerprint: 'a'.repeat(64), counts: { notes: 2, canvases: 1, attachments: 0, bases: 0 },
   };
-  assert.equal((await call(endpoint, { cookie: outsider })).status, 404);
-  assert.equal((await call(endpoint, { cookie: outsider, body: { label: 'Other', manifest } })).status, 404);
+  assert.equal((await call(endpoint, { cookie: outsider })).status, 401);
+  assert.equal((await call(endpoint, { cookie: outsider, body: { label: 'Other', manifest } })).status, 401);
   assert.equal((await call(endpoint, {
     cookie: owner, body: { label: 'Extra data', manifest: { ...manifest, notes: ['fixture content'] } },
   })).status, 400);
@@ -739,23 +651,23 @@ test('accounts isolate workspaces and recording the same release is idempotent',
   const draft = `${vaults}/${imported.data.id}`;
   const site = `/sites/${imported.data.id}`;
   assert.equal((await call(draft)).status, 401);
-  assert.equal((await call(draft, { cookie: outsider })).status, 404);
-  assert.equal((await call(`/workspaces/${otherWorkspaces[0].id}/vaults/${imported.data.id}`, { cookie: outsider })).status, 404);
+  assert.equal((await call(draft, { cookie: outsider })).status, 401);
+  assert.equal((await call(`/workspaces/${otherWorkspaces[0].id}/vaults/${imported.data.id}`,{cookie:owner})).status,404);
   const summary = (await call(vaults, { cookie: owner })).data.vaults[0];
   assert.equal(summary.count, 3);
   assert.equal(summary.notes, undefined);
   const { notes, settings } = (await call(draft, { cookie: owner })).data;
   const saveLibrary = cookie => call(`${draft}/library`, { method: 'PUT', cookie,
     body: { version: 0, entries: [{ kind: 'search', name: 'private', query: 'is:orphan' }] } });
-  assert.equal((await saveLibrary(outsider)).status, 404);
+  assert.equal((await saveLibrary(outsider)).status, 401);
   assert.equal((await saveLibrary(owner)).status, 200);
   assert.equal((await saveLibrary(owner)).status, 409);
   assert.equal((await call(draft, { cookie: owner })).data.library.version, 1);
   const overview = `${vaults}?overview=1`;
   assert.equal((await call(overview)).status, 401);
-  assert.equal((await call(overview, { cookie: outsider })).status, 404);
+  assert.equal((await call(overview, { cookie: outsider })).status, 401);
   const star = (id, favorite, cookie = owner) => call(`${draft}/favorite`, { method: 'PATCH', cookie, body: { id, favorite } });
-  assert.equal((await star(notes[0].id, true, outsider)).status, 404);
+  assert.equal((await star(notes[0].id, true, outsider)).status, 401);
   assert.equal((await star(randomUUID(), true)).status, 404);
   assert.equal((await star(notes[0].id, 'yes')).status, 400);
   assert.equal((await star(notes[0].id, true)).status, 204);
@@ -773,7 +685,7 @@ test('accounts isolate workspaces and recording the same release is idempotent',
   assert.deepEqual(settings.included, []);
   const update = (body, cookie = owner) => call(draft, { method: 'PATCH', cookie, body });
   const preview = { action: 'preview', revision: 1, settings: { ...settings, included: [notes[0].id] } };
-  assert.equal((await update(preview, outsider)).status, 404);
+  assert.equal((await update(preview, outsider)).status, 401);
   assert.equal((await update({ action: 'publish', revision: 1 })).status, 400);
   assert.equal((await update({ ...preview, settings: { ...settings, included: [notes[2].id] } })).status, 400);
   for (const design of [{ coverId: randomUUID() }, { homeNote: notes[1].id }, { accent: 'red' }, { script: 'unsupported' }]) {
@@ -785,7 +697,7 @@ test('accounts isolate workspaces and recording the same release is idempotent',
   assert.deepEqual(reviewed.data.preview.notes, [{ ...notes[0], text: '# Hello' }]);
   const privatePreview = `${draft}/preview/2`;
   assert.equal((await call(privatePreview)).status, 401);
-  assert.equal((await call(privatePreview, { cookie: outsider })).status, 404);
+  assert.equal((await call(privatePreview, { cookie: outsider })).status, 401);
   assert.equal((await call(`${draft}/preview/1`, { cookie: owner })).status, 409);
   assert.deepEqual((await call(privatePreview, { cookie: owner })).data, reviewed.data.preview);
   assert.equal((await call(site)).status, 404);
@@ -803,7 +715,7 @@ test('accounts isolate workspaces and recording the same release is idempotent',
   assert.equal((await call(site)).status, 404);
   const deployments = `${draft}/deployments`;
   assert.equal((await call(deployments)).status, 401);
-  assert.equal((await call(deployments, { cookie: outsider })).status, 404);
+  assert.equal((await call(deployments, { cookie: outsider })).status, 401);
   const records = (await call(deployments, { cookie: owner })).data.items;
   assert.equal(records.length, 1);
   assert.equal(records[0].revision, 4);
@@ -815,7 +727,7 @@ test('accounts isolate workspaces and recording the same release is idempotent',
 
   const historyPath = `${draft}/history/${notes[0].id}`;
   assert.equal((await call(historyPath)).status, 401);
-  assert.equal((await call(historyPath, { cookie: outsider })).status, 404);
+  assert.equal((await call(historyPath, { cookie: outsider })).status, 401);
   const versions = (await call(historyPath, { cookie: owner })).data.entries;
   assert.deepEqual(versions.map(({ revision }) => revision), [5, 3]);
   assert.equal(versions[1].text, note.text);
@@ -832,7 +744,7 @@ test('accounts isolate workspaces and recording the same release is idempotent',
   assert.deepEqual(afterDelete.trash, deleted.data.trash);
   assert.equal((await call(historyPath, { cookie: owner })).status, 404);
   const restore = { action: 'restore', id: notes[0].id, path: 'Restored.md', revision: 7 };
-  assert.equal((await update(restore, outsider)).status, 404);
+  assert.equal((await update(restore, outsider)).status, 401);
   assert.equal((await update({ ...restore, path: 'Secret.md' })).status, 400);
   assert.equal((await update({ ...restore, revision: 6 })).status, 409);
   const restored = await update(restore);
@@ -854,9 +766,9 @@ test('accounts isolate workspaces and recording the same release is idempotent',
     const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64');
     const upload = (name, revision, body = png, cookie = owner) =>
       fetch(`${api}${draft}/media?${new URLSearchParams({ name, revision })}`, {
-        method: 'POST', headers: { Origin: origin, Cookie: cookie, 'Content-Type': 'application/octet-stream' }, body,
+        method: 'POST', headers: { Origin: origin, ...signed, Cookie: cookie, 'Content-Type': 'application/octet-stream' }, body,
       });
-    assert.equal((await upload('image.png', 10, png, outsider)).status, 404);
+    assert.equal((await upload('image.png', 10, png, outsider)).status, 401);
     assert.equal((await upload('../image.png', 10)).status, 400);
     assert.equal((await upload('image.png', 10, Buffer.from('invalid'))).status, 415);
     assert.equal((await upload('image.pdf', 10)).status, 415);
@@ -872,7 +784,7 @@ test('accounts isolate workspaces and recording the same release is idempotent',
     const privatePath = `${draft}/media/${file.id}`;
     const publicPath = `${site}/media/${file.id}`;
     assert.equal((await call(privatePath)).status, 401);
-    assert.equal((await call(privatePath, { cookie: outsider })).status, 404);
+    assert.equal((await call(privatePath, { cookie: outsider })).status, 401);
     const range = await fetch(`${api}${privatePath}`, { headers: { Cookie: owner, Range: 'bytes=1-5' } });
     assert.equal(range.status, 206);
     assert.equal(range.headers.get('content-range'), `bytes 1-5/${png.length}`);
@@ -893,7 +805,7 @@ test('accounts isolate workspaces and recording the same release is idempotent',
     assert.equal((await update({ action: 'publish', revision: 13 })).status, 200);
     assert.deepEqual((await call(site)).data.media, [file]);
     assert.equal((await call(`${site}/media/${hidden.id}`)).status, 404);
-    const download = await fetch(`${api}${publicPath}?download=1`);
+    const download = await fetch(`${publicOrigin}${API_PATH}${publicPath}?download=1`);
     assert.equal(download.headers.get('content-type'), 'image/png');
     assert.equal(download.headers.get('cache-control'), 'no-store');
     assert.match(download.headers.get('content-disposition'), /^attachment; .*My%20image.png/);
@@ -921,8 +833,7 @@ test('accounts isolate workspaces and recording the same release is idempotent',
 
   assert.equal((await call('/auth/logout', { cookie: owner, method: 'POST' })).status, 204);
   assert.equal((await call('/workspaces', { cookie: owner })).status, 401);
-  const login = await call('/auth/login', { body: credentials });
-  assert.equal(login.status, 200);
-  assert.notEqual(login.cookie.split(';')[0], owner);
-  assert.deepEqual((await call('/workspaces', { cookie: login.cookie.split(';')[0] })).data.workspaces, [workspace, personal]);
+  const fresh=await signIn();
+  assert.notEqual(fresh.Cookie,owner);
+  assert.deepEqual((await call('/workspaces',{cookie:fresh.Cookie})).data.workspaces,[workspace,personal]);
 });

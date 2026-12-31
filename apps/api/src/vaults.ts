@@ -349,7 +349,7 @@ function summary({ _id, name, updatedAt, publishedAt, revision, publicSlug }: Wi
 export function publicSite(vaults: Collection<Vault>): RequestHandler {
   return async (request, response) => {
     const _id = objectId(String(request.params.siteId));
-    const vault = _id && await vaults.findOne({ _id }, { projection: { live: 1 } });
+    const vault = _id && await vaults.findOne({ _id, workspaceId:{$in:response.locals.publicWorkspaces} }, { projection: { live: 1 } });
     if (!vault?.live) return response.status(404).json({ error: 'This site is not published.' });
     return response.json(vault.live);
   };

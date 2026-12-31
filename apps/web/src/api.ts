@@ -106,9 +106,10 @@ export function vaultsPath(workspace: string) {
   return `/workspaces/${workspace}/vaults`;
 }
 
-let siteOrigin = location.origin;
-export function setSiteOrigin(origin?: string) {
-  siteOrigin = origin ?? location.origin;
+let siteOrigin = '', csrf = '';
+export function setSiteOrigin(origin:string, token:string) {
+  siteOrigin = origin;
+  csrf = token;
 }
 export function siteLink(id: string,slug?:string) {
   return slug ? `${siteOrigin}/s/${encodeURIComponent(slug)}` : `${siteOrigin}/reader/index.html?site=${id}`;
@@ -127,10 +128,11 @@ export class ApiError extends Error {
 }
 
 export async function request<T>(route: string, options: RequestInit = {}): Promise<T> {
-  const response = await fetch(`/api/v1${route}`, {
-    ...options,
-    headers: options.headers ?? (options.body ? { 'Content-Type': 'application/json' } : undefined),
-  });
+  const headers = new Headers(options.headers);
+  if (options.body && !headers.has('Content-Type')) headers.set('Content-Type','application/json');
+  if (options.method && options.method !== 'GET') headers.set('X-CSRF-Token',csrf);
+  const response = await fetch(`/api/v1${route}`, { ...options, headers });
+  if (response.status === 401) window.dispatchEvent(new Event('session-expired'));
   if (response.status === 204) return undefined as T;
 
   const isJson = response.headers.get('Content-Type')?.includes('application/json');
