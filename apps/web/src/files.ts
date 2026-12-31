@@ -1,9 +1,21 @@
 import { Zip, ZipPassThrough, strToU8 } from 'fflate';
-import { mediaUrl, type NoteFile, type Vault } from './api';
+import { formatBytes, mediaUrl, type NoteFile, type Vault } from './api';
 import { selection, mediaLimits, type Archive } from './importRules';
 import {mediaPath} from '../../vault-paths.mjs';
 export const importedPath=new WeakMap<File,string>();
 export { mediaExtensions } from './importRules';
+
+// Check the whole batch before changing any documents in an existing vault.
+// The server also checks total usage across workspaces under its upload lease.
+export function batchLimit({media,storage}: Vault, files: File[]) {
+  if (!files.length) return;
+  const oversized=files.find(file=>file.size>storage.fileLimit);
+  if (oversized) return `${oversized.name} exceeds ${formatBytes(storage.fileLimit)}.`;
+  const remaining=Math.max(0,storage.countLimit-media.length);
+  const bytes=Math.max(0,storage.vaultLimit-media.reduce((sum,m)=>sum+m.size,0));
+  if (files.length>remaining || files.reduce((sum,f)=>sum+f.size,0)>bytes)
+    return `This vault has room for ${remaining} more files and ${formatBytes(bytes)}. Choose a smaller batch.`;
+}
 
 const decoder = new TextDecoder('utf-8', { fatal: true });
 

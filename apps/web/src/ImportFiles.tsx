@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { FileUp, FolderOpen } from 'lucide-react';
 import { request, uploadFile, type NoteFile, type Vault } from './api';
-import { importedPath, mediaExtensions, readNotes } from './files';
+import { batchLimit, importedPath, mediaExtensions, readNotes } from './files';
 import {childOf,mediaPath,treeIndex} from '../../vault-paths.mjs';
 import { readBoard } from './canvasModel';
 import { parse } from 'yaml';
@@ -116,6 +116,7 @@ export default function ImportFiles({vault,endpoint,dropped,busy,working,done}:{
   const replacements=picked.flatMap(r=>r.action==='replace'?[r.old!.path]:[]);
   const shared=replacements.filter(p=>vault.sharedPaths?.includes(p));
   const uploads=include?media:[];
+  const limit=batchLimit(vault,uploads);
   const missing=useMemo(()=>unresolved(rows,vault,include?media:[]),[rows,vault,include,media]);
   function edit(index:number,patch:Partial<Row>) {
     confirmShared(false);
@@ -200,7 +201,8 @@ export default function ImportFiles({vault,endpoint,dropped,busy,working,done}:{
       {!!missing.length && <details><summary>Check {missing.length} unresolved {missing.length===1?'reference':'references'}</summary>
         <small>These Canvas files or Markdown embeds may need additional files: {missing.slice(0,50).join(' · ')}</small></details>}
       {!!shared.length && <label className="check"><input type="checkbox" checked={confirmed} disabled={busy} onChange={e=>confirmShared(e.target.checked)}/>Allow linked Obsidian devices to access the updated source for {shared.join(', ')}</label>}
-      <button disabled={busy||!(picked.length+uploads.length)||!!shared.length&&!confirmed} onClick={save}>Import selected ({picked.length+uploads.length})</button>
+      {limit && <p role="alert" className="error">{limit}</p>}
+      <button disabled={busy||!!limit||!(picked.length+uploads.length)||!!shared.length&&!confirmed} onClick={save}>Import selected ({picked.length+uploads.length})</button>
     </>}
     {status && <small role="status">{status}</small>}
     {error && <p className="error" role="alert">{error}</p>}

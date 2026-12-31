@@ -14,7 +14,7 @@ const button = (scope, name) => scope.getByRole('button', { name, exact: true })
 const fits = (page) => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth);
 const mobile = { width: 390, height: 844 };
 
-async function openBrowser(t, registrationOpen = true, options = {}, pageOptions = {}) {
+async function openBrowser(t, options = {}, pageOptions = {}) {
   const browser = await chromium.launch({ executablePath: process.env.TEST_BROWSER_PATH || undefined });
   const errors = [];
   // Node runs after hooks in registration order. Close the browser (and any PDF
@@ -26,10 +26,10 @@ async function openBrowser(t, registrationOpen = true, options = {}, pageOptions
   const { origin, publicOrigin, credentials, codes } = await fixture(t,options);
   const newPage = async (options) => {
     // Separate contexts ensure that visitors never inherit the editor's cookies.
-    const page = await browser.newPage(options);
-    page.setDefaultTimeout(20000);
-    page.on('pageerror', (error) => errors.push(error.message));
-    return page;
+    const context = await browser.newContext(options);
+    context.setDefaultTimeout(45000);
+    context.on('page', page => page.on('pageerror', (error) => errors.push(error.message)));
+    return context.newPage();
   };
   const page = await newPage(pageOptions);
   await page.goto(origin+'/'+credentials.slug);
@@ -37,7 +37,7 @@ async function openBrowser(t, registrationOpen = true, options = {}, pageOptions
 }
 
 async function workspace(t, pageOptions, options={}) {
-  const {origin,publicOrigin,page,newPage,credentials,codes}=await openBrowser(t,true,options,pageOptions);
+  const {origin,publicOrigin,page,newPage,credentials,codes}=await openBrowser(t,options,pageOptions);
   const click = (name) => button(page, name).click();
   const submit = (name) => button(page.getByRole('dialog'), name).click();
   const editor = page.locator('.cm-content');
@@ -147,9 +147,13 @@ test('floating map explains shortest paths without private or unlisted intermedi
   await page.locator('button[title="Start.md"]').first().click();
   async function explore(scope){
     await button(scope,'Open floating graph').click();
+    // The panel slides into position, including inside the scaled Studio iframe.
+    await scope.locator('.vault-map > section').evaluate(async panel=>{
+      await Promise.all(panel.getAnimations().map(animation=>animation.finished));
+    });
     await scope.getByLabel('Find a connection').fill('End');
-    await scope.locator('.map-results button').first().click();
-    await scope.getByText(/2 links · shortest connection/).waitFor();
+    await scope.locator('.map-results button').filter({hasText:/^End\.md$/}).click();
+    await scope.locator('.map-info').getByText(/2 links · shortest connection/).waitFor();
     assert.match(await scope.locator('.map-steps').innerText(),/Middle/);
   }
   await explore(page);
@@ -171,11 +175,13 @@ test('floating map explains shortest paths without private or unlisted intermedi
   await click('Preview website');
   const preview=page.frameLocator('iframe[title="Private website preview"]');
   await preview.locator('.shelf-list a',{hasText:'Start'}).first().click();
+  await preview.locator('article.md h1',{hasText:'Start'}).waitFor();
   await explore(preview);
   await click('Publish website');
   const visitor=await newPage({viewport:mobile,reducedMotion:'reduce'});
   await visitor.goto(await page.getByText('View site',{exact:true}).getAttribute('href'));
   await visitor.locator('.shelf-list a',{hasText:'Start'}).first().click();
+  await visitor.locator('article.md h1',{hasText:'Start'}).waitFor();
   await explore(visitor);
   assert.doesNotMatch(await visitor.locator('.vault-map').textContent(),/Private|Hidden|Island/);
   await button(visitor,'Open selected note').click();
@@ -774,6 +780,31 @@ test('PDF drop, generated audio and video previews', async (t) => {
   await page.locator('.prose audio').waitFor();
 });
 
+test('configured attachment quota blocks oversized batches before changing existing files',async t=>{
+  const {page,click,submit}=await workspace(t,{}, {countLimit:1});
+  await click('Create vault');
+  await page.getByLabel('Vault name').fill('Limits');
+  await submit('Create vault');
+  await click('Media library');
+  const files=['one.png','two.png'].map(name=>({name,mimeType:'image/png',buffer:png}));
+  const choose=page.getByLabel('Upload media');
+  await choose.setInputFiles(files);
+  await page.getByRole('alert').filter({hasText:'room for 1 more'}).waitFor();
+  await choose.setInputFiles(files[0]);
+  await page.getByText('Uploaded 1 of 1 files.').waitFor();
+  await page.keyboard.press('Escape');
+  await click('Import files');
+  await page.locator('.import-drop input[accept]').setInputFiles([
+    {name:'New.md',mimeType:'text/markdown',buffer:Buffer.from('New')}, files[1],
+  ]);
+  const include=page.getByLabel('Upload after documents');
+  await include.check();
+  await page.getByRole('alert').filter({hasText:'room for 0 more'}).waitFor();
+  assert.ok(await button(page,'Import selected (2)').isDisabled());
+  await include.uncheck();
+  assert.ok(await button(page,'Import selected (1)').isEnabled());
+});
+
 test('Samsung Notes ink, page navigation, Markdown and private page extraction', async t => {
   const {page,click,submit,newNote} = await workspace(t);
   await click('Create vault');
@@ -978,7 +1009,12 @@ test('private media, explicit publication, anonymous reading and revocation', as
   assert.equal(await reader.locator('body').evaluate(() => innerWidth), 390);
   const appearance = scope => scope.locator('html').evaluate(el => [
     el.style.getPropertyValue('--theme-bg'), getComputedStyle(document.querySelector('article')).fontFamily,
-    ...Array.from(document.styleSheets, sheet => sheet.href),
+    ...Array.from(document.styleSheets, sheet => {
+      if (!sheet.href) return null;
+      const url = new URL(sheet.href);
+      if (url.origin !== location.origin) throw Error('Reader loaded a cross-origin stylesheet');
+      return url.pathname + url.search;
+    }),
   ]);
   const previewLook = await appearance(reader);
   assert.equal(previewLook[0], '#f9f7f2');

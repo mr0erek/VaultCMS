@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Download, FileAudio, FileImage, FileText, FileVideo, Paperclip, Search, Trash2, Upload } from 'lucide-react';
 import { errorMessage, formatBytes, mediaUrl, request, uploadFile, type Media, type Vault } from './api';
 import { MediaPreview } from './MediaPreview';
-import { mediaExtensions } from './files';
+import { batchLimit, mediaExtensions } from './files';
 
 interface Props {
   initialId?:string;
@@ -29,6 +29,8 @@ export function MediaLibrary({ endpoint, vault, dropped, busy, working, changed,
 
   async function upload(files: File[]) {
     if (!files.length || busy || disabled) return;
+    const limit=batchLimit(vault,files);
+    if (limit) {setStatus('');setError(limit);return;}
     working(true);
     setError('');
     let revision = vault.revision;
@@ -37,10 +39,6 @@ export function MediaLibrary({ endpoint, vault, dropped, busy, working, changed,
     try {
       for (const file of files) {
         setStatus(`Uploading ${count + 1} of ${files.length} · ${file.name}`);
-        if (file.size > storage.fileLimit) {
-          setError(`${file.name} exceeds ${formatBytes(storage.fileLimit)}.`);
-          break;
-        }
         const result = await uploadFile(endpoint, revision, file);
         revision = result.revision;
         items = [...items, result.file];
