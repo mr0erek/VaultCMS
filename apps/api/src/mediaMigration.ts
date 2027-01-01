@@ -25,7 +25,7 @@ function resolve(storage:Storage,name:string) {
 }
 
 // Full reads catch oversized objects that would pass an ordinary Range check.
-async function checksum(store:ObjectStore,key:string,size:number,path?:string) {
+export async function checksum(store:ObjectStore,key:string,size:number,path?:string) {
   const hash=createHash('sha256');
   let bytes=0;
   const stream=await store.read(key);

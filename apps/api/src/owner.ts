@@ -7,7 +7,7 @@ import { credentials } from './validation.js';
 
 export const digest = (value: string) => createHash('sha256').update(value).digest('hex');
 export const newSlug = () => randomBytes(32).toString('base64url');
-export const activeOwner = { owner: true, migrating: { $exists: false }, disabled: { $ne: true },
+export const activeOwner = { owner: true, migrating: { $exists: false }, restoring: { $exists: false }, disabled: { $ne: true },
   'mfa.encrypted': { $exists: true }, loginDigest: { $exists: true } } as const;
 
 export function matchesSlug(value: unknown, expected?: string) {

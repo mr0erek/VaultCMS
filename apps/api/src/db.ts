@@ -8,6 +8,7 @@ import type { Publication } from './publishing.js';
 export interface User {
   owner?: true;
   migrating?: string;
+  restoring?: string;
   loginDigest?: string;
   email: string;
   passwordHash: string;
