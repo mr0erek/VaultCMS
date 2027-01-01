@@ -17,6 +17,7 @@ import {attachment,mediaPath} from '../../vault-paths.mjs';
 const Transfer=lazy(()=>import('./StudioTransfer'));
 const Projects=lazy(()=>import('./StudioProjects'));
 const Presets=lazy(()=>import('./StudioPresets'));
+const Publishing=lazy(()=>import('./StudioPublishing'));
 const panels={Content:FolderTree,Design:Palette,Homepage:LayoutTemplate,Navigation:ListTree,Projects:BriefcaseBusiness,Identity:UserRound,Links:Link2,'RSS & Feeds':Rss,Address:Globe,Presets:Layers,History,Transfer:ArrowLeftRight};
 type Panel=keyof typeof panels;
 type Update=(next:StudioSettings)=>void;
@@ -283,6 +284,7 @@ export default function Studio({vault,settings,workspaceId,endpoint,busy,savingS
   const [panel,choose]=useState<Panel>('Content');
   const [collapsed,collapse]=useState(false);
   const [mobilePreview,view]=useState(false);
+  const [publishing,openPublishing]=useState(false);
   const history=useRef({past:[] as StudioSettings[],future:[] as StudioSettings[],last:0,field:null as Element|null});
   const files=useMemo(()=>content(vault,!!settings.design?.metadata),[vault.notes,vault.media,vault.resources,settings.design?.metadata]);
   const locked=busy && !savingStudio;
@@ -352,7 +354,8 @@ export default function Studio({vault,settings,workspaceId,endpoint,busy,savingS
           <Transfer settings={settings} files={files} apply={next=>{edit(next);select('Content');}}/>
         </Suspense>}
         {panel==='History' && <>
-          <strong>{vault.publishedAt?'Published':'Offline'}</strong>
+          <button className="secondary" disabled={busy || unsavedSettings} onClick={()=>openPublishing(true)}>Static sites &amp; exports</button>
+          <strong>VaultCMS server · {vault.publishedAt?'Published':'Offline'}</strong>
           {!!vault.publishedAt && <small>Last published {new Date(vault.publishedAt).toLocaleString()}</small>}
           <Deployments key={vault.revision} endpoint={endpoint} busy={busy || unsavedSettings} review={id=>{view(true);restore(id);}}/>
           {vault.publishedAt && <button className="plain danger" disabled={busy || unsavedSettings} onClick={unpublish}>Unpublish site</button>}
@@ -372,7 +375,8 @@ export default function Studio({vault,settings,workspaceId,endpoint,busy,savingS
       {preview ? <>
         {!stale && preview.reviewed && !rollback && settings.slug && !vault.publicSlug &&
           <small className="studio-claim">Publishing permanently reserves {siteLink(vault.id,settings.slug)}.</small>}
-        <SitePreview {...{workspaceId,vault,busy,publish,rollback,stale}} revision={preview.revision} reviewed={preview.reviewed} preview={preview.site}/>
+        <SitePreview {...{workspaceId,vault,busy,publish,rollback,stale}} revision={preview.revision} reviewed={preview.reviewed}
+          elsewhere={()=>openPublishing(true)} preview={preview.site}/>
       </> : <div className="studio-start">
         <div className="studio-example" aria-hidden="true"><div/><div><i/><i/><i/></div><div><i/><i/></div></div>
         <h2>{vault.publishedAt?'Review your next update':'Build your website'}</h2>
@@ -382,5 +386,9 @@ export default function Studio({vault,settings,workspaceId,endpoint,busy,savingS
         {count>0 && <button className="secondary" disabled={busy || !valid} onClick={review}><PanelsTopLeft/>Build preview</button>}
       </div>}
     </section>
+    {publishing && <Suspense fallback={<small>Opening destinations…</small>}>
+      <Publishing key={vault.revision} endpoint={endpoint} revision={vault.revision}
+        ready={!!preview?.reviewed && !stale && !rollback} close={()=>openPublishing(false)}/>
+    </Suspense>}
   </main>;
 }

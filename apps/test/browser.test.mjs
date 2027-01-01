@@ -113,6 +113,33 @@ test('unified Explorer reorders folders and files, resolves bare images and publ
     await scope.locator('.canvas-node img').first().waitFor();
   };
   await check(preview);
+  // Serve the downloaded files in a separate context with no API, session,
+  // or fallback to the application's reader directory.
+  await click('Static ZIP & Cloudflare');
+  await submit('Review package');
+  const downloaded=page.waitForEvent('download');
+  await submit('Approve & download ZIP');
+  const files=unzipSync(await readFile(await (await downloaded).path()));
+  await submit('Close');
+  const independent=await newPage();
+  const missing=[];
+  await independent.route('**/*',route=>{
+    const url=new URL(route.request().url());
+    const path=url.pathname.slice('/public/'.length)||'index.html';
+    const bytes=files[path];
+    if(!url.href.startsWith('https://standalone.example/public/') || !bytes) {
+      missing.push(url.pathname);
+      return route.abort();
+    }
+    const contentType={html:'text/html',js:'text/javascript',css:'text/css',json:'application/json',png:'image/png',
+      webp:'image/webp',woff2:'font/woff2',svg:'image/svg+xml'}[path.split('.').pop()];
+    return route.fulfill({body:Buffer.from(bytes),contentType});
+  });
+  await independent.goto('https://standalone.example/public/?preview=ignored');
+  await check(independent);
+  await independent.waitForFunction(()=>document.querySelector('.canvas-node img')?.naturalWidth>0);
+  assert.deepEqual(missing,[]);
+  await independent.close();
   await click('Publish website');
   const visitor=await newPage();
   const url=await page.getByText('View site',{exact:true}).getAttribute('href');

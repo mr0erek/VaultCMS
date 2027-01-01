@@ -112,6 +112,11 @@
 .studio-example i:first-child { width: 50%; background: var(--accent); }
 .studio-example i:last-child { width: 74%; }
 .preview-return { display: none; }
+.static-publishing, .static-publishing section { display: grid; grid-template-columns: minmax(0,1fr); gap: .85rem; overflow-wrap: anywhere; }
+.static-publishing section { border-top: 1px solid var(--line); padding-top: .9rem; gap: .4rem; justify-items: start; }
+.static-publishing :is(code,pre) { background: var(--base); padding: .75rem; border-radius: .5rem; white-space: pre-wrap; max-height: 34dvh; overflow: auto; font-size: .8rem; }
+.static-publishing .actions { justify-content: flex-end; flex-wrap: wrap; }
+.static-publishing select { max-width: 100%; }
 .panel-open { align-self: start; }
 @media (min-width:851px) {
   .studio-builder.collapsed { grid-template-columns: 5.3rem minmax(0,1fr); }

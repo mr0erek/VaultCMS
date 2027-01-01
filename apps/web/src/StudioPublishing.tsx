@@ -1,0 +1,115 @@
+import { useEffect, useState } from 'react';
+import { Download, Globe, RefreshCw } from 'lucide-react';
+import { downloadSite, errorMessage, formatBytes, request } from './api';
+import { Modal } from './Picker';
+
+const names={zip:'Static ZIP',pages:'Cloudflare Pages',workers:'Workers Static Assets'};
+type Kind=keyof typeof names;
+type RecordItem={
+  _id:string;kind:Kind;origin:string;revision:number;status:string;active:boolean;createdAt:string;
+  fingerprint:string;restorable:boolean;withdraw:boolean;
+};
+type Overview={destinations:Kind[];history:RecordItem[]};
+type Selection={kind:Kind;revision:number;restore?:string;withdraw?:true};
+type Review={
+  approval:string;fingerprint:string;bytes:number;origin?:string;content?:string;
+  files:{name:string;size:number;checksum:string}[];
+};
+
+export default function StudioPublishing({endpoint,revision,ready,close}:{
+  endpoint:string;revision:number;ready:boolean;close:()=>void;
+}) {
+  const path=endpoint+'/publishing';
+  const [overview,setOverview]=useState<Overview>();
+  const [kind,select]=useState<Kind>('zip');
+  const [review,setReview]=useState<(Review & Selection)>();
+  const [busy,work]=useState(false);
+  const [error,report]=useState('');
+  const [notice,tell]=useState('');
+  useEffect(()=>{
+    const controller=new AbortController();
+    request<Overview>(path,{signal:controller.signal}).then(setOverview).catch(err=>{
+      if(!controller.signal.aborted) report(errorMessage(err));
+    });
+    return ()=>controller.abort();
+  },[path]);
+  const history=overview?.history.filter(item=>item.kind===kind)??[];
+  const active=history.find(item=>item.active);
+  const configured=kind==='zip'||overview?.destinations.includes(kind);
+  async function run(action:()=>Promise<void>) {
+    work(true);report('');tell('');
+    try { await action(); }
+    catch(err) {report(errorMessage(err));setReview(undefined);}
+    finally {
+      try {setOverview(await request<Overview>(path));}
+      catch {report('Deployment history unavailable. Reopen this window to check the status.');}
+      work(false);
+    }
+  }
+  function prepare(extra:Partial<Selection>={}) {
+    const input={kind,revision,...extra};
+    void run(async()=>{
+      const data=await request<Review>(path,{method:'POST',body:JSON.stringify(input)});
+      setReview({...input,...data});
+    });
+  }
+  function approve({approval,kind,revision,restore,withdraw,fingerprint}:Review & Selection) {
+    void run(async()=>{
+      const body=JSON.stringify({approval,kind,revision,restore,withdraw});
+      if(kind==='zip') {
+        await downloadSite(path,body,fingerprint);
+        tell('Download started. Extract the ZIP and serve the folder over HTTPS.');
+      } else {
+        await request(path,{method:'POST',body});
+        tell('Request submitted. Check the deployment status below.');
+      }
+      setReview(undefined);
+    });
+  }
+  return <Modal title="Static sites & exports" wide busy={busy} close={close}>
+    <div className="static-publishing">
+      <label>Destination
+        <select disabled={busy || !!review} value={kind} onChange={e=>{select(e.target.value as Kind);tell('');report('');}}>
+          {Object.entries(names).map(([id,title])=><option key={id} value={id}>{title}</option>)}
+        </select>
+      </label>
+      {error && <p role="alert" className="danger">{error}</p>}
+      {busy && <small role="status">Checking files and deployment status…</small>}
+      {notice && <p role="status">{notice}</p>}
+      {review ? <>
+        <strong>{review.withdraw?'Take this site offline':review.restore?'Restore an earlier snapshot':'Review package'}{review.origin && ` · ${review.origin}`}</strong>
+        <small>{review.files.length} files · {formatBytes(review.bytes)} · SHA-256</small>
+        <code>{review.fingerprint}</code>
+        {review.withdraw ? <p>Replace the live site with an offline page. Third-party copies and cached pages can remain accessible.</p>
+          : <p>Publishing exposes all selected text, settings, paths and attachments, including unlisted files. Check the contents before approving.</p>}
+        {review.content && <details open={!!review.restore}><summary>Exact public content</summary>
+          <pre>{JSON.stringify(JSON.parse(review.content),null,2)}</pre></details>}
+        <details><summary>Files and checksums</summary><pre>{review.files.map(f=>`${f.name} · ${formatBytes(f.size)}\n${f.checksum}`).join('\n\n')}</pre></details>
+        <div className="actions">
+          <button className="secondary" disabled={busy} onClick={()=>setReview(undefined)}>Back</button>
+          <button disabled={busy} onClick={()=>approve(review)}>{kind==='zip'?<><Download/>Approve &amp; download ZIP</>:
+            review.withdraw?'Confirm withdrawal':review.restore?'Approve & restore':'Approve & publish'}</button>
+        </div>
+      </> : <>
+        <small>Independent of your VaultCMS server site. Unpublishing on the server leaves external sites online.</small>
+        {kind==='zip' && <small>For static hosting. The ZIP omits the server RSS feed and sitemap. VaultCMS cannot revoke downloaded copies.</small>}
+        {overview && !configured && <p>Connect a dedicated {names[kind]} site to this vault in the server configuration. See SELF-HOSTING.md.</p>}
+        {configured && !ready && <small>Use Preview website on your current selection to prepare a new package.</small>}
+        {configured && ready && !active && <button disabled={busy} onClick={()=>prepare()}><Globe/>Review package</button>}
+        {active && <><p>{active.status==='cleanup'?'The new site is live. Earlier deployment URLs may still be accessible.':'Cloudflare has not yet confirmed the result.'}</p>
+          <button className="secondary" disabled={busy || !configured} onClick={()=>void run(async()=>{
+            await request(path+'/refresh',{method:'POST',body:JSON.stringify({kind})});
+          })}><RefreshCw/>Refresh status</button></>}
+        {history.map(item=><section key={item._id}>
+          <strong>{item.status} · {item.withdraw?'Withdrawal':`Revision ${item.revision}`}</strong>
+          <a href={item.origin} target="_blank" rel="noreferrer">{item.origin}</a>
+          <small>{new Date(item.createdAt).toLocaleString()} · {item.fingerprint.slice(0,12)}</small>
+          {configured && !active && item.status==='live' &&
+            <button disabled={busy} className="plain danger" onClick={()=>prepare({withdraw:true})}>Review withdrawal</button>}
+          {configured && !active && item.status==='replaced' && item.restorable &&
+            <button disabled={busy} className="secondary" onClick={()=>prepare({restore:item._id})}>Review rollback</button>}
+        </section>)}
+      </>}
+    </div>
+  </Modal>;
+}

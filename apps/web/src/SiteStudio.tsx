@@ -416,9 +416,9 @@ export function Deployments({ endpoint, busy, review }: { endpoint: string; busy
 type Health = Record<keyof typeof checks, string[]>;
 const devices = [['Desktop', Monitor, 1280], ['Tablet', Tablet, 768], ['Mobile', Smartphone, 390]] as const;
 
-export function SitePreview({ workspaceId, vault, preview, busy, publish, rollback,revision,reviewed,stale }: {
+export function SitePreview({ workspaceId, vault, preview, busy, publish, elsewhere, rollback,revision,reviewed,stale }: {
   workspaceId: string; vault: Vault; preview: Site; busy: boolean; publish: () => void; rollback?: number;
-  revision:number;reviewed:boolean;stale:boolean;
+  revision:number;reviewed:boolean;stale:boolean;elsewhere:()=>void;
 }) {
   const query = `?preview=${workspaceId}.${vault.id}.${revision}`;
   const src = `/reader/index.html${query}`;
@@ -452,7 +452,8 @@ export function SitePreview({ workspaceId, vault, preview, busy, publish, rollba
     <div className="row">
       <small>{stale?'Previous preview · review changes':reviewed?'Private preview':'Private draft'} · {preview.notes.length} notes · {(preview.media?.length ?? 0) + (preview.resources?.length ?? 0)} files.
         {reviewed && !stale && ' Publishing shares paths and contents.'}</small>
-      {reviewed && !stale && <button disabled={busy || !health} onClick={publish}><Globe /> {rollback ? `Republish deployment #${rollback}` : vault.publishedAt ? 'Publish update' : 'Publish website'}</button>}
+      {reviewed && !stale && !rollback && <button className="secondary" disabled={busy || !health} onClick={elsewhere}>Static ZIP &amp; Cloudflare</button>}
+      {reviewed && !stale && <button title="Publish on this VaultCMS server" disabled={busy || !health} onClick={publish}><Globe /> {rollback ? `Republish deployment #${rollback}` : vault.publishedAt ? 'Publish update' : 'Publish website'}</button>}
     </div>
     <div className="row">
       <div className="actions" role="group" aria-label="Preview size">

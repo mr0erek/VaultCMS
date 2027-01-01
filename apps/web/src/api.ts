@@ -128,12 +128,30 @@ export class ApiError extends Error {
   }
 }
 
-export async function request<T>(route: string, options: RequestInit = {}): Promise<T> {
+async function authenticated(route:string,options:RequestInit) {
   const headers = new Headers(options.headers);
   if (options.body && !headers.has('Content-Type')) headers.set('Content-Type','application/json');
   if (options.method && options.method !== 'GET') headers.set('X-CSRF-Token',csrf);
   const response = await fetch(`/api/v1${route}`, { ...options, headers });
   if (response.status === 401) window.dispatchEvent(new Event('session-expired'));
+  return response;
+}
+
+export async function downloadSite(route:string,body:string,fingerprint:string) {
+  const response=await authenticated(route,{method:'POST',body});
+  if(!response.ok || response.headers.get('Content-Type')!=='application/zip') {
+    const data=await response.json().catch(()=>null);
+    throw new ApiError(response.status,data?.error??'Could not download the reviewed package.');
+  }
+  const link=document.createElement('a');
+  link.href=URL.createObjectURL(await response.blob());
+  link.download=`vaultcms-${fingerprint.slice(0,12)}.zip`;
+  link.click();
+  setTimeout(()=>URL.revokeObjectURL(link.href),60000);
+}
+
+export async function request<T>(route: string, options: RequestInit = {}): Promise<T> {
+  const response=await authenticated(route,options);
   if (response.status === 204) return undefined as T;
 
   const isJson = response.headers.get('Content-Type')?.includes('application/json');
