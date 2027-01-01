@@ -11,12 +11,13 @@ import { fileURLToPath } from 'node:url';
 const suites = new Map([
   ['smoke', 'api/test/security.test.mjs'],
   ['api', 'api/test/*.test.mjs'],
+  ['storage', 'api/test/connections.test.mjs'],
   ['browser', 'test/browser.test.mjs'],
   ['obsidian', 'obsidian/test.mjs'],
 ]);
 const suite = suites.get(process.argv[2] ?? 'smoke');
 const pattern=process.argv[3];
-if (!suite || process.argv.length > 4) throw Error('Choose smoke, api, browser or obsidian and an optional test name pattern.');
+if (!suite || process.argv.length > 4) throw Error('Choose smoke, api, storage, browser or obsidian and an optional test name pattern.');
 const mongod = process.env.MONGOD_PATH || 'mongod';
 if (process.env.MONGOD_PATH && !isAbsolute(mongod)) throw Error('MONGOD_PATH must be an absolute executable path.');
 const cwd = fileURLToPath(new URL('../', import.meta.url));

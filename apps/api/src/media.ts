@@ -5,7 +5,7 @@ import { samsungArchive } from './samsungArchive.js';
 import { pipeline } from 'node:stream/promises';
 import { Router, type Request, type RequestHandler, type Response } from 'express';
 import { fileTypeFromFile } from 'file-type';
-import { stageUpload, trackObject, type Collections, type UploadOptions } from './uploads.js';
+import { mediaTotals, stageUpload, trackObject, type Collections, type UploadOptions } from './uploads.js';
 import { pruneEvidence } from './publication.js';
 import type { Collection, WithId } from 'mongodb';
 import { z } from 'zod';
@@ -33,12 +33,33 @@ export interface StoredMedia extends Media { backend: keyof Storage }
 export function describe({ id, name, size, mime, path }: Media): Media {
   return { id, name, size, mime, ...(path && {path}) };
 }
-export function mediaUsage({driver,fileLimit,vaultLimit,countLimit,accountMediaBytes}:UploadOptions) {
-  return { backend:driver, fileLimit, vaultLimit, countLimit, accountMediaBytes };
+export function mediaUsage({driver,fileLimit,vaultLimit,countLimit,accountMediaBytes}:UploadOptions,storage:Storage) {
+  const connection=driver==='disabled'?undefined:storage[driver]?.connection;
+  return { backend:connection?.kind??driver, fileLimit, vaultLimit, countLimit, accountMediaBytes,
+    ...(Object.values(storage).some(store=>store?.connection) && {named:true}) };
+}
+
+function targets(storage:Storage,driver:UploadOptions['driver']) {
+  return (Object.keys(storage) as (keyof Storage)[]).map(backend=>{
+    const connection=storage[backend]!.connection;
+    return {backend,name:connection?.name??backend,kind:connection?.kind??backend,quotaBytes:connection?.quotaBytes,
+      selected:backend===driver,writable:driver!=='disabled' && (backend===driver || !!connection?.allowUploads)};
+  });
+}
+
+function storageOverview(db:Collections,storage:Storage,options:UploadOptions):RequestHandler {
+  return async (_req,res)=>{
+    const vault:WithId<Vault>=res.locals.vault;
+    const {bytes,byStore}=await mediaTotals(db,res.locals.ownerId);
+    const connections=targets(storage,options.driver).map(({backend,...details})=>({...details,used:byStore.get(backend)??0}));
+    const locations=Object.fromEntries((vault.media??[]).map(file=>[file.id,storage[file.backend]?.connection?.name??file.backend]));
+    res.json({used:bytes,connections,locations});
+  };
 }
 
 const upload = z.object({
   path:z.string().max(240).optional(),
+  connection:z.string().max(40).optional(),
   name: z.string().trim().min(1).max(150).refine((name) => !/^[._]|[\\/:*?"<>|#\[\]\x00-\x1f\x7f]/.test(name)),
   revision: z.coerce.number().int().positive(),
 });
@@ -91,7 +112,8 @@ export function publishedMedia(vaults: Collection<Vault>, storage: Storage): Req
 
 export function mediaRouter(db: Collections, storage: Storage, options: UploadOptions) {
   const { vaults } = db;
-  const {fileLimit,vaultLimit,countLimit,driver:backend}=options;
+  const {fileLimit,vaultLimit,countLimit,driver}=options;
+  const destinations=targets(storage,driver).filter(target=>target.writable);
   const router = Router({ mergeParams: true });
   router.use(async (request, response, next) => {
     const _id = objectId(String(request.params.id));
@@ -102,10 +124,11 @@ export function mediaRouter(db: Collections, storage: Storage, options: UploadOp
     response.locals.vault = vault;
     next();
   });
+  router.get('/',storageOverview(db,storage,options));
   router.get('/:fileId', (request, response) => sendFile(request, response, response.locals.vault, storage));
 
   router.post('/', async (request, response) => {
-    if(backend==='disabled') return response.status(403).json({error:'Media uploads are disabled on this installation.'});
+    if(driver==='disabled') return response.status(403).json({error:'Media uploads are disabled on this installation.'});
     const vault: WithId<Vault> = response.locals.vault;
     const input = upload.safeParse(request.query);
     const size = Number(request.get('content-length'));
@@ -114,7 +137,10 @@ export function mediaRouter(db: Collections, storage: Storage, options: UploadOp
       !Number.isSafeInteger(size) || size <= 0) {
       return response.status(400).json({ error: 'Choose a nonempty file with a plain filename.' });
     }
-    const { name, revision } = input.data;
+    const { name, revision, connection } = input.data;
+    const target=destinations.find(item=>connection===undefined?item.selected:item.name===connection);
+    if(!target) return response.status(403).json({error:'Choose an available storage connection.'});
+    const {backend,quotaBytes:connectionLimit}=target;
     if (revision !== vault.revision) return response.status(409).json({ error: conflict });
     const existing = vault.media ?? [];
     if (existing.some((item) => item.name.normalize().toLowerCase() === name.normalize().toLowerCase())) {
@@ -133,7 +159,7 @@ export function mediaRouter(db: Collections, storage: Storage, options: UploadOp
       return response.status(400).json({error:'Choose a valid attachment folder.'});
     const file = { id: randomUUID(), name, size, mime, backend,...(input.data.path&&{path}) } satisfies StoredMedia;
     const key = keyFor(vault, file.id);
-    const outcome = await stageUpload(db, options, request, response.locals.ownerId, size, async (source, stillActive) => {
+    const outcome = await stageUpload(db, {...options,driver:backend,connectionLimit}, request, response.locals.ownerId, size, async (source, stillActive) => {
       const detected = mime===samsung ? undefined : await fileTypeFromFile(source).catch(() => undefined);
       if (mime!==samsung && (!detected || (detected.ext === 'm4a' ? 'audio/mp4' : detected.mime) !== mime)) {
         return { status: 415, body: { error: 'Unsupported media or file contents do not match the extension.' } };

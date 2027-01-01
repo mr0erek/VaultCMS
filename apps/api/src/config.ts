@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { isAbsolute } from 'node:path';
 import { profiles } from './providers.js';
 import { requireManagedDatabase } from './ingress.js';
+import { connectionName, readConnections, type Backend } from './connections.js';
 
 const settings = z.object({
   NODE_ENV: z.enum(['production', 'development', 'test']).optional(),
@@ -25,7 +26,8 @@ const settings = z.object({
   MANAGED_HOST: z.enum(['render','railway']).optional(),
   ADMIN_INGRESS_KEY:z.string().regex(/^[a-f0-9]{64}$/).optional(),
   PUBLIC_INGRESS_KEY:z.string().regex(/^[a-f0-9]{64}$/).optional(),
-  STORAGE_DRIVER: z.enum(['local','s3','r2','disabled']).optional(),
+  STORAGE_DRIVER: z.union([z.enum(['local','s3','r2','disabled']),connectionName]).optional(),
+  STORAGE_CONNECTIONS_FILE:z.string().refine(isAbsolute).optional(),
   LOCAL_STORAGE_PATH: z.string().refine(isAbsolute).optional(),
   S3_ENDPOINT: z.url({protocol:/^https?$/}).optional(),
   S3_FORCE_PATH_STYLE: z.enum(['true','false']).default('false'),
@@ -66,9 +68,14 @@ export function readConfig(environment: NodeJS.ProcessEnv) {
   }
 
   const cloud=parsed.data.INSTALL_PROFILE==='cloud';
-  const driver=parsed.data.STORAGE_DRIVER ?? (cloud?'disabled':'local');
+  const connections=readConnections(parsed.data.STORAGE_CONNECTIONS_FILE,cloud);
+  const selection=parsed.data.STORAGE_DRIVER ?? (cloud?'disabled':'local');
+  const named=connections.find(store=>store.connection.name===selection);
+  if(selection.startsWith('store-') && !named?.connection.allowUploads)
+    throw Error('Select a configured storage connection with uploads enabled.');
+  const driver=(named?.backend??selection) as Backend|'disabled';
   const env={...parsed.data,STORAGE_DRIVER:driver};
-  if(!profiles[env.INSTALL_PROFILE].media.some(value=>value===driver))
+  if(!profiles[env.INSTALL_PROFILE].media.some(value=>value===(named?.connection.kind??driver)))
     throw Error('Cloud installations require R2, S3 or disabled uploads.');
   if(cloud && driver!=='disabled' && env.CLAMAV_DISABLED==='true')
     throw Error('Cloud uploads require scanning. Use STORAGE_DRIVER=disabled for text-only operation.');
@@ -157,6 +164,7 @@ export function readConfig(environment: NodeJS.ProcessEnv) {
     mfaKey: env.MFA_KEY,
     scanner: env.CLAMAV_DISABLED==='true'?undefined:{host:env.CLAMD_HOST,port:env.CLAMD_PORT},
     driver: env.STORAGE_DRIVER,
+    connections,
     localRoot: cloud?undefined:env.LOCAL_STORAGE_PATH,
     s3: env.S3_BUCKET ? {bucket:env.S3_BUCKET,region:env.S3_REGION!,endpoint:env.S3_ENDPOINT,
       forcePathStyle:env.S3_FORCE_PATH_STYLE==='true',

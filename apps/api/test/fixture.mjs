@@ -56,7 +56,7 @@ export async function fixture(t, { empty = false, ...options } = {}) {
   const app = createApp({
     fileLimit:25*1024**2,vaultLimit:250*1024**2,countLimit:200,accountMediaBytes:1024**3,driver:'local',
     production: false, proxyHops: 1, publicOrigin, scan:async()=>true, ...options, origin, collections, mfaKey,
-    storage: { local: localStore(mediaRoot) },
+    storage: { local: localStore(mediaRoot), ...options.storage },
     sessionStore: MongoStore.create({ client, dbName: db.databaseName, ttl: SESSION_LIFETIME }),
     sessionSecret: randomUUID(),
   });

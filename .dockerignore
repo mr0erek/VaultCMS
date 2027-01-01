@@ -45,4 +45,5 @@ dist/**
 **/.git
 **/*.pem
 **/*.key
+**/storage-connections.json
 **/session-*

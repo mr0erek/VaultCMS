@@ -9,6 +9,7 @@ const paths = execFileSync('git', ['ls-files', '-z', '--cached', '--others', '--
 const privatePaths = [
   /(^|\/)(\.obsidian|_private|\.vault-review|\.trash|node_modules|playwright-report|test-results)(\/|$)/i,
   /(^|\/)\.env($|\.)/i,
+  /(^|\/)storage-connections\.json$/i,
   /(^|\/)session-[^/]+\.(md|json|jsonl|txt)$/i,
   /(^|\/)\.opencode\/sessions?\//i,
   /(^|\/)(vault-release\.json|Vault-Site-Studio\.zip|Obsidian-Vault-Template\.zip)$/i,

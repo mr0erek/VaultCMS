@@ -481,7 +481,7 @@ export function vaultRouter(collections: Awaited<ReturnType<typeof openCollectio
       ...summary(vault), notes: vault.notes, favoriteIds: vault.favoriteIds ?? [], settings: vault.settings, trash: trashList(vault.trash),
       ...(repository?.vaultId===String(vault._id) && {github:repository.name}),
       ...(!vault.previewDeployment && (vault.previewed || vault.draftPreviewRevision===vault.revision) && {draftAvailable:true}),
-      media: (vault.media ?? []).map(describe), storage: mediaUsage(options), resources: vault.resources ?? [],
+      media: (vault.media ?? []).map(describe), storage: mediaUsage(options,storage), resources: vault.resources ?? [],
       sharedPaths:[...sharedPaths(vault)],
       folders:vault.folders??[],order:vault.order??[],
       changedPaths:vault.publishedAt?[...new Set([

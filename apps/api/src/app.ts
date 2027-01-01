@@ -260,7 +260,7 @@ ${urls.map(url=>`  <url><loc>${escape(url)}</loc></url>`).join('\n')}
     res.locals.user = {email:user.email, theme:user.theme};
     next();
   },csrf);
-  api.get('/auth/me', (req,res)=>res.json({user:res.locals.user, csrf:req.session.csrf, publicOrigin, storage:mediaUsage(uploads)}));
+  api.get('/auth/me', (req,res)=>res.json({user:res.locals.user, csrf:req.session.csrf, publicOrigin, storage:mediaUsage(uploads,storage)}));
   api.use('/auth', smallBody, securityRoutes.router);
   api.post('/auth/logout-all', async (_request, response, next) => {
     await users.updateOne({ _id: response.locals.ownerId }, { $inc: { sessionVersion: 1 }, $set: { devices: [] } });

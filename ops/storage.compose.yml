@@ -1,0 +1,9 @@
+services:
+  app:
+    secrets:
+      - storage_connections
+    environment:
+      STORAGE_CONNECTIONS_FILE: /run/secrets/storage_connections
+secrets:
+  storage_connections:
+    file: ${STORAGE_CONNECTIONS_FILE:?set the private storage connections file path}

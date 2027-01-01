@@ -14,7 +14,19 @@ export type Collections = Awaited<ReturnType<typeof openCollections>>;
 export type Scan = (path: string) => Promise<boolean>;
 export interface UploadOptions {
   scan: Scan; driver:keyof Storage|'disabled';
+  connectionLimit?:number;
   fileLimit:number; vaultLimit:number; countLimit:number; accountMediaBytes:number;
+}
+
+export async function mediaTotals(db: Pick<Collections,'workspaces'|'vaults'>,ownerId:ObjectId) {
+  const ids=await db.workspaces.distinct('_id',{ownerId});
+  const rows=await db.vaults.aggregate<{_id:keyof Storage;bytes:number}>([
+    {$match:{workspaceId:{$in:ids}}},
+    {$project:{'media.backend':1,'media.size':1}},
+    {$unwind:'$media'},
+    {$group:{_id:'$media.backend',bytes:{$sum:'$media.size'}}},
+  ]).toArray();
+  return {bytes:rows.reduce((n,row)=>n+row.bytes,0),byStore:new Map(rows.map(row=>[row._id,row.bytes]))};
 }
 
 const leaseMs = 60000;
@@ -56,14 +68,12 @@ export async function stageUpload(db: Collections, options: UploadOptions, reque
       if (isDuplicateKey(error)) return busy();
       throw error;
     }
-    const ids = await db.workspaces.distinct('_id', { ownerId });
-    const totals = await db.vaults.aggregate<{ bytes: number }>([
-      { $match: { workspaceId: { $in: ids } } },
-      { $project: { bytes: { $sum: '$media.size' } } },
-      { $group: { _id: null, bytes: { $sum: '$bytes' } } },
-    ]).next();
-    if ((totals?.bytes ?? 0) + size > options.accountMediaBytes)
+    const totals=await mediaTotals(db,ownerId);
+    if (totals.bytes + size > options.accountMediaBytes)
       return { status: 413, body: { error: `Total media quota exceeded (${options.accountMediaBytes/1024**2} MiB).` } };
+    if(options.driver!=='disabled' && options.connectionLimit &&
+      (totals.byStore.get(options.driver)??0)+size>options.connectionLimit)
+      return {status:413,body:{error:`Storage connection quota exceeded (${options.connectionLimit/1024**2} MiB).`}};
     directory = await mkdtemp(join(tmpdir(), 'vaultcms-upload-'));
     const source = join(directory, 'payload');
     // HTTP framing bounds this stream to the checked Content-Length.

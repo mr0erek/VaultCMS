@@ -29,6 +29,7 @@ session-*.txt
 *.key
 *.p12
 *.pfx
+storage-connections.json
 *.log
 *.[sS][dD][oO][cC][xX]
 test-results/
