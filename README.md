@@ -1,8 +1,20 @@
 # VaultCMS
 
-Write Markdown, organize Obsidian vaults and publish selected notes, diagrams and media. Each installation has one owner, private storage and a separate public reader hostname.
+Write Markdown, organize Obsidian vaults and publish selected notes, diagrams and media. Choose where you edit and where readers visit. You control your files and hosting accounts.
 
 [Install and secure VaultCMS](SELF-HOSTING.md) · [Migrate existing accounts](SELF-HOSTING.md#existing-installations) · [Run locally](apps/README.md#run-locally) · [Publishing guide](apps/README.md#knowledge-explorer) · [Obsidian desktop](STUDIO.md)
+
+## Choose an installation
+
+| Workflow | Private content | Publishing |
+| --- | --- | --- |
+| [Desktop / Obsidian](STUDIO.md) | Local vault and attachments | Desktop review, static site and Wrangler tools |
+| [Self-hosted](SELF-HOSTING.md) | Browser editor, Node and MongoDB; local disk, S3, MinIO or R2 | Server reader, static ZIP or connected Cloudflare site |
+| [Cloud](SELF-HOSTING.md#cloud-profile) | Same browser editor on a managed Node host, MongoDB and private S3/R2 or text only | Same destinations as self-hosted |
+
+Both browser profiles require a single owner, MFA, a private terminal for setup and two separate HTTPS hostnames. A managed host can provide the hostnames if it satisfies the [login privacy requirements](SELF-HOSTING.md#https-and-login-privacy). Cloudflare can host the public site on its own HTTPS address while the editor is asleep. Provider accounts, quotas and costs depend on your choices. No central VaultCMS sign-in is required.
+
+**Independent publishing is in development.** The ZIP works without provider credentials. Pages and Workers integrations have local fixture coverage; verify them with a disposable project before relying on them. See [configuration and limits](SELF-HOSTING.md#independent-publishing).
 
 ## Beta update · Explorer, Obsidian, Canvas, knowledge maps, and RSS
 
@@ -46,10 +58,10 @@ Open `.sdocx` files in the [media library](apps/README.md#media-library) and emb
 
 1. In **Site Studio → Content**, select the notes and attachments to share. Saved folder rules suggest changes for review. New files stay private until selected.
 2. Choose **Preview website**. Check the desktop, tablet, and phone layouts, then expand **Review public content** to inspect the files and settings.
-3. Choose **Publish website** or **Publish update**. Further edits stay private until you review and publish again.
+3. Choose **Publish website** or **Publish update** for the VaultCMS server. For another host, choose **Static ZIP & Cloudflare → Destination → Review package**, inspect the content and checksums, then approve that package.
 
 > [!WARNING]
-> **Unlisted content is public.** Anyone with the link or access to the public site API can read it. To withdraw a file, exclude it and publish the update, or unpublish the site.
+> **Unlisted content is public.** Anyone with access to a published site can retrieve it. Update or withdraw each destination separately. Downloaded copies cannot be recalled.
 
 ## Owner access
 

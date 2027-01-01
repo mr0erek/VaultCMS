@@ -25,6 +25,61 @@ Use a clean checkout, Docker with Compose v2, a TLS reverse proxy on the same ho
 
 Use Node 24 and MongoDB 8. Run `npm ci --prefix apps --ignore-scripts` and `npm run build --prefix apps`. Supply the same origins, secrets and limits via service environment, plus `NODE_ENV=production`, `MONGODB_URI`, `MONGODB_DATABASE`, `HOST=127.0.0.1`, `PORT=3001`, `INTERNAL_PORT=3002` and `TRUST_PROXY_HOPS=1` for a single local proxy. For local storage, create an absolute, private `LOCAL_STORAGE_PATH` writable only by the service user, outside the repository and all web roots. Configure clamd below. Run `node apps/api/dist/admin.js create-admin`, then supervise `node apps/api/dist/server.js` as this user. The loopback-only probe listener serves `GET /health` and `GET /ready`; readiness checks MongoDB and the active owner. Monitor scanner and object-store availability separately. Development uses [a separate entry point](apps/README.md#run-locally).
 
+## Cloud profile
+
+Set `INSTALL_PROFILE=cloud` for a managed Node 24 installation. The default is `self-hosted`. Both profiles use the same browser workspace, single-owner setup and MongoDB collections. Desktop users can [work directly in Obsidian](STUDIO.md).
+
+1. Choose a service that runs the Node server or the repository's container, allows private operator commands, supports a private readiness probe, and meets the [HTTPS and login privacy requirements](#https-and-login-privacy). Verify path redaction at every proxy **before** using the owner URL. Two distinct provider-generated HTTPS hostnames can serve `APP_ORIGIN` and `PUBLIC_ORIGIN`. Forward the original host and set `TRUST_PROXY_HOPS` to match the controlled proxy chain. Keep `INTERNAL_PORT` private. A static host alone cannot run this server.
+2. Supply a dedicated MongoDB database, restricted credentials, TLS for remote connections, independent keys and the normal production variables from [Without Docker](#without-docker). Use a private secret store. Keep a private, writable temporary directory for uploads and website packages. Cloud mode excludes local media storage, even when a local path is present. Do not switch a database with local media references until those references have been migrated and verified.
+3. Choose `STORAGE_DRIVER=disabled` to write Markdown, Canvas and Bases without binary uploads. This is the Cloud default when the variable is absent. **Compose and the example files explicitly default to `local`**, so replace that value. No scanner service is needed for disabled uploads. Existing objects and pending removals still require their recorded storage backends. To enable uploads, use `r2` or `s3` and a private, reachable clamd. Cloud mode rejects a scanner bypass with uploads enabled.
+4. Run the owner command in a private interactive terminal before starting the service. Follow the same MFA, backup, recovery and verification steps as for self-hosting. Avoid hosts that retain private console output or request paths. The Cloud profile does not create a provider account, provision resources or run the editor on Workers.
+
+## Independent publishing
+
+In **Site Studio**, select content and choose **Preview website**. Inspect the private preview. **Publish website** continues to publish on the VaultCMS server. **Static ZIP & Cloudflare** opens the independent destinations. No Cloudflare credentials are needed for ZIP.
+
+1. Choose the destination and **Review package**. Check the hostname, exact public content, paths, attachment list, file sizes and checksums. Review selected notes for confidential text, links and embedded credentials. Everyone can retrieve unlisted files, answer keys and `site.json`.
+2. Approve the ZIP download or the external publication. A single-use review lasts 15 minutes and is tied to your session, vault revision, destination, current remote deployment and SHA-256 file fingerprint. Another package review replaces it. A changed attachment, reader build or draft requires a fresh review. The fingerprint covers the file paths and contents, independent of ZIP compression and timestamps.
+3. Verify the result with a separate browser. Your server site, the external sites and downloaded copies are independent. Dashboard publication counts and the Address panel refer to the server. Editing, deleting a private attachment, stopping the app or choosing **Unpublish site** on the server leaves external copies available.
+
+### Static ZIP
+
+Extract into a **clean** directory and serve its contents over HTTPS. Keep the directory structure and correct MIME types for JavaScript modules and fonts. A subdirectory works with a trailing slash. Opening `index.html` with `file://` may block modules and JSON requests. Use an atomic replacement or a fresh deployment when updating so old attachments disappear. Set `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer` and `Cache-Control: no-store` on the host. Keep private infrastructure and administrator assets off this origin.
+
+The package contains the shared reader, notices, the selected snapshot and its media. Notes use fragment links. The portable ZIP omits the origin-specific RSS feed and sitemap. Connected Cloudflare sites include `rss.xml` for listed notes when RSS is enabled. Server clean paths and per-note sitemaps remain server features. A static site is a public copy; use the vault export for editable content and a [full backup](#backup-restore-and-upgrades) for recovery.
+
+To verify a ZIP independently, save the full review fingerprint before approval. From the repository root, point the desktop verification function at the clean extracted folder:
+
+```sh
+node --input-type=module -e "import {fingerprint} from './scripts/review-candidate.mjs'; console.log(await fingerprint(process.argv[1]))" "/path/to/extracted-site"
+```
+
+Compare all 64 characters before uploading the folder. Extra files, modified bytes and renamed paths will change the result.
+
+VaultCMS allows 256 MiB of uncompressed site files including reader assets. The API stages selected attachments in a private temporary directory, once for review and again for approval. Allow that much free space plus normal upload headroom. One package build runs per API process at a time. The browser receives the ZIP as a Blob. Use smaller selections on low-memory devices.
+
+### Optional Cloudflare destinations
+
+These integrations are experimental. Local tests use simulated provider responses. Start with a disposable account or project and public sample material. Use a **dedicated** destination with no other writers, custom admin domains, deployments from Git or unrelated routes. An external publisher can still race the last provider check. Use separate scoped API tokens for each service and limit them to the intended Cloudflare account. Keep tokens out of browser settings, URLs, Git, build arguments, logs and screenshots.
+
+Obtain the vault ID privately from the editor URL: in `#/vault/<workspace>/<vault>` it is the second 24-character value. Set each group in full in the server environment, or leave the entire group empty. Restart the API. The examples and Compose service support both groups, each bound to one vault.
+
+| Destination | Prepare in Cloudflare | Server variables |
+| --- | --- | --- |
+| [Pages Direct Upload](https://developers.cloudflare.com/pages/get-started/direct-upload/) | Create an empty project with a production branch and no Git connection. Use an account-scoped Pages Edit token. VaultCMS reads the assigned `pages.dev` address. | `CF_PAGES_ACCOUNT_ID`, `CF_PAGES_PROJECT` (name), `CF_PAGES_API_TOKEN`, `CF_PAGES_VAULT_ID` |
+| [Workers Static Assets](https://developers.cloudflare.com/workers/static-assets/direct-upload/) | Create a dedicated static-only Worker with a harmless placeholder. Enable `workers.dev`, disable preview URLs and record the current **deployment ID** (not the version ID). Use Workers Scripts Edit access and read access to the account subdomain. | `CF_WORKERS_ACCOUNT_ID`, `CF_WORKERS_SCRIPT` (name), `CF_WORKERS_API_TOKEN`, `CF_WORKERS_VAULT_ID`, `CF_WORKERS_INITIAL_DEPLOYMENT` |
+
+The initial Worker deployment ID authorizes replacing that placeholder only. Later deployments must match VaultCMS history. A Worker update replaces the full asset set; never point this at application code or a Worker with bindings. Both adapters enforce 25 MiB per attachment. Confirm [Pages limits](https://developers.cloudflare.com/pages/platform/limits/) and [Workers limits](https://developers.cloudflare.com/workers/platform/limits/) including quotas and billing before publishing. A provider-generated address needs no purchased domain.
+
+### Check status, recover or withdraw
+
+Open **Site Studio → History → Static sites & exports** and select the destination. Use **Refresh status** after a slow request, timeout or restart. Refresh checks the recorded operation without uploading again. Check the provider dashboard if the result stays uncertain. A staging failure leaves the previous site in place. If submission may have succeeded, check the public address before assuming the old site is live. A stale staging attempt or a submission with no matching operation and an unchanged destination can be marked failed on refresh after 15 minutes.
+
+- **Review rollback** rebuilds a previous public snapshot. Up to five successful content snapshots per destination are retained. It requires matching reader files and original media bytes; a missing attachment or changed package prevents exact restoration. Inspect and approve again. The private draft remains unchanged.
+- **Review withdrawal** replaces a live deployment with an offline page after confirmation. Pages additionally removes the previous deployment URL after a successful replacement. During `cleanup`, the new production version is live but a previous URL may still work. Refresh to retry cleanup. Workers may retain earlier versions in your account; keep preview URLs disabled.
+- Verify withdrawn paths, earlier URLs and caches independently. Purge caches or remove residual copies in the provider dashboard when necessary. Third-party downloads cannot be revoked. Withdrawing or updating each site is essential before retiring server credentials.
+- Back up `staticPublications` with the rest of the database. Keep external publishing credentials out of restore rehearsals. A restored database may disagree with the current remote deployment. Investigate the difference before publishing; VaultCMS refuses to overwrite an unexpected deployment.
+
 ## HTTPS and login privacy
 
 The private address is an extra obstacle to discovery. Password, MFA and server-side authorization protect the data. The address reaches the browser and TLS terminator. Use a trusted device and avoid URL sync, telemetry, analytics, request recording and browser extensions with history access. Disable admin access logging and redact paths, bodies, cookies, authorization, referrers and error context throughout the proxy/CDN chain. A TLS provider that cannot suppress these logs should not terminate admin traffic. Never put the address in redirects, robots rules, discovery documents, links or public configuration. Block plaintext admin HTTP at the edge. Do not redirect an admin request to HTTPS with its path intact.

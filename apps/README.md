@@ -116,6 +116,8 @@ Open the board, choose **Obsidian → Generate Obsidian code** and follow the [c
 
 ## Knowledge Explorer
 
+**Publish website** updates the VaultCMS server. For a standalone site, choose **Preview website → Static ZIP & Cloudflare**. Inspect and approve a separate package for each destination. **History → Static sites & exports** shows external deployments and withdrawal controls. See [independent publishing](../SELF-HOSTING.md#independent-publishing) for prerequisites and limits.
+
 The default homepage offers folder shortcuts when folder navigation is enabled. On articles, follow folder breadcrumbs to browse related files. In **Files**, use **Gallery** to view listed images, then open a thumbnail and use the arrow keys, **Zoom** or Escape. **Full screen** expands a board; **Fit board** restores the complete drawing after panning or zooming.
 
 In **Site Studio → Content**, check resolved Canvas references and **Live paths omitted** before previewing. Re-select an omitted file only if you still intend to publish it. A listed board appears on the live site after **Preview website → Publish website**. The selected media and publication snapshot remain independent of subsequent private moves.
@@ -211,6 +213,8 @@ Run additional suites separately as needed:
 | `npm run test:native --prefix apps -- obsidian` | Playwright Chromium and `npm run build:obsidian --prefix apps` |
 
 The default smoke tests require neither Chromium nor clamd. Browser and Obsidian tests use separate disposable databases. Rebuild after code changes so the checks exercise the current revision.
+
+For a focused rerun, append a test-name pattern, for example `npm run test:native --prefix apps -- browser "unified Explorer|independent Cloudflare"`. The publishing tests use local files, isolated browser requests and simulated provider responses. Never supply live publishing tokens to a test run.
 
 ### Complete release checks
 

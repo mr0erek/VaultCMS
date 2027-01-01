@@ -1,3 +1,13 @@
+# VaultCMS — Independent publishing (unreleased)
+
+Site Studio can now export a reviewed website as a static ZIP. Choose **Preview website → Static ZIP & Cloudflare → Review package**, inspect the public content and approve the download. Serve the extracted folder on a static HTTPS host. The website runs independently of the editor.
+
+- Optional Cloudflare Pages and Workers Static Assets destinations support deployment history, status checks, reviewed rollback and withdrawal. Both integrations are experimental and tested with fixtures. No live provider deployment is included.
+- `INSTALL_PROFILE=cloud` selects managed Node hosting with MongoDB, private R2/S3 or disabled uploads. The existing self-hosted defaults and desktop workflows remain available.
+- [Installation choices](README.md#choose-an-installation) · [Security, limits and operator setup](SELF-HOSTING.md#independent-publishing)
+
+The pinned revision, CI results and desktop ZIP instructions below cover earlier releases.
+
 # VaultCMS — Single-Admin Self-Hosted Beta
 
 **January 1, 2027** · [Source at `eab42ce`](https://github.com/mr0erek/VaultCMS/tree/eab42cef402a8e86d7507e18541c2040d37ba37e) · [Changes since `ed30a65`](https://github.com/mr0erek/VaultCMS/compare/ed30a65...eab42ce) · [Verification results](https://github.com/mr0erek/VaultCMS/actions/runs/53019521077)

@@ -1,13 +1,14 @@
 import assert from 'node:assert/strict';
 import { createHash,randomUUID } from 'node:crypto';
 import { mkdir,writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { dirname,join } from 'node:path';
 import { test } from 'node:test';
 import { unzipSync } from 'fflate';
 import { fixture,hasDatabase } from './fixture.mjs';
 import { cloudflarePages,cloudflareWorkers } from '../dist/cloudflare.js';
 import { textFile } from '../dist/staticSite.js';
 import { readConfig } from '../dist/config.js';
+import { fingerprint } from '../../../scripts/review-candidate.mjs';
 
 const database={skip:!hasDatabase};
 const sha=data=>createHash('sha256').update(data).digest('hex');
@@ -74,6 +75,14 @@ test('ZIP approval binds the exact files, session, revision and destination; no 
   const names=Object.keys(files).sort();
   assert.deepEqual(names,latest.files.map(f=>f.name));
   assert.equal(sha(names.map(name=>JSON.stringify([name,sha(files[name])])+'\n').join('')),latest.fingerprint);
+  const extracted=join(f.mediaRoot,'extracted');
+  for(const name of names) {
+    assert.match(name,/^(?:(?:assets|media|vendor)\/)?[\w-][\w.-]*$/);
+    const output=join(extracted,name);
+    await mkdir(dirname(output),{recursive:true});
+    await writeFile(output,files[name],{flag:'wx'});
+  }
+  assert.equal(await fingerprint(extracted),latest.fingerprint);
   assert.equal(Buffer.from(files[`media/${file}.png`]).toString(),'other');
   assert.equal(Buffer.from(files['site.json']).toString(),latest.content);
   assert.equal(JSON.parse(latest.content).notes[1].unlisted,true);
