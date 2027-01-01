@@ -44,11 +44,17 @@ const settings = z.object({
   CF_WORKERS_SCRIPT: z.string().max(63).regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/).optional(),
   CF_WORKERS_VAULT_ID: z.string().regex(/^[0-9a-f]{24}$/).optional(),
   CF_WORKERS_INITIAL_DEPLOYMENT: z.string().regex(/^[a-f0-9-]{32,36}$/i).optional(),
+  GH_SYNC_APP_ID:z.string().regex(/^[1-9]\d{0,14}$/).optional(),
+  GH_SYNC_INSTALLATION_ID:z.string().regex(/^[1-9]\d{0,14}$/).optional(),
+  GH_SYNC_REPOSITORY_ID:z.string().regex(/^[1-9]\d{0,14}$/).optional(),
+  GH_SYNC_REPOSITORY:z.string().regex(/^[a-z\d][a-z\d-]{0,38}\/[a-z\d_-][a-z\d_.-]{0,99}$/i).optional(),
+  GH_SYNC_VAULT_ID:z.string().regex(/^[0-9a-f]{24}$/).optional(),
+  GH_SYNC_PRIVATE_KEY_FILE:z.string().refine(isAbsolute).optional(),
 });
 
 export function readConfig(environment: NodeJS.ProcessEnv) {
   const input = Object.fromEntries(Object.entries(environment).filter(([name,value])=>
-    !(value==='' && /^(S3_|R2_|CF_PAGES_|CF_WORKERS_)/.test(name))));
+    !(value==='' && /^(S3_|R2_|CF_PAGES_|CF_WORKERS_|GH_SYNC_)/.test(name))));
   const parsed = settings.safeParse(input);
   if (!parsed.success) {
     const fields = parsed.error.issues.map((issue) => issue.path.join('.'));
@@ -69,6 +75,10 @@ export function readConfig(environment: NodeJS.ProcessEnv) {
     env.CF_WORKERS_VAULT_ID,env.CF_WORKERS_INITIAL_DEPLOYMENT];
   if(workerFields.some(Boolean) && !workerFields.every(Boolean))
     throw Error('Set all five CF_WORKERS_ settings together or leave them empty.');
+  const gitFields=[env.GH_SYNC_APP_ID,env.GH_SYNC_INSTALLATION_ID,env.GH_SYNC_REPOSITORY_ID,
+    env.GH_SYNC_REPOSITORY,env.GH_SYNC_VAULT_ID,env.GH_SYNC_PRIVATE_KEY_FILE];
+  if(gitFields.some(Boolean) && !gitFields.every(Boolean))
+    throw Error('Set all six GH_SYNC_ settings together or leave them empty.');
   if (env.MFA_KEY.toLowerCase() === env.SESSION_SECRET.toLowerCase()) throw Error('Use independent keys for MFA_KEY and SESSION_SECRET.');
   const production = env.NODE_ENV !== 'development';
   if (env.PORT === env.INTERNAL_PORT) throw Error('Choose distinct PORT and INTERNAL_PORT.');
@@ -109,6 +119,9 @@ export function readConfig(environment: NodeJS.ProcessEnv) {
 
   return {
     profile:env.INSTALL_PROFILE,
+    github:env.GH_SYNC_REPOSITORY?{app:env.GH_SYNC_APP_ID!,installation:env.GH_SYNC_INSTALLATION_ID!,
+      repositoryId:Number(env.GH_SYNC_REPOSITORY_ID),repository:env.GH_SYNC_REPOSITORY,
+      vaultId:env.GH_SYNC_VAULT_ID!,keyFile:env.GH_SYNC_PRIVATE_KEY_FILE!}:undefined,
     mongoUri: env.MONGODB_URI,
     pages:env.CF_PAGES_PROJECT?{project:env.CF_PAGES_PROJECT,account:env.CF_PAGES_ACCOUNT_ID!,
       token:env.CF_PAGES_API_TOKEN!,vaultId:env.CF_PAGES_VAULT_ID!}:undefined,

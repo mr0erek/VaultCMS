@@ -1,0 +1,14 @@
+services:
+  app:
+    secrets:
+      - github_app
+    environment:
+      GH_SYNC_APP_ID: ${GH_SYNC_APP_ID:?set the GitHub App ID}
+      GH_SYNC_INSTALLATION_ID: ${GH_SYNC_INSTALLATION_ID:?set the installation ID}
+      GH_SYNC_REPOSITORY_ID: ${GH_SYNC_REPOSITORY_ID:?set the numeric repository ID}
+      GH_SYNC_REPOSITORY: ${GH_SYNC_REPOSITORY:?set owner/repository}
+      GH_SYNC_VAULT_ID: ${GH_SYNC_VAULT_ID:?set the vault ID}
+      GH_SYNC_PRIVATE_KEY_FILE: /run/secrets/github_app
+secrets:
+  github_app:
+    file: ${GH_SYNC_PRIVATE_KEY_FILE:?set the private key file path}
