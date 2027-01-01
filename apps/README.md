@@ -216,6 +216,7 @@ Run additional suites separately as needed:
 | --- | --- |
 | `npm run test:native --prefix apps -- api` | Full API suite, including a 256 MiB stream and lease recovery. Set `TEST_CLAMD_PORT` only for a dedicated loopback test scanner configured for 256 MiB and EICAR testing. |
 | `npm run test:native --prefix apps -- storage` | Named connections and offline transfers with a disposable local S3 test service. |
+| `npm run test:native --prefix apps -- backup` | [Encrypted backup](../BACKUPS.md) and isolated restore, including failed reads, scanner rejection, storage conflicts and publication review. Uses disposable keys and loopback services. |
 | `npm run test:native --prefix apps -- browser` | Playwright Chromium and OpenSSL 3 for the managed HTTPS test (PATH or the standard Git for Windows installation) |
 | `npm run test:native --prefix apps -- obsidian` | Playwright Chromium and `npm run build:obsidian --prefix apps` |
 

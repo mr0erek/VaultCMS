@@ -16,6 +16,8 @@ Both browser profiles require a single owner, MFA, a private terminal for setup 
 
 [Private storage](STORAGE.md) supports multiple named S3 and R2 connections, per-connection quotas and reviewed offline transfers. Choose a destination for new attachments in **Media library**.
 
+[Portable encrypted backups](BACKUPS.md) move the owner's workspaces, drafts, history and media to a fresh browser installation. Restored websites stay private until reviewed and published again.
+
 **Independent publishing is in development.** [Download a reviewed site for Netlify, Vercel or Render](HOSTING.md#publish-a-static-site) without giving VaultCMS provider credentials. A plain ZIP works with other static hosts. Connected Cloudflare Pages and Workers integrations have local fixture coverage; verify them with a disposable project before relying on them. See [configuration and limits](SELF-HOSTING.md#independent-publishing).
 
 The experimental [Render and Railway editor templates](HOSTING.md#run-a-private-editor) require private networking, a separately operated HTTPS proxy and a pre-enrolled owner. Public provider domains are suitable for reviewed static sites. Keep the private editor off provider HTTP endpoints that record request paths.

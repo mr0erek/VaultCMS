@@ -61,6 +61,8 @@ If you cannot establish this route, use a different editor host. Provider-genera
 4. Before starting the service, run `node api/dist/admin.js create-admin` from `/srv/apps` in the same image with the service environment in a private, unrecorded interactive terminal. This can be a separate trusted machine with restricted access to the database. Follow [owner enrollment](SELF-HOSTING.md#fresh-installation). Save the private address and recovery codes offline. For existing users, stop and follow [migration](SELF-HOSTING.md#existing-installations). Never put an owner command in a build or deployment hook.
 5. Provide private writable temporary space for staging. Monitor memory and disk before exporting large sites. Limit deployment to one replica. Use a maintenance window for upgrades and rehearse [restoring a backup](SELF-HOSTING.md#backup-restore-and-upgrades).
 
+To move an owner's content from another installation, follow [portable recovery](BACKUPS.md#4-rehearse-on-an-isolated-target) after enrollment and **before the first login**. Leave external publishing disconnected and allow private scratch space for the encrypted archive and largest attachment.
+
 ### Render private service
 
 Copy the managed `render.yaml` to an operator repository. Select that Blueprint and review the image, region, price and service type **Private Service** (`pserv`). Supply the eight `sync: false` values above when prompted. Keep preview environments disabled. Use the [private service address](https://render.com/docs/private-services) on port 3001 from the connector in the same private network. A web service or public hostname fails the managed configuration checks.

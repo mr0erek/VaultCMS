@@ -7,6 +7,7 @@ Site Studio can now export a reviewed website as a static ZIP. Choose **Preview 
 - Optional Cloudflare Pages and Workers Static Assets destinations support deployment history, status checks, reviewed rollback and withdrawal. Both integrations are experimental and tested with fixtures. No live provider deployment is included.
 - `INSTALL_PROFILE=cloud` selects managed Node hosting with MongoDB, private R2/S3 or disabled uploads. The existing self-hosted defaults and desktop workflows remain available.
 - [Named storage connections](STORAGE.md) add an upload destination picker, usage and quota checks, and a reviewed offline copy command. Existing storage settings work unchanged. Transfers retain source objects. Live bucket verification is pending.
+- [Portable encrypted backups](BACKUPS.md) include active-owner content and attachments. An offline CLI verifies archives and restores to an empty installation with fresh MFA. Sites require a new publication review. Keep full installation backups for exact rollback.
 - [GitHub integration](GITHUB.md) adds opt-in private document exchange and a manual Actions template for text-only sites. Both are experimental. The template requires a publicly available revision with the builder; live GitHub verification is pending.
 - [Installation choices](README.md#choose-an-installation) · [Security, limits and operator setup](SELF-HOSTING.md#independent-publishing)
 

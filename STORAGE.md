@@ -59,6 +59,8 @@ The original `local`, `s3` and `r2` references retain their existing behavior. N
 
 ## Transfer existing attachments
 
+To move the entire owner's content to a fresh installation, see [Portable encrypted backups](BACKUPS.md). The transfer below changes storage within the same installation.
+
 The operator command transfers **every attachment on the selected source belonging to the active owner**, including files referenced by published snapshots. No production transfer runs automatically. The command reads full objects multiple times and may incur provider fees. Budget for duplicate storage on both sides and private temporary space for the largest individual attachment.
 
 1. Verify a consistent [backup of MongoDB and all storage](SELF-HOSTING.md#backup-restore-and-upgrades). Finish pending publications, uploads and cleanup. Block traffic, drain requests and stop **all** replicas, scheduled jobs and other writers to both stores. Keep the database and required storage services running. The command checks for active jobs; it cannot enforce downtime against other processes.
