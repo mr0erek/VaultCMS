@@ -154,6 +154,8 @@ Each operation revokes all sessions and linked devices. Resetting MFA requires v
 
 ## Private storage
 
+For multiple private S3 or R2 connections, individual quotas, a browser destination picker and reviewed offline transfers, see [Multiple private storage connections](STORAGE.md). The settings below describe the original drivers.
+
 `STORAGE_DRIVER` selects **new writes**. Reads, Range requests, deletes and queued cleanup use each object's recorded backend. An unconfigured referenced driver blocks startup, including references from retained accounts and pending cleanup. This configuration check does not prove credentials, bucket identity, mount identity or object availability. Keep old credentials, bucket names, region and local mounts configured when switching. Changing the target behind the same driver requires a verified offline copy of the entire keyspace first. Keys are generated as `vaultcms/<vault-id>/<media-id>`; filenames never select storage keys.
 
 - `local`: Compose persists `/var/lib/vaultcms/media` in the `media` volume. When using host bind mounts, provision ownership for the container's `node` user. Ensure all replicas share the same storage.

@@ -156,6 +156,8 @@ The web build assembles `apps/web/public/reader/` from `studio/reader-files.json
 
 ## Media library
 
+If the operator has configured [named storage connections](../STORAGE.md), choose **Upload destination** before selecting files. **Storage across all workspaces** shows usage and quotas. A file's **Stored on** label shows where it is saved. Your choice applies in the open library; imports and drops into the editor use the server default. Existing files stay in place.
+
 1. Open **Media library** in the explorer or drop files onto the editor. Select a file to preview, download, delete or **Insert into note**. In write and split modes this replaces the current selection; in read mode it appends to the note.
 2. Use **Split** or **Read** to see embeds such as `![[Media/diagram.png]]` or `![Diagram](Media/diagram.png)`. Audio and video use browser playback controls. PDFs include an **Open PDF** link for browsers without inline PDF support.
 3. In **Site Studio → Content**, select files under **Media**, preview and publish. Every selected file is public, including unlisted files. Publishing a note alone does not grant access to its attachments. The note text itself, including any filenames or labels in it, is public.
@@ -213,6 +215,7 @@ Run additional suites separately as needed:
 | Command | Requirements |
 | --- | --- |
 | `npm run test:native --prefix apps -- api` | Full API suite, including a 256 MiB stream and lease recovery. Set `TEST_CLAMD_PORT` only for a dedicated loopback test scanner configured for 256 MiB and EICAR testing. |
+| `npm run test:native --prefix apps -- storage` | Named connections and offline transfers with a disposable local S3 test service. |
 | `npm run test:native --prefix apps -- browser` | Playwright Chromium and OpenSSL 3 for the managed HTTPS test (PATH or the standard Git for Windows installation) |
 | `npm run test:native --prefix apps -- obsidian` | Playwright Chromium and `npm run build:obsidian --prefix apps` |
 

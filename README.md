@@ -14,6 +14,8 @@ Write Markdown, organize Obsidian vaults and publish selected notes, diagrams an
 
 Both browser profiles require a single owner, MFA, a private terminal for setup and two separate HTTPS hostnames. A managed host can provide the hostnames if it satisfies the [login privacy requirements](SELF-HOSTING.md#https-and-login-privacy). Cloudflare can host the public site on its own HTTPS address while the editor is asleep. Provider accounts, quotas and costs depend on your choices. No central VaultCMS sign-in is required.
 
+[Private storage](STORAGE.md) supports multiple named S3 and R2 connections, per-connection quotas and reviewed offline transfers. Choose a destination for new attachments in **Media library**.
+
 **Independent publishing is in development.** [Download a reviewed site for Netlify, Vercel or Render](HOSTING.md#publish-a-static-site) without giving VaultCMS provider credentials. A plain ZIP works with other static hosts. Connected Cloudflare Pages and Workers integrations have local fixture coverage; verify them with a disposable project before relying on them. See [configuration and limits](SELF-HOSTING.md#independent-publishing).
 
 The experimental [Render and Railway editor templates](HOSTING.md#run-a-private-editor) require private networking, a separately operated HTTPS proxy and a pre-enrolled owner. Public provider domains are suitable for reviewed static sites. Keep the private editor off provider HTTP endpoints that record request paths.
