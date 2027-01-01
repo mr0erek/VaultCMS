@@ -15,7 +15,8 @@ const suites = new Map([
   ['obsidian', 'obsidian/test.mjs'],
 ]);
 const suite = suites.get(process.argv[2] ?? 'smoke');
-if (!suite || process.argv.length > 3) throw Error('Choose smoke, api, browser or obsidian.');
+const pattern=process.argv[3];
+if (!suite || process.argv.length > 4) throw Error('Choose smoke, api, browser or obsidian and an optional test name pattern.');
 const mongod = process.env.MONGOD_PATH || 'mongod';
 if (process.env.MONGOD_PATH && !isAbsolute(mongod)) throw Error('MONGOD_PATH must be an absolute executable path.');
 const cwd = fileURLToPath(new URL('../', import.meta.url));
@@ -64,7 +65,7 @@ try {
     database.stdout.on('data',ready);
   });
   if (interrupted || database.exitCode !== null) throw Error('Database stopped.');
-  tests = spawn(process.execPath, ['--test','--test-concurrency=1',suite], {
+  tests = spawn(process.execPath, ['--test','--test-concurrency=1',...(pattern?[`--test-name-pattern=${pattern}`]:[]),suite], {
     cwd, stdio:'inherit', env:{...process.env, TEST_MONGODB_URI:`mongodb://${host}:${port}`},
   });
   const [status] = await once(tests,'exit');

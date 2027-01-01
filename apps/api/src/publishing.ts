@@ -58,6 +58,7 @@ async function reconcile({publications}:Collections,provider:Publisher,row:WithI
     if(stale && target.current===row.previous) await fail();
     return;
   }
+  if(remote===row.previous) throw changed();
   const state=await provider.status(remote);
   if(state==='failed') { await fail();return; }
   if(state!=='success' || target.current!==remote) return;
@@ -78,8 +79,10 @@ export function publishing(db:Collections,source:PublicationSource,publishers:Pu
   const router=Router({mergeParams:true});
   router.use(async(req,res,next)=>{
     const vaultId=objectId((req.params as {vaultId?:string}).vaultId);
-    const vault=vaultId && await db.vaults.findOne({_id:vaultId,workspaceId:res.locals.workspaceId},
-      {projection:{live:0,history:0,trash:0,fileHistory:0,fileTrash:0}});
+    const projection=req.method==='POST' && req.path==='/' ?
+      {workspaceId:1,revision:1,previewed:1,previewDeployment:1,settings:1,notes:1,order:1,resources:1,
+        media:1,listedSince:1,publicSlug:1} : {workspaceId:1};
+    const vault=vaultId && await db.vaults.findOne({_id:vaultId,workspaceId:res.locals.workspaceId},{projection});
     if(!vault) return res.status(404).json({error:'Vault not found.'});
     res.locals.vault=vault;
     next();
@@ -158,9 +161,10 @@ export function publishing(db:Collections,source:PublicationSource,publishers:Pu
       if(!approval) {
         const saved=await db.vaults.updateOne(key,{$set:{packageReview:{digest:proof,expires:new Date(Date.now()+age)}}});
         if(!saved.matchedCount) throw expired();
+        const content=bundle.files.find(f=>f.name==='site.json')?.data;
         res.json({approval:token,fingerprint:bundle.fingerprint,bytes:bundle.bytes,origin:target?.origin,
           files:bundle.files.map(({name,size,checksum})=>({name,size,checksum})),
-          content:bundle.files.find(f=>f.name==='site.json')?.data.toString()});
+          content:Buffer.isBuffer(content)?content.toString():undefined});
         return;
       }
       const claim=await db.vaults.updateOne({...key,'packageReview.digest':proof,'packageReview.expires':{$gt:new Date()}},

@@ -162,6 +162,53 @@ test('unified Explorer reorders folders and files, resolves bare images and publ
   await visitor.locator('.photo-view').waitFor({state:'detached'});
 });
 
+test('independent Cloudflare workflow requires approval, reports pending status and withdraws from History',async t=>{
+  let current=null,ready=false;
+  const uploads=[];
+  const publisher={kind:'pages',initial:null,maxFileBytes:25*1024**2,
+    inspect:async()=>({projectId:'example',origin:'https://example.pages.dev',current,branch:'main'}),
+    upload:async files=>{
+      uploads.push(files.map(f=>f.name));
+      return async()=>current=randomUUID();
+    },
+    status:async()=>ready?'success':'pending',remove:async()=>{}};
+  const {page,click,submit,newNote}=await workspace(t,{}, {publishers:[publisher],driver:'disabled'});
+  await click('Create vault');
+  await page.getByLabel('Vault name').fill('Cloud');
+  await submit('Create vault');
+  await newNote('First','# Sample chapter');
+  publisher.vaultId=page.url().match(/#\/vault\/[a-f0-9]{24}\/([a-f0-9]{24})/)[1];
+  await click('Site Studio');
+  await page.getByLabel('First.md',{exact:true}).check();
+  await click('Preview website');
+  await click('Static ZIP & Cloudflare');
+  const dialog=page.getByRole('dialog',{name:'Static sites & exports'});
+  const choose=()=>dialog.getByRole('combobox',{name:'Destination'}).selectOption('pages');
+  await choose();
+  await submit('Review package');
+  await dialog.getByText(/Review package · https:\/\/example\.pages\.dev/).waitFor();
+  await page.setViewportSize(mobile);
+  assert.ok(await dialog.evaluate(d=>d.scrollWidth<=d.clientWidth));
+  assert.equal(uploads.length,0);
+  await submit('Approve & publish');
+  await dialog.getByText(/pending · Revision/).waitFor();
+  assert.ok(uploads[0].includes('site.json'));
+  ready=true;
+  await submit('Refresh status');
+  await dialog.getByText(/live · Revision/).waitFor();
+  await submit('Close');
+  await page.setViewportSize({width:1280,height:840});
+  await click('History');
+  await click('Static sites & exports');
+  await choose();
+  await submit('Review withdrawal');
+  assert.equal(uploads.length,1);
+  await submit('Confirm withdrawal');
+  await dialog.getByText(/withdrawn · Withdrawal/).waitFor();
+  assert.deepEqual(uploads[1],['index.html']);
+  assert.equal(await page.getByText('View site',{exact:true}).count(),0);
+});
+
 test('floating map explains shortest paths without private or unlisted intermediates',async t=>{
   const {page,click,submit,newPage}=await workspace(t);
   await click('Import vault');
