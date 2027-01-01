@@ -14,6 +14,8 @@ import { cloudflarePages, cloudflareWorkers } from './cloudflare.js';
 import { githubContent } from './github.js';
 
 export async function start(tls?: ServerOptions) {
+  if(process.env.OWNER_SETUP_TOKEN || process.env.OWNER_SETUP_EXPIRES)
+    throw Error('Remove temporary owner setup variables before starting the editor.');
   const config = readConfig(process.env);
   if (!!tls === config.production) throw Error('Wrong server entry point.');
   if (config.production) {

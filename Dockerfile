@@ -23,7 +23,7 @@ COPY --from=dependencies /srv/apps/ ./
 COPY --from=build /src/apps/api/dist/ api/dist/
 COPY --from=build /src/apps/web/dist/ web/dist/
 COPY apps/release-manifest.mjs apps/vault-paths.mjs apps/reader-tags.mjs ./
-COPY apps/api/login.html api/
+COPY apps/api/login.html apps/api/setup.html api/
 COPY LICENSE NOTICE.md /srv/
 RUN install -d -m 0700 -o node -g node /var/lib/vaultcms/media
 USER node

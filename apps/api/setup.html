@@ -1,0 +1,133 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>VaultCMS · Owner setup</title>
+<style nonce="NONCE">
+  *{box-sizing:border-box}
+  body{margin:0;min-height:100svh;display:grid;place-items:center;padding:clamp(12px,4vw,40px);color-scheme:dark;
+    background:#0e1420;color:#e8edf7;font:16px/1.5 system-ui,sans-serif}
+  main{width:min(100%,33rem);min-width:0;background:#171f30;border:1px solid #323e54;border-radius:18px;padding:clamp(18px,5vw,36px)}
+  header{display:flex;justify-content:space-between;align-items:center;gap:12px;color:#a4caff}
+  h1{font-size:1.5rem;line-height:1.2;margin:1.2rem 0 .8rem}
+  h2{font-size:1rem;margin:1.25rem 0 .45rem}
+  p,small{color:#bbc8db}p{font-size:.94rem}label{display:block;margin:1rem 0;font-size:.92rem}
+  input,button,code,pre{display:block;border-radius:8px;width:100%;padding:.7rem;border:1px solid #43516c;background:#0e1420}
+  input,button{font:inherit;font-size:1rem;margin-top:.35rem}
+  button{font-weight:650;cursor:pointer;color:#102032;background:#a4caff;margin-top:1.25rem}
+  button:disabled{opacity:.6;cursor:wait}
+  code,pre{font: .9rem/1.75 ui-monospace,monospace;overflow-wrap:anywhere;white-space:pre-wrap;user-select:all}
+  [role=alert]{color:#ffc4b9;margin-bottom:0}
+  [role=alert]:empty{display:none}
+  :focus-visible{outline:3px solid #a4caff;outline-offset:3px}
+</style>
+<main>
+  <header><strong>VaultCMS</strong><small id="step">Step 1 of 3</small></header>
+  <form id="claim" method="post" autocomplete="off">
+    <h1>Verify installation access</h1>
+    <p>Use the one-time token you set in your private hosting environment. Have your authenticator and password manager ready.</p>
+    <label>Setup token<input name="token" type="password" required autocomplete="off" pattern="[a-f0-9]{64}" maxlength="64"></label>
+    <small>Continue in this tab. Refreshing after verification requires a new token.</small>
+    <button disabled>Verify token</button>
+  </form>
+  <form id="owner" method="post" hidden>
+    <h1 tabindex="-1">Create the owner account</h1>
+    <small id="details"></small>
+    <label>Email<input name="email" type="email" autocomplete="username" maxlength="254" required></label>
+    <label>Password · 12–128 characters<input name="password" type="password" autocomplete="new-password" minlength="12" maxlength="128" required></label>
+    <label>Repeat password<input name="repeat" type="password" autocomplete="new-password" minlength="12" maxlength="128" required></label>
+    <h2>Set up two-factor authentication</h2>
+    <p>Add this key as a time-based account in your authenticator. Keep the key private.</p>
+    <code id="secret"></code>
+    <label>Six-digit code<input name="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required></label>
+    <button>Create owner</button>
+  </form>
+  <section id="saved" hidden>
+    <h1 tabindex="-1">Save your sign-in details</h1>
+    <p>Owner created. Save the address and recovery codes offline now. This page clears them in five minutes.</p>
+    <h2>Private login address</h2><code id="address"></code>
+    <h2>One-use recovery codes</h2><pre id="codes"></pre>
+    <p>Stop setup, remove both setup variables and start the regular editor. Use a fresh authenticator code to sign in.</p>
+    <button type="button" id="clear">I saved these details · Clear screen</button>
+  </section>
+  <section id="end" hidden><h1 tabindex="-1">Setup closed</h1><p id="message"></p></section>
+  <p role="alert" id="error"></p>
+</main>
+<script nonce="NONCE">
+  const el=id=>document.getElementById(id);
+  const claim=el('claim'),owner=el('owner'),error=el('error');
+  let csrf='',timer;
+  function show(id,step){
+    for(const panel of [claim,owner,el('saved'),el('end')]) panel.hidden=panel.id!==id;
+    error.textContent='';
+    el('step').textContent=step;
+    el(id).querySelector('h1').focus();
+  }
+  function clear(){
+    clearTimeout(timer);
+    csrf='';
+    claim.reset();
+    owner.reset();
+    for(const name of ['secret','address','codes']) el(name).textContent='';
+  }
+  function end(message){
+    clear();
+    el('message').textContent=message;
+    show('end','');
+  }
+  const stopped='Check whether an owner was created before trying again. Use offline recovery if you lost your login details.';
+  const expired='Authorization expired or was used. Restart setup with a new token and expiry on an empty installation.';
+  const post=(action,data)=>fetch('/setup/'+action,{method:'POST',redirect:'error',cache:'no-store',
+    headers:{'Content-Type':'application/json',...(csrf && {'X-CSRF-Token':csrf})},body:JSON.stringify(data)});
+  claim.onsubmit=async event=>{
+    event.preventDefault();
+    const button=claim.querySelector('button');
+    button.disabled=true;
+    error.textContent='';
+    try{
+      const request=post('claim',{token:claim.elements.token.value});
+      claim.reset();
+      const response=await request;
+      if(response.status===403){error.textContent='Check the setup token and try again.';button.disabled=false;return;}
+      if(!response.ok) return end(expired);
+      const data=await response.json();
+      csrf=data.csrf;
+      el('secret').textContent=data.secret;
+      const until=new Date(data.until);
+      el('details').textContent=(data.profile==='cloud'?'Cloud':'Self-hosted')+' · Uploads '+(data.uploads?'enabled':'disabled')+
+        ' · Finish by '+until.toLocaleTimeString();
+      timer=setTimeout(()=>end(expired),Math.max(0,data.until-Date.now()));
+      show('owner','Step 2 of 3');
+    }catch{end(expired);}
+  };
+  claim.querySelector('button').disabled=false;
+  owner.onsubmit=async event=>{
+    event.preventDefault();
+    const {email,password,repeat,code}=Object.fromEntries(new FormData(owner));
+    if(password!==repeat){error.textContent='The passwords do not match.';return;}
+    const button=owner.querySelector('button');
+    button.disabled=true;
+    error.textContent='';
+    try{
+      const response=await post('finish',{email,password,code});
+      owner.elements.code.value='';
+      if(response.status===422){
+        error.textContent='Use a fresh code. Attempts left: '+(await response.json()).remaining;
+      }else if(response.status===400){
+        error.textContent='Check the email, password and six-digit code.';
+      }else if(response.status===201){
+        const data=await response.json();
+        clear();
+        el('address').textContent=data.address;
+        el('codes').textContent=data.codes.join('\n');
+        show('saved','Step 3 of 3');
+        timer=setTimeout(()=>end(stopped),300000);
+      }else end(response.status===429?expired:stopped);
+    }catch{end(stopped);}
+    finally{button.disabled=false;}
+  };
+  el('clear').onclick=()=>end('Your saved details will work once the regular editor is running.');
+  addEventListener('pagehide',()=>end(stopped));
+</script>
+</html>

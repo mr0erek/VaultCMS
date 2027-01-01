@@ -12,6 +12,7 @@ apps/api/**
 !apps/api/package.json
 !apps/api/tsconfig.json
 !apps/api/login.html
+!apps/api/setup.html
 !apps/api/src/
 !apps/api/src/**
 !apps/web/
