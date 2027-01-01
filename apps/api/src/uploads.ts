@@ -13,7 +13,7 @@ import { activeOwner } from './owner.js';
 export type Collections = Awaited<ReturnType<typeof openCollections>>;
 export type Scan = (path: string) => Promise<boolean>;
 export interface UploadOptions {
-  scan: Scan; driver:keyof Storage;
+  scan: Scan; driver:keyof Storage|'disabled';
   fileLimit:number; vaultLimit:number; countLimit:number; accountMediaBytes:number;
 }
 

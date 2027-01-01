@@ -77,8 +77,9 @@ export function configureStorage({ production, r2, localRoot, s3, driver }: Retu
   return storage;
 }
 
-export async function requireBackends(db:Collections,storage:Storage,driver:keyof Storage,root?:string) {
-  const required = new Set([driver,...await db.vaults.distinct('media.backend'),...await db.removals.distinct('backend')]);
+export async function requireBackends(db:Collections,storage:Storage,driver:keyof Storage|'disabled',root?:string) {
+  const required = new Set([...await db.vaults.distinct('media.backend'),...await db.removals.distinct('backend')]);
+  if(driver!=='disabled') required.add(driver);
   for (const name of required) {
     if (!Object.hasOwn(storage,name) || !storage[name as keyof Storage])
       throw Error('Configure every storage backend referenced by this installation.');

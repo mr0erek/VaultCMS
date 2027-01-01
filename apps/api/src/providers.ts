@@ -6,8 +6,8 @@ import type { Storage } from './storage.js';
 // installation uses the same content and media contracts as a private server.
 export const profiles = {
   desktop: { content:'obsidian', media:['filesystem'], publishing:['zip','wrangler'] },
-  selfHosted: { content:'mongodb', media:['local','r2','s3'], publishing:['server','zip','pages','workers'] },
-  cloud: { content:'mongodb', media:['r2','s3'], publishing:['server','zip','pages','workers'] },
+  'self-hosted': { content:'mongodb', media:['local','r2','s3','disabled'], publishing:['server','zip','pages','workers'] },
+  cloud: { content:'mongodb', media:['r2','s3','disabled'], publishing:['server','zip','pages','workers'] },
 } as const;
 export interface PublicationSource {
   snapshot(vault:Vault):Site;

@@ -215,4 +215,23 @@ test('Cloudflare adapters isolate upload credentials, stage before promotion and
     APP_ORIGIN:'https://admin.example',PUBLIC_ORIGIN:'https://public.example'};
   assert.throws(()=>readConfig({...base,CF_PAGES_API_TOKEN:token}),/all four/);
   assert.throws(()=>readConfig({...base,CF_WORKERS_API_TOKEN:token}),/all five/);
+  const cloud={...base,INSTALL_PROFILE:'cloud'};
+  assert.equal(readConfig(cloud).driver,'disabled');
+  assert.equal(readConfig(base).driver,'local');
+  assert.throws(()=>readConfig({...cloud,STORAGE_DRIVER:'local'}),/Cloud installations/);
+  assert.throws(()=>readConfig({...cloud,STORAGE_DRIVER:'r2',CLAMAV_DISABLED:'true'}),/scanning/);
+});
+
+test('text-only installations refuse uploads before scanning or writing',database,async t=>{
+  let scanned=false;
+  const {login,origin,collections}=await fixture(t,{driver:'disabled',scan:async()=>{scanned=true;return true;}});
+  const headers=await login();
+  const workspace=await collections.workspaces.findOne({});
+  const path=`${origin}/api/v1/workspaces/${workspace._id}/vaults`;
+  const {id}=await (await fetch(path,{headers,method:'POST',body:JSON.stringify({name:'Notes',notes:[]})})).json();
+  const r=await fetch(`${path}/${id}/media?name=test.png&revision=1`,{method:'POST',
+    headers:{...headers,'Content-Type':'application/octet-stream'},body:Buffer.from('fixture')});
+  assert.equal(r.status,403);
+  assert.equal(scanned,false);
+  assert.equal(await collections.uploads.countDocuments(),0);
 });

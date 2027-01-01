@@ -105,6 +105,7 @@ export function mediaRouter(db: Collections, storage: Storage, options: UploadOp
   router.get('/:fileId', (request, response) => sendFile(request, response, response.locals.vault, storage));
 
   router.post('/', async (request, response) => {
+    if(backend==='disabled') return response.status(403).json({error:'Media uploads are disabled on this installation.'});
     const vault: WithId<Vault> = response.locals.vault;
     const input = upload.safeParse(request.query);
     const size = Number(request.get('content-length'));

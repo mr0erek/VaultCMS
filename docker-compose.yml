@@ -17,6 +17,7 @@ services:
         condition: service_healthy
     environment:
       NODE_ENV: production
+      INSTALL_PROFILE: ${INSTALL_PROFILE:-self-hosted}
       APP_ORIGIN: ${APP_ORIGIN:?set APP_ORIGIN}
       PUBLIC_ORIGIN: ${PUBLIC_ORIGIN:?set PUBLIC_ORIGIN}
       TRUST_PROXY_HOPS: "1"

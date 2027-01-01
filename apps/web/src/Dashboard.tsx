@@ -85,9 +85,10 @@ function CreateDialog({ mode, close, create }: {
       <label>{mode === 'workspace' ? 'Workspace' : 'Vault'} name<input name="name" autoFocus required maxLength={80} /></label>
       {mode === 'import' && <>
         <p>Import up to 300 Markdown notes (2 MiB) and 50 Canvas or Base files (512 KiB). Hidden and underscore-prefixed paths and plugins are skipped.</p>
+        {mediaLimits.backend==='disabled'?<small>Media uploads are disabled. Import Markdown, Canvas and Base files.</small>:
         <label className="check"><input type="checkbox" checked={includeMedia} disabled={busy}
           onChange={(e) => { setIncludeMedia(e.target.checked); setFiles(undefined); setError(''); }} />
-          Include supported media in the private library</label>
+          Include supported media in the private library</label>}
         {includeMedia && <small>Choose unique attachment names. Folder and ZIP imports retain their paths.
           {' '}Up to {mediaLimits.countLimit} files, {formatBytes(mediaLimits.fileLimit)} each and {formatBytes(mediaLimits.vaultLimit)} per vault.</small>}
         <div className="actions">

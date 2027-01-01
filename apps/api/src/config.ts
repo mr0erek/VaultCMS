@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { isAbsolute } from 'node:path';
+import { profiles } from './providers.js';
 
 const settings = z.object({
   NODE_ENV: z.enum(['production', 'development', 'test']).optional(),
@@ -19,7 +20,8 @@ const settings = z.object({
   MEDIA_FILE_MIB: z.coerce.number().int().positive().max(256).default(25),
   VAULT_MEDIA_MIB: z.coerce.number().int().positive().max(10240).default(250),
   VAULT_MEDIA_FILES: z.coerce.number().int().positive().max(1000).default(200),
-  STORAGE_DRIVER: z.enum(['local','s3','r2']).default('local'),
+  INSTALL_PROFILE: z.enum(['self-hosted','cloud']).default('self-hosted'),
+  STORAGE_DRIVER: z.enum(['local','s3','r2','disabled']).optional(),
   LOCAL_STORAGE_PATH: z.string().refine(isAbsolute).optional(),
   S3_ENDPOINT: z.url({protocol:/^https?$/}).optional(),
   S3_FORCE_PATH_STYLE: z.enum(['true','false']).default('false'),
@@ -53,7 +55,13 @@ export function readConfig(environment: NodeJS.ProcessEnv) {
     throw new Error(`Missing or invalid API configuration: ${fields.join(', ')}`);
   }
 
-  const env = parsed.data;
+  const cloud=parsed.data.INSTALL_PROFILE==='cloud';
+  const driver=parsed.data.STORAGE_DRIVER ?? (cloud?'disabled':'local');
+  const env={...parsed.data,STORAGE_DRIVER:driver};
+  if(!profiles[env.INSTALL_PROFILE].media.some(value=>value===driver))
+    throw Error('Cloud installations require R2, S3 or disabled uploads.');
+  if(cloud && driver!=='disabled' && env.CLAMAV_DISABLED==='true')
+    throw Error('Cloud uploads require scanning. Use STORAGE_DRIVER=disabled for text-only operation.');
   const pagesFields=[env.CF_PAGES_ACCOUNT_ID,env.CF_PAGES_PROJECT,env.CF_PAGES_API_TOKEN,env.CF_PAGES_VAULT_ID];
   if(pagesFields.some(Boolean) && !pagesFields.every(Boolean))
     throw Error('Set all four CF_PAGES_ settings together or leave them empty.');
@@ -100,6 +108,7 @@ export function readConfig(environment: NodeJS.ProcessEnv) {
     throw Error('Development requires two *.localhost origins on PORT, loopback only.');
 
   return {
+    profile:env.INSTALL_PROFILE,
     mongoUri: env.MONGODB_URI,
     pages:env.CF_PAGES_PROJECT?{project:env.CF_PAGES_PROJECT,account:env.CF_PAGES_ACCOUNT_ID!,
       token:env.CF_PAGES_API_TOKEN!,vaultId:env.CF_PAGES_VAULT_ID!}:undefined,
@@ -110,7 +119,7 @@ export function readConfig(environment: NodeJS.ProcessEnv) {
     mfaKey: env.MFA_KEY,
     scanner: env.CLAMAV_DISABLED==='true'?undefined:{host:env.CLAMD_HOST,port:env.CLAMD_PORT},
     driver: env.STORAGE_DRIVER,
-    localRoot: env.LOCAL_STORAGE_PATH,
+    localRoot: cloud?undefined:env.LOCAL_STORAGE_PATH,
     s3: env.S3_BUCKET ? {bucket:env.S3_BUCKET,region:env.S3_REGION!,endpoint:env.S3_ENDPOINT,
       forcePathStyle:env.S3_FORCE_PATH_STYLE==='true',
       credentials:{accessKeyId:env.S3_ACCESS_KEY_ID!,secretAccessKey:env.S3_SECRET_ACCESS_KEY!}} : undefined,
