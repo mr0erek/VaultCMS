@@ -4,6 +4,7 @@ import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
 import { strToU8, unzipSync, zipSync } from 'fflate';
 import { chromium } from 'playwright';
+import { generateSync } from 'otplib';
 import { EventEmitter, once } from 'node:events';
 import { Readable } from 'node:stream';
 import { fixture } from '../api/test/fixture.mjs';
@@ -64,6 +65,64 @@ async function workspace(t, pageOptions, options={}) {
   await button(page, 'Create vault').waitFor();
   return { origin, publicOrigin, page, newPage, click, submit, editor, newNote };
 }
+
+test('private browser setup enrolls one owner, clears secrets and hands over to normal MFA sign-in',{timeout:150000},async t=>{
+  const newPage=await browserPages(t);
+  const {origin,publicOrigin,token,sensitive,startEditor}=await managedEditor(t,{enroll:true});
+  const page=await newPage({ignoreHTTPSErrors:true,viewport:mobile});
+  const paths=[];
+  await page.route('**/*',route=>{
+    const url=new URL(route.request().url());
+    paths.push(url.href);
+    return [origin,publicOrigin].includes(url.origin)?route.continue():route.abort();
+  });
+  // Chromium can replace empty 404 navigations with its own error page.
+  assert.equal((await page.request.get(publicOrigin+'/setup')).status(),404);
+  assert.equal((await page.request.get(origin+'/')).status(),404);
+  assert.equal((await page.goto(origin+'/setup')).status(),200);
+  assert.ok(await fits(page));
+  await page.getByLabel('Setup token').fill(token);
+  await button(page,'Verify token').click();
+  await page.getByText('Create the owner account').waitFor();
+  const [cookie]=await page.context().cookies(origin);
+  assert.equal(cookie.name,'__Host-vaultcms.setup');
+  assert.ok(cookie.httpOnly && cookie.secure && cookie.sameSite==='Strict');
+  assert.equal((await page.context().cookies(publicOrigin)).length,0);
+  const password=randomUUID(),email='owner@example.com';
+  const secret=await page.locator('#secret').textContent();
+  sensitive.push(password,email,secret,cookie.value);
+  await page.getByLabel('Email').fill(email);
+  await page.getByLabel('Password ·').fill(password);
+  await page.getByLabel('Repeat password').fill(randomUUID());
+  await page.getByLabel('Six-digit code').fill(generateSync({secret}));
+  await button(page,'Create owner').click();
+  await page.getByText('The passwords do not match.').waitFor();
+  await page.getByLabel('Repeat password').fill(password);
+  await button(page,'Create owner').click();
+  await page.getByText('Save your sign-in details').waitFor();
+  const address=await page.locator('#address').textContent();
+  const codes=(await page.locator('#codes').textContent()).split('\n');
+  assert.ok(address.startsWith(origin+'/') && address.length===origin.length+44);
+  assert.equal(new Set(codes).size,8);
+  sensitive.push(address.slice(origin.length+1),...codes);
+  assert.equal((await page.context().cookies(origin)).length,0);
+  assert.ok(await fits(page));
+  assert.ok(paths.every(url=>[origin,publicOrigin].includes(new URL(url).origin) && !sensitive.some(value=>url.includes(value))));
+  await page.getByRole('button',{name:/Clear screen/}).click();
+  assert.equal(await page.locator('#codes').textContent(),'');
+  assert.equal(await page.locator('#address').textContent(),'');
+  assert.equal(await page.locator('#secret').textContent(),'');
+  assert.equal((await page.request.get(origin+'/setup')).status(),404);
+  await startEditor();
+  assert.equal((await page.request.get(origin+'/setup')).status(),404);
+  assert.equal((await page.goto(address)).status(),200);
+  await page.getByLabel('Email').fill(email);
+  await page.getByLabel('Password').fill(password);
+  await page.getByLabel('Authenticator or recovery code').fill(codes[0]);
+  await button(page,'Sign in').click();
+  await button(page,'Create vault').waitFor();
+  assert.equal(page.url(),origin+'/');
+});
 
 test('managed production editor accepts MFA behind HTTPS and isolates the public reader',{timeout:120000},async t=>{
   const newPage=await browserPages(t);

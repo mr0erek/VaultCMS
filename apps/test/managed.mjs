@@ -22,8 +22,8 @@ async function listen(server) {
   return server.address().port;
 }
 
-export async function managedEditor(t) {
-  const f=await fixture(t);
+export async function managedEditor(t,{enroll=false}={}) {
+  const f=await fixture(t,{empty:enroll});
   const folder=await mkdtemp(join(tmpdir(),'vaultcms-tls-'));
   t.after(()=>rm(folder,{recursive:true,force:true,maxRetries:3}));
   const cert=join(folder,'cert.pem'),key=join(folder,'key.pem');
@@ -68,20 +68,34 @@ export async function managedEditor(t) {
   const env={SystemRoot:process.env.SystemRoot,NODE_ENV:'production',INSTALL_PROFILE:'cloud',
     MANAGED_HOST:'render',RENDER_SERVICE_TYPE:'pserv',TRUST_PROXY_HOPS:'1',HOST:loop,PORT:web,INTERNAL_PORT:internal,
     MONGODB_URI:`mongodb://${loop}:${dbPort}/?tls=true`,MONGODB_DATABASE:f.db.databaseName,NODE_EXTRA_CA_CERTS:cert,
-    MFA_KEY:f.mfaKey,SESSION_SECRET:randomBytes(32).toString('hex'),ADMIN_INGRESS_KEY:admin,PUBLIC_INGRESS_KEY:reader,
+    MFA_KEY:f.mfaKey??randomBytes(32).toString('hex'),SESSION_SECRET:randomBytes(32).toString('hex'),ADMIN_INGRESS_KEY:admin,PUBLIC_INGRESS_KEY:reader,
     APP_ORIGIN:origin,PUBLIC_ORIGIN:publicOrigin};
-  const child=spawn(process.execPath,[fileURLToPath(new URL('../api/dist/server.js',import.meta.url))],{env});
-  let log='';
-  for(const stream of [child.stdout,child.stderr]) stream.on('data',chunk=>{log+=chunk;});
-  const closed=once(child,'close');
+  const sensitive=[admin,reader,env.MONGODB_URI,env.MONGODB_DATABASE,env.SESSION_SECRET,env.MFA_KEY,'Private-test-document'];
+  let log='',stop;
+  async function launch(script,options={}) {
+    const child=spawn(process.execPath,[fileURLToPath(new URL('../api/dist/'+script,import.meta.url))],{env:{...env,...options}});
+    for(const stream of [child.stdout,child.stderr]) stream.on('data',chunk=>{log+=chunk;});
+    const closed=once(child,'close');
+    stop=async()=>{child.kill();await closed;};
+    await Promise.race([once(child.stdout,'data'),closed.then(()=>{throw Error('Managed service failed to start');})]);
+  }
   t.after(async()=>{
-    child.kill();
-    await closed;
-    for(const value of [admin,reader,env.MONGODB_URI,env.MONGODB_DATABASE,env.SESSION_SECRET,f.mfaKey,
-      f.credentials.slug,f.credentials.password,'Private-test-document']) assert.ok(!log.includes(value),'Private value in process output');
+    await stop?.();
+    for(const value of sensitive) assert.ok(!log.includes(value),'Private value in process output');
   });
-  await Promise.race([once(child.stdout,'data'),closed.then(()=>{throw Error('Managed editor failed to start');})]);
-  assert.equal((await fetch(`http://${loop}:${internal}/ready`)).status,200);
-  assert.equal((await fetch(`http://${loop}:${web}/ready`)).status,404);
+  async function startEditor() {
+    await stop?.();
+    await launch('server.js');
+    assert.equal((await fetch(`http://${loop}:${internal}/ready`)).status,200);
+    assert.equal((await fetch(`http://${loop}:${web}/ready`)).status,404);
+  }
+  if(enroll) {
+    const token=randomBytes(32).toString('hex');
+    sensitive.push(token);
+    await launch('setup.js',{OWNER_SETUP_TOKEN:token,OWNER_SETUP_EXPIRES:new Date(Date.now()+900000).toISOString()});
+    return {origin,publicOrigin,token,sensitive,startEditor};
+  }
+  sensitive.push(f.credentials.slug,f.credentials.password);
+  await startEditor();
   return {origin,publicOrigin,credentials:f.credentials,code:f.codes.pop()};
 }
