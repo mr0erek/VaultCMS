@@ -36,6 +36,8 @@ Set `INSTALL_PROFILE=cloud` for a managed Node 24 installation. The default is `
 
 ## Independent publishing
 
+For optional [private GitHub document exchange](GITHUB.md#private-document-exchange), connect a dedicated GitHub App to one vault. The export button then reads **ZIP, Cloudflare & GitHub**. [Browser-only publishing with Actions](GITHUB.md#browser-only-publishing) has separate setup and approval.
+
 In **Site Studio**, select content and choose **Preview website**. Inspect the private preview. **Publish website** continues to publish on the VaultCMS server. **Static ZIP & Cloudflare** opens the independent destinations. No Cloudflare credentials are needed for ZIP.
 
 1. Choose the destination and **Review package**. Check the hostname, exact public content, paths, attachment list, file sizes and checksums. Review selected notes for confidential text, links and embedded credentials. Everyone can retrieve unlisted files, answer keys and `site.json`.

@@ -78,6 +78,10 @@ Unchanged files are skipped. Changes default to **Skip**; use **Compare source**
 
 Attachments are optional and uploaded individually after documents. Existing media names are skipped. If an upload fails, completed files remain saved. Retry missing attachments through **Media library**. New files start private, and replacements retain their previous draft selections. Review in Studio before publishing again.
 
+### Optional GitHub exchange
+
+On a [connected vault](../GITHUB.md#private-document-exchange), use **Import files → Compare GitHub files**. All remote files start skipped. To send edits, preview the current selection in Studio and open **ZIP, Cloudflare & GitHub → GitHub · private documents**. Inspect the differences and confirm replacements before approving one commit. Omitted files stay in the repository. The export excludes attachments, frontmatter and private Canvas fields. Use **Keep both** when importing if the original contains extra data.
+
 ### Edit Canvas and Base files
 
 Select a connection to edit its arrow direction, endpoints and routing. **Straight when facing** falls back to an elbow when cards face away from one another. The editor, published reader and image exports share the path calculation. Double-click a connection to edit its label. For local `.canvas` editing and manual transfers see the [desktop plugin instructions](obsidian/README.md).

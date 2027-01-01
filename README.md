@@ -16,6 +16,8 @@ Both browser profiles require a single owner, MFA, a private terminal for setup 
 
 **Independent publishing is in development.** The ZIP works without provider credentials. Pages and Workers integrations have local fixture coverage; verify them with a disposable project before relying on them. See [configuration and limits](SELF-HOSTING.md#independent-publishing).
 
+**GitHub workflows (experimental):** [Exchange reviewed documents with a private repository](GITHUB.md#private-document-exchange) from the browser editor, or [build a text-only site in GitHub Actions](GITHUB.md#browser-only-publishing) with a separate approval for GitHub Pages. The Actions template needs a published source revision containing the new builder. Neither workflow has been tested against a live GitHub installation.
+
 ## Beta update · Explorer, Obsidian, Canvas, knowledge maps, and RSS
 
 - **Organize a whole vault.** [Explorer](apps/README.md#organize-a-vault) shows notes, folders, Canvas boards, Bases and attachments. Drag to reorder, use the row menu to move or rename, or select multiple items. The reviewed order carries through to the published directory and note navigation.
