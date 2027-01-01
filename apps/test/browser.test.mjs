@@ -1180,6 +1180,11 @@ test('Media library selects named storage, reports quota and preserves file loca
   await click('Media library');
   const pick=page.getByRole('combobox',{name:/Upload destination/});
   await pick.selectOption('store-images');
+  const large=Buffer.alloc(600*1024);
+  png.copy(large);
+  await page.getByLabel('Upload media').setInputFiles(['One.png','Two.png'].map(name=>({name,mimeType:'image/png',buffer:large})));
+  await page.getByText(/batch exceeds the remaining quota/).waitFor();
+  assert.equal(bytes.size,0);
   const upload=name=>page.getByLabel('Upload media').setInputFiles({name,mimeType:'image/png',buffer:png});
   await upload('Sketch.png');
   await page.getByText('Stored on store-images').waitFor();

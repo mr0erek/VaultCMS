@@ -57,9 +57,27 @@ export function MediaLibrary({ endpoint, vault, dropped, busy, working, changed,
     let items = media;
     let count = 0;
     try {
+      let destination=connection||target?.name;
+      if(storage.named){
+        setStatus('Checking storage usage…');
+        const current=await request<Usage>(endpoint+'/media');
+        showUsage(current);
+        const selected=current.connections.find(item=>item.writable && (destination?item.name===destination:item.selected));
+        if(!selected){
+          setError('This upload destination is unavailable. Choose another connection.');
+          return;
+        }
+        destination=selected.name;
+        const remaining=Math.max(0,Math.min(storage.accountMediaBytes-current.used,
+          selected.quotaBytes===undefined?Infinity:selected.quotaBytes-selected.used));
+        if(files.reduce((sum,file)=>sum+file.size,0)>remaining){
+          setError(`This batch exceeds the remaining quota of ${formatBytes(remaining)}. Choose fewer files or another destination.`);
+          return;
+        }
+      }
       for (const file of files) {
         setStatus(`Uploading ${count + 1} of ${files.length} · ${file.name}`);
-        const result = await uploadFile(endpoint, revision, file,undefined,connection||target?.name);
+        const result = await uploadFile(endpoint, revision, file,undefined,destination);
         revision = result.revision;
         items = [...items, result.file];
         changed(revision, items);
@@ -70,7 +88,7 @@ export function MediaLibrary({ endpoint, vault, dropped, busy, working, changed,
     } catch (cause) {
       setError(`${files[count].name}: ${errorMessage(cause)}`);
     } finally {
-      setStatus(`Uploaded ${count} of ${files.length} files.`);
+      setStatus(count?`Uploaded ${count} of ${files.length} files.`:'');
       working(false);
     }
   }
