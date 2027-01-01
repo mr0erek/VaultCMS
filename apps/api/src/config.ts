@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { isAbsolute } from 'node:path';
 import { profiles } from './providers.js';
+import { requireManagedDatabase } from './ingress.js';
 
 const settings = z.object({
   NODE_ENV: z.enum(['production', 'development', 'test']).optional(),
@@ -21,6 +22,9 @@ const settings = z.object({
   VAULT_MEDIA_MIB: z.coerce.number().int().positive().max(10240).default(250),
   VAULT_MEDIA_FILES: z.coerce.number().int().positive().max(1000).default(200),
   INSTALL_PROFILE: z.enum(['self-hosted','cloud']).default('self-hosted'),
+  MANAGED_HOST: z.enum(['render','railway']).optional(),
+  ADMIN_INGRESS_KEY:z.string().regex(/^[a-f0-9]{64}$/).optional(),
+  PUBLIC_INGRESS_KEY:z.string().regex(/^[a-f0-9]{64}$/).optional(),
   STORAGE_DRIVER: z.enum(['local','s3','r2','disabled']).optional(),
   LOCAL_STORAGE_PATH: z.string().refine(isAbsolute).optional(),
   S3_ENDPOINT: z.url({protocol:/^https?$/}).optional(),
@@ -81,6 +85,25 @@ export function readConfig(environment: NodeJS.ProcessEnv) {
     throw Error('Set all six GH_SYNC_ settings together or leave them empty.');
   if (env.MFA_KEY.toLowerCase() === env.SESSION_SECRET.toLowerCase()) throw Error('Use independent keys for MFA_KEY and SESSION_SECRET.');
   const production = env.NODE_ENV !== 'development';
+  const managed=env.MANAGED_HOST;
+  if((environment.RENDER_SERVICE_TYPE && managed!=='render') ||
+     (environment.RAILWAY_SERVICE_ID && managed!=='railway') ||
+     (!managed && (env.ADMIN_INGRESS_KEY || env.PUBLIC_INGRESS_KEY)))
+    throw Error('Configure MANAGED_HOST and private ingress for this provider.');
+  if(managed) {
+    if(!cloud || !production || env.TRUST_PROXY_HOPS!==1 ||
+       environment.RENDER_EXTERNAL_HOSTNAME || environment.RENDER_EXTERNAL_URL ||
+       (environment.RENDER_SERVICE_TYPE && environment.RENDER_SERVICE_TYPE!=='pserv') ||
+       environment.RAILWAY_PUBLIC_DOMAIN || environment.RAILWAY_STATIC_URL)
+      throw Error('Use a private Cloud service with one trusted proxy and no public provider domain.');
+    if(!env.ADMIN_INGRESS_KEY || !env.PUBLIC_INGRESS_KEY ||
+       new Set([env.ADMIN_INGRESS_KEY,env.PUBLIC_INGRESS_KEY,env.SESSION_SECRET.toLowerCase(),env.MFA_KEY.toLowerCase()]).size!==4)
+      throw Error('Supply independent admin and public ingress keys.');
+    if(environment.NODE_TLS_REJECT_UNAUTHORIZED==='0') throw Error('Managed hosting requires TLS verification.');
+    requireManagedDatabase(env.MONGODB_URI);
+    if(env.S3_ENDPOINT && new URL(env.S3_ENDPOINT).protocol!=='https:')
+      throw Error('Managed hosting requires HTTPS for object storage.');
+  }
   if (env.PORT === env.INTERNAL_PORT) throw Error('Choose distinct PORT and INTERNAL_PORT.');
   if (production && (environment.DEV_CERT || environment.DEV_KEY)) throw Error('Development TLS flags require development mode.');
   const r2 = {
@@ -119,6 +142,7 @@ export function readConfig(environment: NodeJS.ProcessEnv) {
 
   return {
     profile:env.INSTALL_PROFILE,
+    ingress:managed?{admin:env.ADMIN_INGRESS_KEY!,reader:env.PUBLIC_INGRESS_KEY!}:undefined,
     github:env.GH_SYNC_REPOSITORY?{app:env.GH_SYNC_APP_ID!,installation:env.GH_SYNC_INSTALLATION_ID!,
       repositoryId:Number(env.GH_SYNC_REPOSITORY_ID),repository:env.GH_SYNC_REPOSITORY,
       vaultId:env.GH_SYNC_VAULT_ID!,keyFile:env.GH_SYNC_PRIVATE_KEY_FILE!}:undefined,

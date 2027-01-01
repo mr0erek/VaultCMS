@@ -1,0 +1,30 @@
+# Private service only. Replace the sample image with your reviewed image digest.
+# Private compute is billed. See HOSTING.md before creating the Blueprint.
+previews:
+  generation: 'off'
+services:
+  - type: pserv
+    name: vaultcms-private
+    runtime: image
+    image:
+      url: ghcr.io/example/vaultcms@sha256:0000000000000000000000000000000000000000000000000000000000000000
+    plan: 0.5c-512mb
+    numInstances: 1
+    maxShutdownDelaySeconds: 120
+    envVars:
+      - {key: NODE_ENV, value: production}
+      - {key: MANAGED_HOST, value: render}
+      - {key: INSTALL_PROFILE, value: cloud}
+      - {key: STORAGE_DRIVER, value: disabled}
+      - {key: HOST, value: 0.0.0.0}
+      - {key: PORT, value: '3001'}
+      - {key: INTERNAL_PORT, value: '3002'}
+      - {key: TRUST_PROXY_HOPS, value: '1'}
+      - {key: APP_ORIGIN, sync: false}
+      - {key: PUBLIC_ORIGIN, sync: false}
+      - {key: MONGODB_URI, sync: false}
+      - {key: MONGODB_DATABASE, sync: false}
+      - {key: SESSION_SECRET, sync: false}
+      - {key: MFA_KEY, sync: false}
+      - {key: ADMIN_INGRESS_KEY, sync: false}
+      - {key: PUBLIC_INGRESS_KEY, sync: false}

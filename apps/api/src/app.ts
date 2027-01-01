@@ -14,6 +14,7 @@ import { publicSite, siteSlug, vaultRouter, snapshot } from './vaults.js';
 import { publishing } from './publishing.js';
 import type { Publisher } from './providers.js';
 import type { ContentRepository } from './content.js';
+import { privateIngress, type IngressKeys } from './ingress.js';
 import { mediaUsage, publishedMedia } from './media.js';
 import { publicFeed } from './publicFeed.js';
 import { inboxRouter } from './inbox.js';
@@ -30,6 +31,7 @@ const writeMethods = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
 const historyLimit = 50;
 
 interface AppOptions extends UploadOptions {
+  ingress?:IngressKeys;
   repository?:ContentRepository;
   publishers?:Publisher[];
   storage?: Storage;
@@ -56,7 +58,7 @@ function serializeRelease(release: WithId<Release>) {
 
 export function createApp({
   collections, sessionStore, sessionSecret, origin, production, proxyHops, storage = {}, mfaKey,
-  publicOrigin, feedLoader, driver, fileLimit, vaultLimit, countLimit, accountMediaBytes, scan, publishers=[],repository,
+  publicOrigin, feedLoader, driver, fileLimit, vaultLimit, countLimit, accountMediaBytes, scan, publishers=[],repository,ingress,
 }: AppOptions) {
   const uploads={driver,fileLimit,vaultLimit,countLimit,accountMediaBytes,scan};
   const { users, workspaces, releases, vaults } = collections;
@@ -68,6 +70,7 @@ export function createApp({
   const app = express();
   app.disable('x-powered-by');
   if (proxyHops) app.set('trust proxy', proxyHops);
+  if(ingress) app.use(privateIngress(ingress,origin,publicOrigin));
   // Only the reader has click-to-load video embeds and GitHub cards.
   const security = { strictTransportSecurity: production };
   const workspaceHeaders = helmet({ ...security, contentSecurityPolicy: {
