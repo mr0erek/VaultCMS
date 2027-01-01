@@ -11,8 +11,8 @@ import { locationDigest, type Backend, type Connection } from './connections.js'
 export interface ObjectStore {
   identity?:string;
   connection?:Connection;
-  put(key: string, source: string, mime: string, size: number): Promise<void>;
-  read(key: string, start: number, end: number): Promise<Readable>;
+  put(key: string, source: string, mime: string, size: number, createOnly?:boolean): Promise<void>;
+  read(key: string, start?: number, end?: number): Promise<Readable>;
   remove(key: string): Promise<void>;
 }
 
@@ -44,17 +44,18 @@ export function bucketStore(client: S3Client, bucket: string, connection?:Connec
   const path=(key:string)=>connection?`${connection.name}/${key}`:key;
   return {
     connection,
-    async put(Key, source, ContentType, ContentLength) {
+    async put(Key, source, ContentType, ContentLength, createOnly) {
       const Body = createReadStream(source);
       try {
-        await client.send(new PutObjectCommand({ Bucket: bucket, Key:path(Key), Body, ContentType, ContentLength }),
+        await client.send(new PutObjectCommand({ Bucket: bucket, Key:path(Key), Body, ContentType, ContentLength,
+          ...(createOnly && {IfNoneMatch:'*'}) }),
           { abortSignal: AbortSignal.timeout(600000) });
       } finally { Body.destroy(); }
     },
     async read(Key, start, end) {
       const { Body } = await client.send(new GetObjectCommand({
-        Bucket: bucket, Key:path(Key), Range: `bytes=${start}-${end}`,
-      }));
+        Bucket: bucket, Key:path(Key), ...(start!==undefined && {Range:`bytes=${start}-${end}`}),
+      }),{abortSignal:AbortSignal.timeout(600000)});
       if (!(Body instanceof Readable)) throw Error('Object stream unavailable.');
       return Body;
     },
@@ -86,7 +87,7 @@ export function configureStorage({ production, r2, localRoot, s3, driver, connec
   return storage;
 }
 
-export async function requireBackends(db:Collections,storage:Storage,driver:keyof Storage|'disabled',root?:string) {
+export async function requireBackends(db:Pick<Collections,'vaults'|'removals'>,storage:Storage,driver:keyof Storage|'disabled',root?:string) {
   const required = new Set([...await db.vaults.distinct('media.backend'),...await db.removals.distinct('backend')]);
   if(driver!=='disabled') required.add(driver);
   for (const name of required) {

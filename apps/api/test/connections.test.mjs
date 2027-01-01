@@ -1,14 +1,19 @@
 import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
 import { randomBytes,randomUUID } from 'node:crypto';
 import { once } from 'node:events';
-import { mkdtemp,rm,writeFile } from 'node:fs/promises';
+import { mkdtemp,readFile,rm,writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { buffer } from 'node:stream/consumers';
 import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { ObjectId } from 'mongodb';
+import { unzipSync } from 'fflate';
 import { readConfig } from '../dist/config.js';
-import { configureStorage,requireBackends } from '../dist/storage.js';
+import { configureStorage,requireBackends,localStore } from '../dist/storage.js';
+import { transferMedia } from '../dist/mediaMigration.js';
 import { retryRemovals } from '../dist/uploads.js';
 import { fixture,hasDatabase } from './fixture.mjs';
 
@@ -141,4 +146,167 @@ test('private connection picker enforces per-store and total quotas, pinning, Ra
   assert.equal((await first.get('/media')).used,png.length);
   await f.collections.removals.insertOne(job);
   await assert.rejects(requireBackends(f.collections,{local:storage.local,[config.connections[1].backend]:storage[config.connections[1].backend]},'disabled'));
+});
+
+test('named storage stays private across reviewed exports and cannot bypass disabled uploads',database,async t=>{
+  const {storage,config,objects,main}=await stores(t);
+  const disabled=await fixture(t,{storage,driver:'disabled'});
+  const restricted=await library(disabled);
+  assert.equal((await restricted.upload(1,primary.name)).status,403);
+  assert.ok((await restricted.get('/media')).connections.every(c=>!c.writable));
+  assert.equal(objects.size,0);
+  const f=await fixture(t,{storage,driver:config.driver});
+  const {upload,get,url,headers}=await library(f);
+  const {file}=await (await upload(1,'store-alternate')).json();
+  const {file:privateFile}=await (await upload(2)).json();
+  const {notes}=await get('');
+  const preview=await fetch(url,{method:'PATCH',headers,body:JSON.stringify({action:'preview',revision:3,settings:{
+    title:'Published',theme:'dusk',included:[notes[0].id],mediaIds:[file.id],
+  }})});
+  assert.equal(preview.status,200);
+  const {revision}=await preview.json();
+  const publish=approval=>fetch(url+'/publishing',{method:'POST',headers,body:JSON.stringify({kind:'zip',revision,approval})});
+  const plan=await (await publish()).json();
+  const result=await publish(plan.approval);
+  assert.equal(result.status,200);
+  const files=unzipSync(new Uint8Array(await result.arrayBuffer()));
+  assert.deepEqual(Buffer.from(files[`media/${file.id}.png`]),png);
+  const content=Buffer.concat([Buffer.from(JSON.stringify(plan)),...Object.values(files)]);
+  for(const secret of [privateFile.id,privateFile.name,primary.name,'store-alternate',primary.bucket,main.endpoint,
+    primary.accessKeyId,primary.secretAccessKey,...config.connections.map(c=>c.backend)])
+    assert.ok(!content.includes(secret),'Unexpected private storage information');
+});
+
+test('offline transfer CLI verifies bytes before switching and preserves published media and original copies',database,async t=>{
+  const {storage,config,env,objects,requests}=await stores(t);
+  const f=await fixture(t,{storage});
+  const {id,upload}=await library(f);
+  const {file}=await (await upload(1)).json();
+  const vaultId=new ObjectId(id);
+  const live={title:'Live',media:[file],notes:[]};
+  await f.collections.vaults.updateOne({_id:vaultId},{$set:{live,previewed:true,packageReview:{digest:'review'},gitReview:{digest:'review'}}});
+  const other=new ObjectId();
+  await f.collections.vaults.insertOne({_id:other,workspaceId:new ObjectId(),nameKey:'other',media:[{...file,backend:'local'}]});
+  const run=async (confirmation,answer='TRANSFER')=>{
+    const child=spawn(process.execPath,[fileURLToPath(new URL('../dist/transfer.js',import.meta.url)),'local',primary.name,
+      ...(confirmation?['--confirm',confirmation]:[])],{env:{SystemRoot:process.env.SystemRoot,TEMP:tmpdir(),TMP:tmpdir(),...env,
+        MONGODB_URI:process.env.TEST_MONGODB_URI,MONGODB_DATABASE:f.db.databaseName,MFA_KEY:f.mfaKey,LOCAL_STORAGE_PATH:f.mediaRoot}});
+    let log='';
+    child.stdout.on('data',chunk=>{
+      log+=chunk;
+      if(log.endsWith('Type TRANSFER: ')) child.stdin.end(answer+'\n');
+    });
+    child.stderr.on('data',chunk=>{log+=chunk;});
+    const [status]=await once(child,'close');
+    for(const secret of [primary.secretAccessKey,primary.accessKeyId,f.mfaKey,f.db.databaseName,f.mediaRoot,id,file.name,file.id,config.driver])
+      assert.ok(!log.includes(secret),'Private transfer data in output');
+    return {status,log};
+  };
+  const before=await f.collections.vaults.findOne({_id:vaultId});
+  const dry=await run();
+  assert.equal(dry.status,0,dry.log);
+  const report=JSON.parse(dry.log);
+  assert.equal(report.files,1);
+  assert.equal(report.bytes,png.length);
+  assert.equal((await run(report.confirmation,'NO')).status,1);
+  assert.deepEqual(await f.collections.vaults.findOne({_id:vaultId}),before);
+  assert.equal(objects.size,0);
+  const done=await run(report.confirmation);
+  assert.equal(done.status,0,done.log);
+  assert.match(done.log,/"transferred": true/);
+  assert.equal(requests.find(r=>r.method==='PUT').conditional,'*');
+  const vault=await f.collections.vaults.findOne({_id:vaultId});
+  assert.deepEqual(vault.live,before.live);
+  assert.equal(vault.revision,before.revision+1);
+  assert.ok(!vault.previewed && !vault.packageReview && !vault.gitReview);
+  assert.equal(vault.media[0].backend,config.driver);
+  assert.equal((await f.collections.vaults.findOne({_id:other})).media[0].backend,'local');
+  const original=join(f.mediaRoot,'vaultcms',id,file.id);
+  assert.deepEqual(await readFile(original),png);
+  const url=`${f.publicOrigin}/api/v1/sites/${id}/media/${file.id}`;
+  const response=await fetch(url,{headers:{Range:'bytes=1-3'}});
+  assert.equal(response.status,206);
+  assert.deepEqual(Buffer.from(await response.arrayBuffer()),png.subarray(1,4));
+  const back=confirmation=>transferMedia(f.db,{...storage,local:localStore(f.mediaRoot)},f.ownerId,primary.name,'local',confirmation);
+  const rollback=await back();
+  assert.equal(rollback.reusable,1);
+  await back(rollback.confirmation);
+  assert.equal(objects.size,1);
+  assert.equal((await f.collections.vaults.findOne({_id:vaultId})).media[0].backend,'local');
+});
+
+test('transfer rejects stale plans, active jobs, quota overflow, mismatched copies and corrupt readback',database,async t=>{
+  const {storage,config,objects}=await stores(t);
+  const f=await fixture(t);
+  storage.local=localStore(f.mediaRoot);
+  const {id,upload}=await library(f);
+  const {file}=await (await upload(1)).json();
+  const dest=storage[config.driver],path=`/private-example/store-main/vaultcms/${id}/${file.id}`;
+  const migrate=confirmation=>transferMedia(f.db,storage,f.ownerId,'local',primary.name,confirmation);
+  const {vaults,uploads,removals}=f.collections;
+  const plan=await migrate();
+  await uploads.insertOne({_id:f.ownerId,expires:new Date(Date.now()+60000)});
+  await assert.rejects(migrate(),/finish uploads/);
+  await uploads.deleteMany({});
+  await removals.insertOne({backend:'local'});
+  await assert.rejects(migrate(),/pending cleanup/);
+  await removals.deleteMany({});
+  dest.connection.quotaBytes=1;
+  await assert.rejects(migrate(),/quota/);
+  dest.connection.quotaBytes=1024**2;
+  await vaults.updateOne({},{$inc:{revision:1}});
+  await assert.rejects(migrate(plan.confirmation),/changed migration/);
+  assert.equal(objects.size,0);
+  const now=await migrate();
+  const original=join(f.mediaRoot,'vaultcms',id,file.id);
+  const different=Buffer.alloc(png.length);
+  await writeFile(original,different);
+  await assert.rejects(migrate(now.confirmation),/changed migration/);
+  await writeFile(original,png);
+  objects.set(path,different);
+  await assert.rejects(migrate(),/different bytes/);
+  objects.set(path,Buffer.concat([png,different]));
+  await assert.rejects(migrate(),/recorded size/);
+  objects.clear();
+  const put=dest.put;
+  dest.put=async(...args)=>{await put(...args);objects.set(path,different);};
+  await assert.rejects(migrate(now.confirmation),/verification failed/);
+  assert.equal((await vaults.findOne({})).media[0].backend,'local');
+  assert.deepEqual(await readFile(original),png);
+  objects.clear();
+  dest.put=async(...args)=>{await put(...args);await vaults.updateOne({},{$inc:{revision:1}});};
+  await assert.rejects(migrate(now.confirmation),/Vault changed/);
+  assert.equal((await vaults.findOne({})).media[0].backend,'local');
+  const resumed=await migrate();
+  assert.equal(resumed.reusable,1);
+  await migrate(resumed.confirmation);
+  assert.equal((await vaults.findOne({})).media[0].backend,config.driver);
+});
+
+test('a failed second copy leaves both vaults on their source and a reviewed retry reuses the first',database,async t=>{
+  const {storage,config,objects}=await stores(t);
+  const f=await fixture(t);
+  storage.local=localStore(f.mediaRoot);
+  const a=await library(f),b=await library(f);
+  for(const vault of [a,b]) assert.equal((await vault.upload(1)).status,201);
+  const transfer=confirmation=>transferMedia(f.db,storage,f.ownerId,'local',primary.name,confirmation);
+  const plan=await transfer();
+  assert.equal(plan.vaults,2);
+  const store=storage[config.driver];
+  const put=store.put;
+  store.put=async(...args)=>{
+    if(objects.size) throw Error('Interrupted');
+    return put(...args);
+  };
+  await assert.rejects(transfer(plan.confirmation),/Interrupted/);
+  assert.equal(objects.size,1);
+  assert.equal(await f.collections.vaults.countDocuments({'media.backend':'local',revision:2}),2);
+  store.put=put;
+  const resume=await transfer();
+  assert.equal(resume.reusable,1);
+  await assert.rejects(transfer(plan.confirmation),/changed migration/);
+  await transfer(resume.confirmation);
+  assert.equal(objects.size,2);
+  assert.equal(await f.collections.vaults.countDocuments({'media.backend':config.driver,revision:3}),2);
+  assert.equal((await transfer()).files,0);
 });
