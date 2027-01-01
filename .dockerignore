@@ -42,6 +42,9 @@ dist/**
 !dist/assets/
 !dist/assets/**
 **/.env*
+**/.wrangler
+**/.dev.vars*
+**/wrangler.json*
 **/node_modules
 **/.git
 **/*.pem

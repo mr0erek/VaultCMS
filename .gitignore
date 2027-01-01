@@ -24,6 +24,10 @@ session-*.txt
 .opencode/session/
 .env
 .env.*
+.wrangler/
+.dev.vars*
+wrangler.json
+wrangler.jsonc
 !.env.example
 *.pem
 *.key
