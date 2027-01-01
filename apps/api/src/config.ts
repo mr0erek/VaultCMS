@@ -91,10 +91,11 @@ export function readConfig(environment: NodeJS.ProcessEnv) {
      (!managed && (env.ADMIN_INGRESS_KEY || env.PUBLIC_INGRESS_KEY)))
     throw Error('Configure MANAGED_HOST and private ingress for this provider.');
   if(managed) {
-    if(!cloud || !production || env.TRUST_PROXY_HOPS!==1 ||
+    if(!cloud || env.NODE_ENV!=='production' || env.TRUST_PROXY_HOPS!==1 ||
        environment.RENDER_EXTERNAL_HOSTNAME || environment.RENDER_EXTERNAL_URL ||
        (environment.RENDER_SERVICE_TYPE && environment.RENDER_SERVICE_TYPE!=='pserv') ||
-       environment.RAILWAY_PUBLIC_DOMAIN || environment.RAILWAY_STATIC_URL)
+       environment.RAILWAY_PUBLIC_DOMAIN || environment.RAILWAY_STATIC_URL ||
+       environment.RAILWAY_TCP_PROXY_DOMAIN || environment.RAILWAY_TCP_PROXY_PORT)
       throw Error('Use a private Cloud service with one trusted proxy and no public provider domain.');
     if(!env.ADMIN_INGRESS_KEY || !env.PUBLIC_INGRESS_KEY ||
        new Set([env.ADMIN_INGRESS_KEY,env.PUBLIC_INGRESS_KEY,env.SESSION_SECRET.toLowerCase(),env.MFA_KEY.toLowerCase()]).size!==4)

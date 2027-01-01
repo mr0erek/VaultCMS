@@ -12,6 +12,24 @@ const settings={APP_ORIGIN:'https://editor.example.org',PUBLIC_ORIGIN:'https://s
   SESSION_SECRET:key(),MFA_KEY:key(),ADMIN_INGRESS_KEY:key(),PUBLIC_INGRESS_KEY:key()};
 const template=name=>readFile(new URL('../../../ops/managed/'+name,import.meta.url),'utf8');
 
+test('managed proxy binds separate key files and replaces forwarding headers on both hosts',async()=>{
+  const proxy=await template('proxy.conf');
+  assert.match(proxy,/access_log off;/);
+  assert.match(proxy,/error_log \/dev\/null;/);
+  assert.doesNotMatch(proxy,/proxy_add_x_forwarded_for|listen 80\b|[a-f0-9]{64}/);
+  const [,fallback,editor,reader]=proxy.split(/^server \{/m);
+  assert.match(fallback,/ssl_reject_handshake on;/);
+  for(const [block,host,role] of [[editor,'editor.example.org','admin'],[reader,'reader.example.org','public']]){
+    for(const line of [`server_name ${host};`,`if ($ssl_server_name != ${host})`,`if ($http_host != ${host})`,
+      `proxy_set_header Host ${host};`,`include /run/vaultcms/${role}-header.conf;`,
+      'proxy_set_header X-Forwarded-For $remote_addr;','proxy_set_header X-Forwarded-Proto https;',
+      'proxy_set_header X-Forwarded-Host "";','proxy_set_header Forwarded "";','proxy_pass http://127.0.0.1:13001;'])
+      assert.ok(block.includes(line),line);
+    assert.equal(block.match(/-header\.conf;/g)?.length,1);
+  }
+  assert.match(reader,/proxy_set_header Cookie "";/);
+});
+
 test('managed templates isolate ingress and keep credentials out of provider configuration',async()=>{
   const {services:[service],previews}=parse(await template('render.yaml'));
   assert.equal(previews.generation,'off');
@@ -35,12 +53,14 @@ test('managed templates isolate ingress and keep credentials out of provider con
     for(const change of [
       {PUBLIC_INGRESS_KEY:undefined},{ADMIN_INGRESS_KEY:settings.MFA_KEY},{PUBLIC_INGRESS_KEY:settings.ADMIN_INGRESS_KEY},
       {TRUST_PROXY_HOPS:'2'},{MANAGED_HOST:undefined},{INSTALL_PROFILE:'self-hosted'},
+      {NODE_ENV:undefined},{NODE_ENV:'test'},{RAILWAY_TCP_PROXY_DOMAIN:'example.proxy.rlwy.net'},{RAILWAY_TCP_PROXY_PORT:'10000'},
       {RENDER_EXTERNAL_URL:'https://example.onrender.com'},{RAILWAY_PUBLIC_DOMAIN:'example.up.railway.app'},
       {RENDER_SERVICE_TYPE:'web'},{MONGODB_URI:'mongodb://localhost/'},{NODE_TLS_REJECT_UNAUTHORIZED:'0'},
       {MONGODB_URI:settings.MONGODB_URI+'?tls=false'},
       {MONGODB_URI:settings.MONGODB_URI+'?tlsAllowInvalidHostnames=true'},
       {MONGODB_URI:settings.MONGODB_URI+'?tlsAllowInvalidCertificates=true'},
       {MONGODB_URI:settings.MONGODB_URI+'?tlsInsecure=true'},
+      {S3_ENDPOINT:'http://objects.example.org',S3_REGION:'test',S3_ACCESS_KEY_ID:key(),S3_SECRET_ACCESS_KEY:key(),S3_BUCKET:'test'},
     ]) assert.throws(()=>readConfig({...env,...change}),error=>error instanceof Error &&
       !Object.values(settings).some(value=>error.message.includes(value)));
   }
