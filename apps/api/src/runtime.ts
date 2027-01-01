@@ -11,6 +11,7 @@ import { activeOwner, requireInstallation } from './owner.js';
 import { retryRemovals } from './uploads.js';
 import { scanFile } from './scanner.js';
 import { cloudflarePages, cloudflareWorkers } from './cloudflare.js';
+import { githubContent } from './github.js';
 
 export async function start(tls?: ServerOptions) {
   const config = readConfig(process.env);
@@ -39,7 +40,8 @@ export async function start(tls?: ServerOptions) {
     const publishers=[];
     if(config.pages) publishers.push(cloudflarePages(config.pages));
     if(config.workers) publishers.push(cloudflareWorkers(config.workers));
-    const app = createApp({ ...config, collections, sessionStore, storage, scan, publishers });
+    const repository=config.github?await githubContent(config.github):undefined;
+    const app = createApp({ ...config, collections, sessionStore, storage, scan, publishers, repository });
     const server = tls ? https(tls,app) : http(app);
     server.requestTimeout=900000;
     const probes = http(async (req,res)=>{

@@ -13,6 +13,7 @@ import { appearance, releaseInput, workspaceInput } from './validation.js';
 import { publicSite, siteSlug, vaultRouter, snapshot } from './vaults.js';
 import { publishing } from './publishing.js';
 import type { Publisher } from './providers.js';
+import type { ContentRepository } from './content.js';
 import { mediaUsage, publishedMedia } from './media.js';
 import { publicFeed } from './publicFeed.js';
 import { inboxRouter } from './inbox.js';
@@ -29,6 +30,7 @@ const writeMethods = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
 const historyLimit = 50;
 
 interface AppOptions extends UploadOptions {
+  repository?:ContentRepository;
   publishers?:Publisher[];
   storage?: Storage;
   collections: Awaited<ReturnType<typeof openCollections>>;
@@ -54,7 +56,7 @@ function serializeRelease(release: WithId<Release>) {
 
 export function createApp({
   collections, sessionStore, sessionSecret, origin, production, proxyHops, storage = {}, mfaKey,
-  publicOrigin, feedLoader, driver, fileLimit, vaultLimit, countLimit, accountMediaBytes, scan, publishers=[],
+  publicOrigin, feedLoader, driver, fileLimit, vaultLimit, countLimit, accountMediaBytes, scan, publishers=[],repository,
 }: AppOptions) {
   const uploads={driver,fileLimit,vaultLimit,countLimit,accountMediaBytes,scan};
   const { users, workspaces, releases, vaults } = collections;
@@ -315,7 +317,9 @@ ${urls.map(url=>`  <url><loc>${escape(url)}</loc></url>`).join('\n')}
   workspaceRoutes.use('/:workspaceId/vaults/:vaultId/publishing',smallBody,
     publishing(collections,{snapshot,media:storage},publishers,[origin,publicOrigin],
       sharedLimit(collections,sessionSecret,'publishing',60,'account')));
-  workspaceRoutes.use('/:workspaceId/vaults', vaultRouter(collections, storage, uploads));
+  workspaceRoutes.post('/:workspaceId/vaults/:vaultId/github',
+    sharedLimit(collections,sessionSecret,'github',30,'account'),smallBody);
+  workspaceRoutes.use('/:workspaceId/vaults', vaultRouter(collections, storage, uploads, repository));
   workspaceRoutes.use('/:workspaceId/rss', inboxRouter(collections,sharedLimit(collections,sessionSecret,'rss',60,'account'),feedLoader));
   const releaseRoutes = Router();
   releaseRoutes.use(smallBody);

@@ -16,6 +16,8 @@ import { authorReader, publicChoices } from './authorReader.js';
 import { mediaPath,pathsConflict,treeIndex } from '../../vault-paths.mjs';
 import { organization,organize } from './organize.js';
 import { CanvasReferenceError } from './publication.js';
+import { contentSync } from './contentSync.js';
+import type { ContentRepository } from './content.js';
 
 const title = z.string().trim().min(1).max(80);
 const path = z.string().trim().min(1).max(240).refine((value) =>
@@ -104,6 +106,7 @@ export interface Vault extends CanvasFields {
   history?: SavedNote[];
   previewed: boolean;
   packageReview?: { digest:string; expires:Date };
+  gitReview?: { digest:string; expires:Date };
   draftPreviewRevision?: number;
   publicSlug?: string;
   listedSince?: Record<string, Date>;
@@ -356,7 +359,8 @@ export function publicSite(vaults: Collection<Vault>): RequestHandler {
   };
 }
 
-export function vaultRouter(collections: Awaited<ReturnType<typeof openCollections>>, storage: Storage, options: UploadOptions) {
+export function vaultRouter(collections: Awaited<ReturnType<typeof openCollections>>, storage: Storage, options: UploadOptions,
+  repository?:ContentRepository) {
   const { vaults, deployments } = collections;
   const historyKey = (vault: WithId<Vault>) => ({ workspaceId: vault.workspaceId, vaultId: vault._id });
   const recent = (vault: WithId<Vault>) => ({ ...historyKey(vault), archivedAt: { $gt: new Date(Date.now() - 30 * 86400000) } });
@@ -462,16 +466,19 @@ export function vaultRouter(collections: Awaited<ReturnType<typeof openCollectio
     const projection = overview ? {history:0,'live.notes.text':0,'live.resources.text':0,'fileHistory.text':0} :
       request.method === 'GET' && !request.path.startsWith('/history/') ? { live: 0, history: 0 } : { live: 0 };
     const vault = _id && await vaults.findOne({ _id, workspaceId: response.locals.workspaceId }, {
-      projection: { ...projection, ...(request.method !== 'PATCH' && { ...(!overview&&{fileHistory:0}), fileTrash: 0 }) },
+      projection: { ...projection, ...(request.method !== 'PATCH' && { ...(!overview&&{fileHistory:0}), fileTrash: 0 }),
+        ...(request.path==='/github' && {history:0,trash:0,canvasDevices:0}) },
     });
     if (!vault) return response.status(404).json({ error: 'Vault not found.' });
     response.locals.vault = vault;
     next();
   });
+  router.post('/:id/github',contentSync(collections,snapshot,repository));
   router.get('/:id', (_request, response) => {
     const vault: WithId<Vault> = response.locals.vault;
     response.json({
       ...summary(vault), notes: vault.notes, favoriteIds: vault.favoriteIds ?? [], settings: vault.settings, trash: trashList(vault.trash),
+      ...(repository?.vaultId===String(vault._id) && {github:repository.name}),
       ...(!vault.previewDeployment && (vault.previewed || vault.draftPreviewRevision===vault.revision) && {draftAvailable:true}),
       media: (vault.media ?? []).map(describe), storage: mediaUsage(options), resources: vault.resources ?? [],
       sharedPaths:[...sharedPaths(vault)],
