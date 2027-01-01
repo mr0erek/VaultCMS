@@ -1,6 +1,8 @@
 # VaultCMS — Independent publishing (unreleased)
 
-Site Studio can now export a reviewed website as a static ZIP. Choose **Preview website → Static ZIP & Cloudflare → Review package**, inspect the public content and approve the download. Serve the extracted folder on a static HTTPS host. The website runs independently of the editor.
+Site Studio can now export a reviewed website as a static ZIP. Choose **Preview website → Static sites & exports → Review package**, inspect the public content and approve the download. The website runs independently of the editor.
+
+- [Hosting options](HOSTING.md) include manual ZIP exports for Netlify, Vercel and Render Static Sites, plus experimental private editor templates for Render and Railway. The templates need a trusted HTTPS proxy, an enrolled owner and a reviewed image digest. Live provider verification is pending.
 
 - Optional Cloudflare Pages and Workers Static Assets destinations support deployment history, status checks, reviewed rollback and withdrawal. Both integrations are experimental and tested with fixtures. No live provider deployment is included.
 - `INSTALL_PROFILE=cloud` selects managed Node hosting with MongoDB, private R2/S3 or disabled uploads. The existing self-hosted defaults and desktop workflows remain available.

@@ -14,7 +14,9 @@ Write Markdown, organize Obsidian vaults and publish selected notes, diagrams an
 
 Both browser profiles require a single owner, MFA, a private terminal for setup and two separate HTTPS hostnames. A managed host can provide the hostnames if it satisfies the [login privacy requirements](SELF-HOSTING.md#https-and-login-privacy). Cloudflare can host the public site on its own HTTPS address while the editor is asleep. Provider accounts, quotas and costs depend on your choices. No central VaultCMS sign-in is required.
 
-**Independent publishing is in development.** The ZIP works without provider credentials. Pages and Workers integrations have local fixture coverage; verify them with a disposable project before relying on them. See [configuration and limits](SELF-HOSTING.md#independent-publishing).
+**Independent publishing is in development.** [Download a reviewed site for Netlify, Vercel or Render](HOSTING.md#publish-a-static-site) without giving VaultCMS provider credentials. A plain ZIP works with other static hosts. Connected Cloudflare Pages and Workers integrations have local fixture coverage; verify them with a disposable project before relying on them. See [configuration and limits](SELF-HOSTING.md#independent-publishing).
+
+The experimental [Render and Railway editor templates](HOSTING.md#run-a-private-editor) require private networking, a separately operated HTTPS proxy and a pre-enrolled owner. Public provider domains are suitable for reviewed static sites. Keep the private editor off provider HTTP endpoints that record request paths.
 
 **GitHub workflows (experimental):** [Exchange reviewed documents with a private repository](GITHUB.md#private-document-exchange) from the browser editor, or [build a text-only site in GitHub Actions](GITHUB.md#browser-only-publishing) with a separate approval for GitHub Pages. The Actions template needs a published source revision containing the new builder. Neither workflow has been tested against a live GitHub installation.
 
@@ -60,7 +62,7 @@ Open `.sdocx` files in the [media library](apps/README.md#media-library) and emb
 
 1. In **Site Studio → Content**, select the notes and attachments to share. Saved folder rules suggest changes for review. New files stay private until selected.
 2. Choose **Preview website**. Check the desktop, tablet, and phone layouts, then expand **Review public content** to inspect the files and settings.
-3. Choose **Publish website** or **Publish update** for the VaultCMS server. For another host, choose **Static ZIP & Cloudflare → Destination → Review package**, inspect the content and checksums, then approve that package.
+3. Choose **Publish website** or **Publish update** for the VaultCMS server. For another host, choose **Static sites & exports → Destination → Review package**, inspect the content and checksums, then approve that package.
 
 > [!WARNING]
 > **Unlisted content is public.** Anyone with access to a published site can retrieve it. Update or withdraw each destination separately. Downloaded copies cannot be recalled.

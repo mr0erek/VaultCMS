@@ -80,7 +80,7 @@ Attachments are optional and uploaded individually after documents. Existing med
 
 ### Optional GitHub exchange
 
-On a [connected vault](../GITHUB.md#private-document-exchange), use **Import files → Compare GitHub files**. All remote files start skipped. To send edits, preview the current selection in Studio and open **ZIP, Cloudflare & GitHub → GitHub · private documents**. Inspect the differences and confirm replacements before approving one commit. Omitted files stay in the repository. The export excludes attachments, frontmatter and private Canvas fields. Use **Keep both** when importing if the original contains extra data.
+On a [connected vault](../GITHUB.md#private-document-exchange), use **Import files → Compare GitHub files**. All remote files start skipped. To send edits, preview the current selection in Studio and open **Static sites & exports → GitHub · private documents**. Inspect the differences and confirm replacements before approving one commit. Omitted files stay in the repository. The export excludes attachments, frontmatter and private Canvas fields. Use **Keep both** when importing if the original contains extra data.
 
 ### Edit Canvas and Base files
 
@@ -120,7 +120,7 @@ Open the board, choose **Obsidian → Generate Obsidian code** and follow the [c
 
 ## Knowledge Explorer
 
-**Publish website** updates the VaultCMS server. For a standalone site, choose **Preview website → Static ZIP & Cloudflare**. Inspect and approve a separate package for each destination. **History → Static sites & exports** shows external deployments and withdrawal controls. See [independent publishing](../SELF-HOSTING.md#independent-publishing) for prerequisites and limits.
+**Publish website** updates the VaultCMS server. For a standalone site, choose **Preview website → Static sites & exports**. Inspect and approve a separate package for each destination. **History → Manage external sites** shows Cloudflare deployments and withdrawal controls. See [manual hosting options](../HOSTING.md#publish-a-static-site) and [independent publishing](../SELF-HOSTING.md#independent-publishing) for prerequisites and limits.
 
 The default homepage offers folder shortcuts when folder navigation is enabled. On articles, follow folder breadcrumbs to browse related files. In **Files**, use **Gallery** to view listed images, then open a thumbnail and use the arrow keys, **Zoom** or Escape. **Full screen** expands a board; **Fit board** restores the complete drawing after panning or zooming.
 
@@ -213,7 +213,7 @@ Run additional suites separately as needed:
 | Command | Requirements |
 | --- | --- |
 | `npm run test:native --prefix apps -- api` | Full API suite, including a 256 MiB stream and lease recovery. Set `TEST_CLAMD_PORT` only for a dedicated loopback test scanner configured for 256 MiB and EICAR testing. |
-| `npm run test:native --prefix apps -- browser` | Playwright Chromium |
+| `npm run test:native --prefix apps -- browser` | Playwright Chromium and OpenSSL 3 for the managed HTTPS test (PATH or the standard Git for Windows installation) |
 | `npm run test:native --prefix apps -- obsidian` | Playwright Chromium and `npm run build:obsidian --prefix apps` |
 
 The default smoke tests require neither Chromium nor clamd. Browser and Obsidian tests use separate disposable databases. Rebuild after code changes so the checks exercise the current revision.
