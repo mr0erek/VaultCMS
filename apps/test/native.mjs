@@ -15,6 +15,7 @@ const suites = new Map([
   ['backup', 'api/test/backup.test.mjs'],
   ['setup', 'api/test/setup.test.mjs'],
   ['publishing', 'api/test/publishing.test.mjs'],
+  ['drafts', 'api/test/drafts.test.mjs'],
   ['browser', 'test/browser.test.mjs'],
   ['obsidian', 'obsidian/test.mjs'],
 ]);
