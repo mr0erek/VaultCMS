@@ -9,6 +9,7 @@ import { PublishingError, type StaticFile } from './staticSite.js';
 type Settings = ReturnType<typeof readConfig>;
 const api='https://api.cloudflare.com/client/v4';
 const remoteId=z.string().regex(/^[a-zA-Z0-9_-]{1,100}$/);
+const failedStages=new Set(['failure','canceled','cancelled','skipped']);
 const projectInfo=z.object({
   id:remoteId, name:z.string(), subdomain:z.string().regex(/^[a-z0-9-]+\.pages\.dev$/),
   production_branch:z.string().min(1), source:z.unknown().optional(),
@@ -33,6 +34,7 @@ function client(secret:string,send:typeof fetch) {
     const response=await send(api+path,{...options,redirect:'error',signal:AbortSignal.timeout(45000),
       headers:{...options.headers,Authorization:`Bearer ${token}`}});
     if(response.status===404 && allowMissing) return null;
+    if(response.status===204 && options.method==='DELETE') return null;
     if(!response.ok) throw unavailable();
     const envelope=z.object({success:z.literal(true),result:z.unknown()}).safeParse(await response.json());
     if(!envelope.success) throw unavailable();
@@ -101,7 +103,7 @@ export function cloudflarePages(settings:NonNullable<Settings['pages']>, send:ty
   async function status(id:string) {
     const d=deployment.parse(await call(`${project}/deployments/${remoteId.parse(id)}`));
     if(d.id!==id) throw unavailable();
-    if(['failure','canceled','cancelled'].includes(d.latest_stage.status)) return 'failed';
+    if(failedStages.has(d.latest_stage.status)) return 'failed';
     return d.latest_stage.name==='deploy' && d.latest_stage.status==='success'?'success':'pending';
   }
   async function remove(id:string) {
@@ -112,7 +114,7 @@ export function cloudflarePages(settings:NonNullable<Settings['pages']>, send:ty
     if(res.status!==404) throw unavailable();
   }
   async function checkEmpty() {
-    if((await recent()).some(d=>!['failure','canceled','cancelled'].includes(d.latest_stage?.status??'')))
+    if((await recent()).some(d=>!failedStages.has(d.latest_stage?.status??'')))
       throw new PublishingError('Choose an empty Direct Upload project without other deployments.');
   }
   return {kind:'pages',initial:null,vaultId:settings.vaultId,maxFileBytes:25*1024*1024,inspect,checkEmpty,upload,status,remove,locate};

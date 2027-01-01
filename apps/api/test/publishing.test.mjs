@@ -192,11 +192,16 @@ test('Cloudflare adapters isolate upload credentials, stage before promotion and
   const token=randomUUID(),account='a'.repeat(32),vaultId='b'.repeat(24);
   const files=[textFile('index.html','<p>Test</p>')];
   const ok=result=>Response.json({success:true,result});
-  let promoted=false;
+  let promoted=false,deleted=false;
   const pages=cloudflarePages({token,account,vaultId,project:'demo'},async(url,init)=>{
     assert.equal(new URL(url).hostname,'api.cloudflare.com');
     assert.equal(init.redirect,'error');
     assert.equal(init.headers.Authorization,'Bearer '+(url.includes('/pages/assets/')?'jwt':token));
+    if(init.method==='DELETE') {
+      assert.ok(url.endsWith('/deployments/release?force=true'));
+      deleted=true;
+      return new Response(null,{status:204});
+    }
     if(url.endsWith('/demo')) return ok({id:'demo',name:'demo',subdomain:'demo.pages.dev',production_branch:'main',canonical_deployment:null});
     if(url.endsWith('?env=production')) return ok([]);
     if(url.endsWith('upload-token')) return ok({jwt:'jwt'});
@@ -214,6 +219,7 @@ test('Cloudflare adapters isolate upload credentials, stage before promotion and
       return ok({id:'release'});
     }
     assert.ok(url.endsWith('/deployments/release'));
+    if(deleted) return new Response(null,{status:404});
     return ok({id:'release',environment:'production',latest_stage:{name:'deploy',status:'success'}});
   });
   assert.equal((await pages.inspect()).origin,'https://demo.pages.dev');
@@ -221,6 +227,8 @@ test('Cloudflare adapters isolate upload credentials, stage before promotion and
   const promote=await pages.upload(files);
   assert.equal(promoted,false);
   assert.equal(await pages.status(await promote('main',randomUUID())),'success');
+  await pages.remove('release');
+  assert.equal(deleted,true);
   let hash;
   const workers=cloudflareWorkers({token,account,vaultId,script:'example',initial:'old'},async(url,init)=>{
     assert.equal(init.headers.Authorization,'Bearer '+(url.includes('/assets/upload?')?'upload':token));

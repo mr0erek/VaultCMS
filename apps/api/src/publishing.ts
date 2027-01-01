@@ -58,7 +58,7 @@ async function reconcile({publications}:Collections,provider:Publisher,row:WithI
     if(stale && target.current===row.previous) await fail();
     return;
   }
-  if(remote===row.previous) throw changed();
+  if(remote===row.previous || (target.current!==row.previous && target.current!==remote)) throw changed();
   const state=await provider.status(remote);
   if(state==='failed') { await fail();return; }
   if(state!=='success' || target.current!==remote) return;
