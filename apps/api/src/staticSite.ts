@@ -19,6 +19,8 @@ const sources = z.array(z.string().regex(/^(?:(?:assets|vendor)\/)?[\w-][\w.-]*\
 const escape = (s:string) => s.replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;');
 const mib = 1024 ** 2;
 export const packageLimit = 256 * mib;
+export const downloads=z.enum(['zip','vercel','netlify','render']);
+type Download=z.infer<typeof downloads>;
 export class PublishingError extends Error {
   constructor(message:string, readonly status=409) { super(message); }
 }
@@ -81,6 +83,30 @@ function finishBundle(files:StaticFile[]):StaticSite {
   return {files,bytes:files.reduce((n,file)=>n+file.size,0),fingerprint:digest.digest('hex')};
 }
 
+// Only fixed hosting settings can become build instructions or response headers.
+export function hostingConfig(format:Download) {
+  if(format==='zip') return;
+  const headers=[
+    {key:'Cache-Control',value:'no-store'},
+    {key:'Referrer-Policy',value:'no-referrer'},
+    {key:'X-Content-Type-Options',value:'nosniff'},
+    {key:'X-Frame-Options',value:'SAMEORIGIN'},
+  ];
+  if(format==='netlify') return textFile('_headers',
+    '/*\n'+headers.map(({key,value})=>`  ${key}: ${value}\n`).join(''));
+  if(format==='vercel') return textFile('vercel.json',JSON.stringify({
+    framework:null,outputDirectory:'public',headers:[{source:'/(.*)',headers}],
+  },null,2)+'\n');
+  // JSON is valid YAML. Restrict the static publish path to the reader.
+  return textFile('render.yaml',JSON.stringify({
+    previews:{generation:'off'},services:[{
+      name:'vaultcms-reader',type:'web',runtime:'static',autoDeployTrigger:'off',
+      buildCommand:'true',staticPublishPath:'./public',
+      headers:headers.map(({key,value})=>({path:'/*',name:key,value})),
+    }],
+  },null,2)+'\n');
+}
+
 export async function textSite(site:Site):Promise<StaticSite> {
   if(site.media.length) throw new PublishingError('Text sites cannot include attachments.');
   const bundle=finishBundle(await readerFiles(site));
@@ -91,9 +117,10 @@ export async function textSite(site:Site):Promise<StaticSite> {
 // Stage only the public projection shared with the Studio preview. Key and
 // filename generation never use a user-supplied path or an arbitrary URL.
 export async function withStaticSite<T>(vault:WithId<Vault>, site:Site, storage:Storage, fileLimit:number,
-  run:(bundle:StaticSite)=>Promise<T>,origin?:string):Promise<T> {
+  run:(bundle:StaticSite)=>Promise<T>,origin?:string,format:Download='zip'):Promise<T> {
   const files=await readerFiles(site,origin);
-  const bytes=files.reduce((n,file)=>n+file.size,0)+site.media.reduce((n,file)=>n+file.size,0);
+  const config=hostingConfig(format);
+  const bytes=files.reduce((n,file)=>n+file.size,config?.size??0)+site.media.reduce((n,file)=>n+file.size,0);
   if(bytes>packageLimit) throw new PublishingError('Select fewer files. Static sites are limited to 256 MiB including the reader.',413);
   if(site.media.some(file=>file.size>fileLimit)) throw new PublishingError('A selected file exceeds the destination limit.',413);
   const folder=await mkdtemp(join(tmpdir(),'vaultcms-site-'));
@@ -120,6 +147,8 @@ export async function withStaticSite<T>(vault:WithId<Vault>, site:Site, storage:
       if(size!==file.size) throw new PublishingError('Could not read a complete attachment.');
       files.push({name:`media/${file.id}.${ext}`,size,checksum:hash.digest('hex'),data:path});
     }
+    if(format==='vercel'||format==='render') for(const file of files) file.name='public/'+file.name;
+    if(config) files.push(config);
     return await run(finishBundle(files));
   } finally {
     await rm(folder,{recursive:true,force:true,maxRetries:3});

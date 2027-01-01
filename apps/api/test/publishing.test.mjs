@@ -99,6 +99,55 @@ test('ZIP approval binds the exact files, session, revision and destination; no 
   assert.equal((await f.collections.vaults.findOne({})).live,null);
 });
 
+test('hosting ZIPs bind the destination, reviewed headers, reader and attachments',database,async t=>{
+  const f=await studio(t);
+  const file=randomUUID();
+  const dir=join(f.mediaRoot,'vaultcms',f.id);
+  await mkdir(dir,{recursive:true});
+  await writeFile(join(dir,file),'media');
+  await f.collections.vaults.updateOne({},{$set:{media:[
+    {id:file,backend:'local',name:'Sample.png',mime:'image/png',size:5},
+  ]}});
+  const {revision}=await f.patch({action:'preview',revision:1,settings:{...f.settings,mediaIds:[file]}});
+  const fingerprints=new Set();
+  for(const [kind,name] of Object.entries({vercel:'vercel.json',netlify:'_headers',render:'render.yaml'})){
+    const prefix=kind==='netlify'?'':'public/';
+    const input={kind,revision};
+    assert.equal((await f.post({...input,withdraw:true})).status,409);
+    const plan=await f.review(input);
+    assert.equal(plan.config.name,name);
+    assert.ok(plan.config.text.includes('no-store') && plan.config.text.includes('nosniff'));
+    assert.ok(!plan.config.text.includes(f.settings.title));
+    assert.ok(!JSON.stringify(plan).includes('PRIVATE_'));
+    if(kind==='netlify') assert.match(plan.config.text,/^\/\*\n  Cache-Control: no-store\n/);
+    if(kind==='vercel') assert.equal(JSON.parse(plan.config.text).outputDirectory,'public');
+    if(kind==='render'){
+      const [site]=JSON.parse(plan.config.text).services;
+      assert.equal(site.runtime,'static');
+      assert.equal(site.autoDeployTrigger,'off');
+      assert.equal(site.staticPublishPath,'./public');
+    }
+    fingerprints.add(plan.fingerprint);
+    const approve={...input,approval:plan.approval};
+    assert.equal((await f.post({...approve,kind:'zip'})).status,409);
+    const response=await f.post(approve);
+    assert.equal(response.status,200);
+    const files=unzipSync(new Uint8Array(await response.arrayBuffer()));
+    const names=Object.keys(files).sort();
+    assert.deepEqual(names,plan.files.map(item=>item.name));
+    assert.equal(sha(names.map(path=>JSON.stringify([path,sha(files[path])])+'\n').join('')),plan.fingerprint);
+    assert.equal(Buffer.from(files[name]).toString(),plan.config.text);
+    assert.equal(Buffer.from(files[prefix+'site.json']).toString(),plan.content);
+    assert.equal(Buffer.from(files[prefix+`media/${file}.png`]).toString(),'media');
+    assert.ok(files[prefix+'LICENSE.txt'] && files[prefix+'index.html']);
+    assert.ok(names.every(path=>path===name || path.startsWith(prefix)));
+    assert.equal((await f.post(approve)).status,409);
+  }
+  assert.equal(fingerprints.size,3);
+  assert.equal((await f.collections.vaults.findOne({})).live,null);
+  assert.deepEqual(await f.history(),[]);
+});
+
 test('external history handles staging failures, lost responses, cleanup, reviewed rollback and withdrawal',database,async t=>{
   let current=null,fail=false,lost=false,removeFail=false;
   const removed=[],published=new Map();

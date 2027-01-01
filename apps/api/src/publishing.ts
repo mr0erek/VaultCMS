@@ -8,7 +8,7 @@ import { isDuplicateKey } from './db.js';
 import type { Collections } from './uploads.js';
 import type { Destination, PublicationSource, Publisher, Target } from './providers.js';
 import type { Site, Vault } from './vaults.js';
-import { downloadSite, packageLimit, PublishingError, textFile, withStaticSite, type StaticSite } from './staticSite.js';
+import { downloads, downloadSite, packageLimit, PublishingError, textFile, withStaticSite, type StaticSite } from './staticSite.js';
 
 export interface Publication {
   workspaceId:ObjectId;
@@ -29,7 +29,7 @@ export interface Publication {
 }
 const destination=z.enum(['pages','workers']);
 const selection=z.strictObject({
-  kind:z.enum(['zip',...destination.options]),revision:z.number().int().positive(),
+  kind:z.enum([...downloads.options,...destination.options]),revision:z.number().int().positive(),
   restore:z.string().regex(/^[a-f0-9]{24}$/).optional(),withdraw:z.literal(true).optional(),
   approval:z.string().regex(/^[\w-]{43}$/).optional(),
 });
@@ -123,9 +123,10 @@ export function publishing(db:Collections,source:PublicationSource,publishers:Pu
     const {kind,revision,restore,withdraw,approval}=input.data;
     const vault:WithId<Vault>=res.locals.vault;
     const key={_id:vault._id,workspaceId:vault.workspaceId,revision};
-    if(vault.revision!==revision || (withdraw && restore) || (kind==='zip' && (restore||withdraw))) throw expired();
+    const format=downloads.safeParse(kind).data;
+    if(vault.revision!==revision || (withdraw && restore) || (format && (restore||withdraw))) throw expired();
     const provider=available(vault).find(p=>p.kind===kind);
-    if(kind!=='zip' && !provider) throw new PublishingError('Destination unavailable.',404);
+    if(!format && !provider) throw new PublishingError('Destination unavailable.',404);
     const target=await provider?.inspect();
     if(provider && target) {
       if(reserved.some(origin=>new URL(origin).hostname===new URL(target.origin).hostname)) throw changed();
@@ -162,9 +163,11 @@ export function publishing(db:Collections,source:PublicationSource,publishers:Pu
       if(!approval) {
         const saved=await db.vaults.updateOne(key,{$set:{packageReview:{digest:proof,expires:new Date(Date.now()+age)}}});
         if(!saved.matchedCount) throw expired();
-        const content=bundle.files.find(f=>f.name==='site.json')?.data;
+        const content=bundle.files.find(f=>f.name==='site.json'||f.name==='public/site.json')?.data;
+        const config=bundle.files.find(f=>['vercel.json','render.yaml','_headers'].includes(f.name));
         res.json({approval:token,fingerprint:bundle.fingerprint,bytes:bundle.bytes,origin:target?.origin,
           files:bundle.files.map(({name,size,checksum})=>({name,size,checksum})),
+          ...(config && Buffer.isBuffer(config.data) && {config:{name:config.name,text:config.data.toString()}}),
           content:Buffer.isBuffer(content)?content.toString():undefined});
         return;
       }
@@ -181,7 +184,7 @@ export function publishing(db:Collections,source:PublicationSource,publishers:Pu
     if(!site) return run(withdrawal);
     if(building) throw new PublishingError('Another site package is being built. Try again shortly.',429);
     building=true;
-    try { await withStaticSite(vault,site,source.media,provider?.maxFileBytes??packageLimit,run,target?.origin); }
+    try { await withStaticSite(vault,site,source.media,provider?.maxFileBytes??packageLimit,run,target?.origin,format); }
     finally { building=false; }
   });
   const handleError:ErrorRequestHandler=(err,_req,res,_next)=>{
