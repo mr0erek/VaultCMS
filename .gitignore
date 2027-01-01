@@ -27,6 +27,7 @@ session-*.txt
 !.env.example
 *.pem
 *.key
+*.age
 *.p12
 *.pfx
 storage-connections.json
