@@ -73,6 +73,21 @@ async function readerFiles(site:Site,origin?:string) {
   return files;
 }
 
+function finishBundle(files:StaticFile[]):StaticSite {
+  // Match the desktop review fingerprint: sorted paths and content hashes.
+  files.sort((a,b)=>a.name<b.name?-1:a.name>b.name?1:0);
+  const digest=createHash('sha256');
+  for(const file of files) digest.update(JSON.stringify([file.name,file.checksum])+'\n');
+  return {files,bytes:files.reduce((n,file)=>n+file.size,0),fingerprint:digest.digest('hex')};
+}
+
+export async function textSite(site:Site):Promise<StaticSite> {
+  if(site.media.length) throw new PublishingError('Text sites cannot include attachments.');
+  const bundle=finishBundle(await readerFiles(site));
+  if(bundle.bytes>packageLimit) throw new PublishingError('Static site size limit exceeded.',413);
+  return bundle;
+}
+
 // Stage only the public projection shared with the Studio preview. Key and
 // filename generation never use a user-supplied path or an arbitrary URL.
 export async function withStaticSite<T>(vault:WithId<Vault>, site:Site, storage:Storage, fileLimit:number,
@@ -105,11 +120,7 @@ export async function withStaticSite<T>(vault:WithId<Vault>, site:Site, storage:
       if(size!==file.size) throw new PublishingError('Could not read a complete attachment.');
       files.push({name:`media/${file.id}.${ext}`,size,checksum:hash.digest('hex'),data:path});
     }
-    // Match the desktop review fingerprint: sorted paths and content hashes.
-    files.sort((a,b)=>a.name<b.name?-1:a.name>b.name?1:0);
-    const digest=createHash('sha256');
-    for(const file of files) digest.update(JSON.stringify([file.name,file.checksum])+'\n');
-    return await run({files,bytes,fingerprint:digest.digest('hex')});
+    return await run(finishBundle(files));
   } finally {
     await rm(folder,{recursive:true,force:true,maxRetries:3});
   }

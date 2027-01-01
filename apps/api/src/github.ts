@@ -21,25 +21,7 @@ export async function githubContent(config:Config,send:typeof fetch=fetch):Promi
     throw Error('Cannot load the GitHub App key.');
   });
   if(key.asymmetricKeyType!=='rsa') throw Error('Use an RSA GitHub App key.');
-  const root='/repos/'+config.repository;
-  async function call(token:string,path:string,body?:object,method=body?'POST':'GET') {
-    const response=await send('https://api.github.com'+path,{
-      method,redirect:'error',signal:AbortSignal.timeout(20000),
-      headers:{Authorization:`Bearer ${token}`,Accept:'application/vnd.github+json','Content-Type':'application/json',
-        'X-GitHub-Api-Version':'2022-11-28','User-Agent':'VaultCMS'},
-      ...(body && {body:JSON.stringify(body)}),
-    });
-    if(!response.ok) throw unavailable();
-    if(method==='DELETE') return;
-    const chunks:Buffer[]=[];
-    let bytes=0;
-    for await(const chunk of response.body!) {
-      bytes+=chunk.byteLength;
-      if(bytes>8*1024**2) throw unavailable();
-      chunks.push(Buffer.from(chunk));
-    }
-    return JSON.parse(Buffer.concat(chunks).toString());
-  }
+  const {root,call,head,read}=githubReader(config,true,send);
   async function session<T>(contents:'read'|'write',task:(token:string)=>Promise<T>) {
     const now=Math.floor(Date.now()/1000);
     const payload=encode({alg:'RS256',typ:'JWT'})+'.'+encode({iat:now-60,exp:now+480,iss:config.app});
@@ -59,46 +41,9 @@ export async function githubContent(config:Config,send:typeof fetch=fetch):Promi
       await call(token,'/installation/token',undefined,'DELETE').catch(()=>{});
     }
   }
-  async function head(token:string) {
-    const info=z.object({ref:z.literal('refs/heads/'+contentBranch),node_id:z.string().min(1),
-      object:z.object({type:z.literal('commit'),sha:oid})}).parse(await call(token,root+'/git/ref/heads/'+contentBranch));
-    return {head:info.object.sha,ref:info.node_id};
-  }
   return {
     vaultId:config.vaultId,name:config.repository,identity:`${config.repositoryId}:${config.repository}`,
-    read:()=>session('read',async token=>{
-      const base=await head(token);
-      const commit=z.object({sha:z.literal(base.head),tree:z.object({sha:oid})})
-        .parse(await call(token,root+'/git/commits/'+base.head));
-      const top=tree.parse(await call(token,root+'/git/trees/'+commit.tree.sha));
-      const folder=top.tree.find(f=>f.path.toLowerCase()==='content');
-      if(!folder) return {...base,files:[]};
-      if(folder.type!=='tree' || folder.mode!=='040000' || folder.path!=='content') throw unavailable();
-      const entries=tree.parse(await call(token,root+'/git/trees/'+folder.sha+'?recursive=1')).tree;
-      const files=entries.filter(f=>f.type!=='tree');
-      checkPaths(files.map(f=>f.path));
-      if(files.some(f=>f.type!=='blob' || f.mode!=='100644' || f.size===undefined) ||
-        files.reduce((n,f)=>n+f.size!,0)>contentLimit) throw unavailable();
-      const result=[];
-      // Only validated object IDs enter the query. Read a single immutable tree
-      // in batches, without downloading repository archives, history or media.
-      for(let i=0;i<files.length;i+=30) {
-        const batch=files.slice(i,i+30);
-        const fields=batch.map((f,j)=>`f${j}:object(oid:"${f.sha}"){... on Blob{oid text isBinary isTruncated}}`).join('\n');
-        const [owner,name]=config.repository.split('/');
-        const reply=await call(token,'/graphql',{query:`query Files($owner:String!,$name:String!){
-          repository(owner:$owner,name:$name){databaseId isPrivate ${fields}}}`,variables:{owner,name}});
-        const repo=reply?.data?.repository;
-        if(reply?.errors || repo?.databaseId!==config.repositoryId || repo.isPrivate!==true) throw unavailable();
-        for(const [j,file] of batch.entries()) {
-          const blob=z.object({oid:z.literal(file.sha),text:z.string(),isBinary:z.literal(false),isTruncated:z.literal(false)})
-            .parse(repo['f'+j]);
-          if(Buffer.byteLength(blob.text)!==file.size) throw unavailable();
-          result.push({path:file.path,text:blob.text});
-        }
-      }
-      return {...base,files:documents(result)};
-    }),
+    read:()=>session('read',read),
     commit:(base,files,validate)=>session('write',async token=>{
       const current=await head(token);
       if(current.head!==base.head || current.ref!==base.ref) throw conflict();
@@ -113,4 +58,68 @@ export async function githubContent(config:Config,send:typeof fetch=fetch):Promi
       return saved.data;
     }),
   };
+}
+
+// Actions passes its own read-only job token. It never needs the App's key.
+export function githubReader(config:Pick<Config,'repository'|'repositoryId'>,isPrivate:boolean,send:typeof fetch=fetch) {
+  const root='/repos/'+config.repository;
+  async function call(token:string,path:string,body?:object,method=body?'POST':'GET') {
+    const response=await send('https://api.github.com'+path,{
+      method,redirect:'error',signal:AbortSignal.timeout(20000),
+      headers:{Authorization:`Bearer ${token}`,Accept:'application/vnd.github+json','Content-Type':'application/json',
+        'X-GitHub-Api-Version':'2022-11-28','User-Agent':'VaultCMS'},
+      ...(body && {body:JSON.stringify(body)}),
+    });
+    if(!response.ok) throw unavailable();
+    if(method==='DELETE') return;
+    const chunks:Buffer[]=[];
+    let bytes=0;
+    for await(const chunk of response.body!) {
+      bytes+=chunk.byteLength;
+      if(bytes>8*1024**2) throw unavailable();
+      chunks.push(Buffer.from(chunk));
+    }
+    return JSON.parse(Buffer.concat(chunks).toString());
+  }
+  async function head(token:string) {
+    const info=z.object({ref:z.literal('refs/heads/'+contentBranch),node_id:z.string().min(1),
+      object:z.object({type:z.literal('commit'),sha:oid})}).parse(await call(token,root+'/git/ref/heads/'+contentBranch));
+    return {head:info.object.sha,ref:info.node_id};
+  }
+  async function read(token:string) {
+    const base=await head(token);
+    const commit=z.object({sha:z.literal(base.head),tree:z.object({sha:oid})})
+      .parse(await call(token,root+'/git/commits/'+base.head));
+    const top=tree.parse(await call(token,root+'/git/trees/'+commit.tree.sha));
+    const folders=top.tree.filter(f=>f.path.toLowerCase()==='content');
+    if(folders.length>1) throw unavailable();
+    const [folder]=folders;
+    if(!folder) return {...base,files:[]};
+    if(folder.type!=='tree' || folder.mode!=='040000' || folder.path!=='content') throw unavailable();
+    const entries=tree.parse(await call(token,root+'/git/trees/'+folder.sha+'?recursive=1')).tree;
+    const files=entries.filter(f=>f.type!=='tree');
+    checkPaths(files.map(f=>f.path));
+    if(files.some(f=>f.type!=='blob' || f.mode!=='100644' || f.size===undefined) ||
+      files.reduce((n,f)=>n+f.size!,0)>contentLimit) throw unavailable();
+    const result=[];
+    // Only validated object IDs enter the query. Read a single immutable tree
+    // in batches, without downloading repository archives, history or media.
+    for(let i=0;i<files.length;i+=30) {
+      const batch=files.slice(i,i+30);
+      const fields=batch.map((f,j)=>`f${j}:object(oid:"${f.sha}"){... on Blob{oid text isBinary isTruncated}}`).join('\n');
+      const [owner,name]=config.repository.split('/');
+      const reply=await call(token,'/graphql',{query:`query Files($owner:String!,$name:String!){
+        repository(owner:$owner,name:$name){databaseId isPrivate ${fields}}}`,variables:{owner,name}});
+      const repo=reply?.data?.repository;
+      if(reply?.errors || repo?.databaseId!==config.repositoryId || repo.isPrivate!==isPrivate) throw unavailable();
+      for(const [j,file] of batch.entries()) {
+        const blob=z.object({oid:z.literal(file.sha),text:z.string(),isBinary:z.literal(false),isTruncated:z.literal(false)})
+          .parse(repo['f'+j]);
+        if(Buffer.byteLength(blob.text)!==file.size) throw unavailable();
+        result.push({path:file.path,text:blob.text});
+      }
+    }
+    return {...base,files:documents(result)};
+  }
+  return {root,call,head,read};
 }

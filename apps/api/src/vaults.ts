@@ -29,10 +29,11 @@ const create = z.strictObject({ name: title, notes: z.array(file).max(300), reso
 export const siteSlug = z.string().min(3).max(48).regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/);
 const rulePath = z.string().min(1).max(240).normalize().refine(value=>value==='/' ||
   (!/[\\\x00-\x1f]/.test(value) && value.split('/').every(part=>part && !/^[._]/.test(part) && part!=='__MACOSX')));
+export const siteTheme=z.enum(['midnight', 'paper', 'forest', 'system', 'dusk', 'daylight', 'noir-dark', 'noir-light', 'synthwave', 'contrast']);
 const settings = z.strictObject({
   authorReader:authorReader.optional(),
   slug: siteSlug.optional(),
-  title, theme: z.enum(['midnight', 'paper', 'forest', 'system', 'dusk', 'daylight', 'noir-dark', 'noir-light', 'synthwave', 'contrast']),
+  title, theme: siteTheme,
   included: z.array(z.uuid()).max(300), design: design.optional(),
   unlisted: z.array(z.uuid()).max(300).optional(),
   unlistedResources: z.array(z.string().max(240)).max(50).optional(),
@@ -226,7 +227,7 @@ function publicNote(note: Note, metadata: boolean, approved: Set<string>) {
     ...(metadata && data && { properties: publicProperties(data, approved) }) };
 }
 
-export function snapshot(vault: Vault): Site {
+export function snapshot(vault: Pick<Vault,'notes'|'settings'|'resources'|'media'|'publicSlug'|'listedSince'|'order'>): Site {
   const { title, theme, included } = vault.settings;
   const selected = new Set(included);
   const notes = vault.notes.filter((note) => selected.has(note.id));

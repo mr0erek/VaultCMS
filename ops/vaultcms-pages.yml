@@ -1,0 +1,80 @@
+name: VaultCMS browser publishing
+run-name: ${{ inputs.publish && format('VaultCMS publish {0}', inputs.review) || 'VaultCMS review' }}
+on:
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish the reviewed website publicly on GitHub Pages
+        type: boolean
+        default: false
+      review:
+        description: Successful review run ID (leave blank for review)
+        type: string
+      fingerprint:
+        description: Full reviewed package SHA-256 (leave blank for review)
+        type: string
+
+permissions: {}
+concurrency:
+  group: vaultcms-pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: github.run_attempt == 1 && github.actor_id == github.repository_owner_id && github.ref_name == github.event.repository.default_branch
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - name: Require a pinned public VaultCMS revision
+        env:
+          REVISION: ${{ vars.VAULTCMS_REVISION }}
+        run: '[[ "$REVISION" =~ ^[a-f0-9]{40}$ ]]'
+        shell: bash
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ vars.VAULTCMS_SOURCE || 'mr0erek/VaultCMS' }}
+          ref: ${{ vars.VAULTCMS_REVISION }}
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.0.1
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - run: npm ci --ignore-scripts --prefix apps
+      - run: npm run build --prefix apps
+      - name: Build only selected documents and check approval
+        id: site
+        env:
+          GH_TOKEN: ${{ github.token }}
+          READER_SHA: ${{ vars.VAULTCMS_REVISION }}
+          PUBLISH: ${{ inputs.publish }}
+          REVIEW_RUN: ${{ inputs.review }}
+          APPROVED_SHA256: ${{ inputs.fingerprint }}
+        run: node apps/api/dist/githubSite.js
+      - if: ${{ !inputs.publish }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: ${{ steps.site.outputs.artifact }}
+          path: ${{ runner.temp }}/vaultcms-site/
+          if-no-files-found: error
+          retention-days: 1
+      - if: inputs.publish
+        uses: actions/upload-pages-artifact@7b1f4a764d45c48632c6b24a0339c27f5614fb0b # v4
+        with:
+          path: ${{ runner.temp }}/vaultcms-site/
+  deploy:
+    if: inputs.publish && github.run_attempt == 1 && needs.build.result == 'success'
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@d6db90164ac5ed86f2b6aed7e0febac5b3c0c03e # v4.0.5
