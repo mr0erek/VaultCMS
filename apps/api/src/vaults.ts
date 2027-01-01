@@ -103,6 +103,7 @@ export interface Vault extends CanvasFields {
   trash?: SavedNote[];
   history?: SavedNote[];
   previewed: boolean;
+  packageReview?: { digest:string; expires:Date };
   draftPreviewRevision?: number;
   publicSlug?: string;
   listedSince?: Record<string, Date>;

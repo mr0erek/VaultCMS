@@ -10,7 +10,9 @@ import { activeOwner, matchesSlug } from './owner.js';
 import { randomBytes } from 'node:crypto';
 import { isDuplicateKey, type openCollections, type Release } from './db.js';
 import { appearance, releaseInput, workspaceInput } from './validation.js';
-import { publicSite, siteSlug, vaultRouter } from './vaults.js';
+import { publicSite, siteSlug, vaultRouter, snapshot } from './vaults.js';
+import { publishing } from './publishing.js';
+import type { Publisher } from './providers.js';
 import { mediaUsage, publishedMedia } from './media.js';
 import { publicFeed } from './publicFeed.js';
 import { inboxRouter } from './inbox.js';
@@ -27,6 +29,7 @@ const writeMethods = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
 const historyLimit = 50;
 
 interface AppOptions extends UploadOptions {
+  publishers?:Publisher[];
   storage?: Storage;
   collections: Awaited<ReturnType<typeof openCollections>>;
   sessionStore: Store;
@@ -51,7 +54,7 @@ function serializeRelease(release: WithId<Release>) {
 
 export function createApp({
   collections, sessionStore, sessionSecret, origin, production, proxyHops, storage = {}, mfaKey,
-  publicOrigin, feedLoader, driver, fileLimit, vaultLimit, countLimit, accountMediaBytes, scan,
+  publicOrigin, feedLoader, driver, fileLimit, vaultLimit, countLimit, accountMediaBytes, scan, publishers=[],
 }: AppOptions) {
   const uploads={driver,fileLimit,vaultLimit,countLimit,accountMediaBytes,scan};
   const { users, workspaces, releases, vaults } = collections;
@@ -309,6 +312,9 @@ ${urls.map(url=>`  <url><loc>${escape(url)}</loc></url>`).join('\n')}
     next();
   });
 
+  workspaceRoutes.use('/:workspaceId/vaults/:vaultId/publishing',smallBody,
+    publishing(collections,{snapshot,media:storage},publishers,[origin,publicOrigin],
+      sharedLimit(collections,sessionSecret,'publishing',60,'account')));
   workspaceRoutes.use('/:workspaceId/vaults', vaultRouter(collections, storage, uploads));
   workspaceRoutes.use('/:workspaceId/rss', inboxRouter(collections,sharedLimit(collections,sessionSecret,'rss',60,'account'),feedLoader));
   const releaseRoutes = Router();

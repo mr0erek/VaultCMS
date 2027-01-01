@@ -3,6 +3,7 @@ import type { ReleaseManifest } from '../../release-manifest.mjs';
 import type { Site, Vault } from './vaults.js';
 import type { StoredMedia } from './media.js';
 import type { Inbox } from './inbox.js';
+import type { Publication } from './publishing.js';
 
 export interface User {
   owner?: true;
@@ -38,6 +39,7 @@ export async function openCollections(db: Db) {
   const workspaces = db.collection<Workspace>('workspaces');
   const releases = db.collection<Release>('releases');
   const vaults = db.collection<Vault>('vaults');
+  const publications=db.collection<Publication>('staticPublications');
   const rssInboxes = db.collection<Inbox>('rssInboxes');
   // Keep the private Studio library outside the vault's bounded content and
   // release document. Its _id is the vault id, with one version per library.
@@ -67,11 +69,13 @@ export async function openCollections(db: Db) {
     vaults.createIndex({ publicSlug: 1 }, { unique: true, sparse: true }),
     deployments.createIndex({ vaultId: 1, revision: -1 }, { unique: true }),
     deployments.createIndex({ archivedAt: 1 }, { expireAfterSeconds: 30 * 86400 }),
+    publications.createIndex({vaultId:1,kind:1,createdAt:-1}),
+    publications.createIndex({kind:1,projectId:1},{unique:true,partialFilterExpression:{active:true}}),
     releases.createIndex({ workspaceId: 1, fingerprint: 1 }, { unique: true }),
     releases.createIndex({ workspaceId: 1, createdAt: -1, _id: -1 }),
   ]);
 
-  return { users, workspaces, releases, vaults, rssInboxes, studioPresets, deployments, limits, events, uploads, removals };
+  return { users, workspaces, releases, vaults, rssInboxes, studioPresets, deployments, publications, limits, events, uploads, removals };
 }
 
 export function isDuplicateKey(error: unknown) {

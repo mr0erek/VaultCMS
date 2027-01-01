@@ -1,6 +1,6 @@
 import type { StaticFile } from './staticSite.js';
 import type { Vault, Site } from './vaults.js';
-import type { ObjectStore } from './storage.js';
+import type { Storage } from './storage.js';
 
 // Capabilities are independent of billing and authentication. A managed Node
 // installation uses the same content and media contracts as a private server.
@@ -11,7 +11,7 @@ export const profiles = {
 } as const;
 export interface PublicationSource {
   snapshot(vault:Vault):Site;
-  media(backend:string):ObjectStore | undefined;
+  media:Storage;
 }
 export type Destination = 'pages'|'workers';
 export interface Target {

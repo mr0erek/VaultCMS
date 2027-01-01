@@ -17,8 +17,9 @@ test('session required for every private method, gated assets, no signup or publ
   const id=randomUUID();
   const routes={
     GET:['/auth/me','/auth/security','/workspaces',w+'/releases',w+'/rss',w+'/vaults',v,
-      ...['feed-choices','deployments','preview/1','history/'+id,'presets','canvas','canvas/history','media/'+id].map(p=>v+'/'+p)],
-    POST:['/auth/logout-all','/workspaces',w+'/releases',w+'/vaults',v+'/presets',v+'/canvas/obsidian',v+'/media'],
+      ...['feed-choices','deployments','publishing','preview/1','history/'+id,'presets','canvas','canvas/history','media/'+id].map(p=>v+'/'+p)],
+    POST:['/auth/logout-all','/workspaces',w+'/releases',w+'/vaults',v+'/presets',v+'/canvas/obsidian',v+'/media',
+      v+'/publishing',v+'/publishing/refresh'],
     PATCH:['/auth/appearance',w+'/rss',v,v+'/favorite'],
     PUT:[v+'/library',v+'/canvas'],DELETE:['/auth/security/devices/'+id,v+'/media/'+id],
   };
