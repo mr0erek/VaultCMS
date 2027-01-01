@@ -26,6 +26,7 @@ export interface Publisher {
   maxFileBytes:number;
   initial:string|null;
   inspect():Promise<Target>;
+  checkEmpty?():Promise<void>;
   // Stage bytes without changing traffic. The returned function is the only
   // operation allowed to make the staged site public.
   upload(files:StaticFile[]):Promise<(branch:string,operation:string)=>Promise<string>>;

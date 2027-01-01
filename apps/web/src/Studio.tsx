@@ -366,7 +366,7 @@ export default function Studio({vault,settings,workspaceId,endpoint,busy,savingS
           ?`Select at most ${vault.storage.countLimit} media files.`:!settings.title.trim()?'Enter a site title in Content.':'Check your custom path in Address.'}</small>}
         {unsavedSettings && <button className="plain" disabled={busy} onClick={()=>edit(vault.settings)}>Discard settings changes</button>}
         <button disabled={busy || !count || !valid} onClick={()=>{review();view(true);}}><Eye/>Preview website</button>
-        <small><Lock/>Private until you publish</small>
+        <small><Lock/>Draft changes stay private</small>
       </div>
     </aside>
     <section className="studio-workbench">
@@ -374,7 +374,7 @@ export default function Studio({vault,settings,workspaceId,endpoint,busy,savingS
       <button className="secondary preview-return" onClick={()=>view(false)}>Back to settings</button>
       {preview ? <>
         {!stale && preview.reviewed && !rollback && settings.slug && !vault.publicSlug &&
-          <small className="studio-claim">Publishing permanently reserves {siteLink(vault.id,settings.slug)}.</small>}
+          <small className="studio-claim">Publishing on this server permanently reserves {siteLink(vault.id,settings.slug)}.</small>}
         <SitePreview {...{workspaceId,vault,busy,publish,rollback,stale}} revision={preview.revision} reviewed={preview.reviewed}
           elsewhere={()=>openPublishing(true)} preview={preview.site}/>
       </> : <div className="studio-start">

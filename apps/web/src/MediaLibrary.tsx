@@ -63,7 +63,7 @@ export function MediaLibrary({ endpoint, vault, dropped, busy, working, changed,
   }, [dropped]);
 
   async function remove(file: Media) {
-    if (!confirm(`Delete ${file.name} permanently? Existing Markdown references will stop working.`)) return;
+    if (!confirm(`Delete ${file.name} permanently? Markdown references and rollbacks may stop working. External sites keep their copies until updated or withdrawn.`)) return;
     working(true);
     setStatus('');
     setError('');

@@ -44,7 +44,7 @@ export function cloudflarePages(settings:NonNullable<Settings['pages']>, send:ty
   const project=`/accounts/${settings.account}/pages/projects/${settings.project}`;
   const call=client(settings.token,send);
   async function recent() {
-    return z.array(z.object({id:remoteId,deployment_trigger:z.object({
+    return z.array(z.object({id:remoteId,latest_stage:z.object({status:z.string()}).optional(),deployment_trigger:z.object({
       metadata:z.object({commit_message:z.string().nullish()}).nullish(),
     }).nullish()})).parse(await call(project+'/deployments?env=production'));
   }
@@ -55,8 +55,6 @@ export function cloudflarePages(settings:NonNullable<Settings['pages']>, send:ty
     const info=projectInfo.parse(await call(project));
     if(info.name!==settings.project || info.source)
       throw new PublishingError('Select a dedicated Direct Upload project without a Git integration.');
-    if(!info.canonical_deployment && (await recent()).length)
-      throw new PublishingError('Cloudflare has no confirmed production deployment. Check the project.');
     return {projectId:info.id,origin:`https://${info.subdomain}`,branch:info.production_branch,
       current:info.canonical_deployment?.id ?? null};
   }
@@ -113,7 +111,11 @@ export function cloudflarePages(settings:NonNullable<Settings['pages']>, send:ty
       headers:{Authorization:`Bearer ${settings.token}`}});
     if(res.status!==404) throw unavailable();
   }
-  return {kind:'pages',initial:null,vaultId:settings.vaultId, maxFileBytes:25*1024*1024, inspect, upload, status, remove,locate};
+  async function checkEmpty() {
+    if((await recent()).some(d=>!['failure','canceled','cancelled'].includes(d.latest_stage?.status??'')))
+      throw new PublishingError('Choose an empty Direct Upload project without other deployments.');
+  }
+  return {kind:'pages',initial:null,vaultId:settings.vaultId,maxFileBytes:25*1024*1024,inspect,checkEmpty,upload,status,remove,locate};
 }
 
 export function cloudflareWorkers(settings:NonNullable<Settings['workers']>,send:typeof fetch=fetch):Publisher {

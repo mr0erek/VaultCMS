@@ -238,7 +238,7 @@ function Editor({ initial, endpoint, dirty, workspaceId, target, theme }: Props 
           break;
         case 'publish': setNotice('Website published. Open View site to see your live notes.'); break;
         case 'reviewDeployment': setNotice(`Reviewing archived deployment #${change.deployment}. Check all files before making it public again.`); break;
-        case 'unpublish': setNotice('Site unpublished. Your vault is still private.'); break;
+        case 'unpublish': setNotice('Site unpublished on this server. External sites and downloaded copies are unchanged.'); break;
       }
       setVault(next);
       setDialog(undefined);
@@ -438,7 +438,7 @@ function Editor({ initial, endpoint, dirty, workspaceId, target, theme }: Props 
       publish={()=>{
         if (!rollback || confirm(`Make the reviewed deployment #${rollback} public again?`)) void change({action:'publish',deployment:rollback});
       }}
-      unpublish={()=>{if(confirm('Take this website offline?')) void change({action:'unpublish'});}}
+      unpublish={()=>{if(confirm('Take this server site offline? External sites and downloaded copies will remain available.')) void change({action:'unpublish'});}}
     /> : <main className={`editor-layout${focus ? ' focused' : ''}${showLeft ? '' : ' no-left'}${showRight ? '' : ' no-right'}`}
       style={{ '--left': `${left}px`, '--right': `${right}px` } as React.CSSProperties}>
       {showLeft && <>

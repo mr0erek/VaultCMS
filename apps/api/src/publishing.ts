@@ -91,10 +91,16 @@ export function publishing(db:Collections,source:PublicationSource,publishers:Pu
     const destinations=available(vault).map(p=>p.kind);
     const history=[];
     for(const kind of destination.options) {
-      const rows=await db.publications.find({...scope(vault),kind},{projection:{kind:1,status:1,origin:1,revision:1,
-        fingerprint:1,createdAt:1,active:1,withdraw:1,restorable:{$eq:[{$type:'$site'},'object']}}})
-        .sort({active:-1,createdAt:-1}).limit(15).toArray();
+      // Repeated failed submissions must never push the live site (or its
+      // withdrawal control) out of the visible history.
+      const projection={kind:1,status:1,origin:1,revision:1,fingerprint:1,createdAt:1,active:1,withdraw:1,
+        restorable:{$eq:[{$type:'$site'},'object']}};
+      const rows=await db.publications.find({...scope(vault),kind,status:{$nin:['failed','replaced']}},{projection})
+        .sort({active:-1,createdAt:-1}).toArray();
+      const older=await db.publications.find({...scope(vault),kind,status:{$in:['failed','replaced']}},{projection})
+        .sort({createdAt:-1}).limit(15).toArray();
       history.push(...rows);
+      history.push(...older);
     }
     res.json({destinations,history});
   });
@@ -118,18 +124,21 @@ export function publishing(db:Collections,source:PublicationSource,publishers:Pu
     if(kind!=='zip' && !provider) throw new PublishingError('Destination unavailable.',404);
     const target=await provider?.inspect();
     if(provider && target) {
-      if(reserved.includes(target.origin)) throw changed();
+      if(reserved.some(origin=>new URL(origin).hostname===new URL(target.origin).hostname)) throw changed();
       const filter={...scope(vault),kind:provider.kind};
       if(await db.publications.findOne({...filter,active:true})) throw pending();
       const prior=await db.publications.findOne({...filter,status:{$in:['live','withdrawn']}});
       if(prior && (prior.projectId!==target.projectId || prior.origin!==target.origin)) throw changed();
       if((prior?prior.remote:provider.initial)!==target.current) throw changed();
+      if(!target.current) await provider.checkEmpty?.();
       if(withdraw && prior?.status!=='live') throw expired();
     }
-    let site:Site|undefined;
+    let site:Site|undefined,expected:string|undefined;
     if(restore && provider) {
-      site=(await db.publications.findOne({...scope(vault),kind:provider.kind,_id:objectId(restore)!,
-        projectId:target!.projectId,status:'replaced'}))?.site;
+      const archived=await db.publications.findOne({...scope(vault),kind:provider.kind,_id:objectId(restore)!,
+        projectId:target!.projectId,status:'replaced'});
+      site=archived?.site;
+      expected=archived?.fingerprint;
       if(!site) throw new PublishingError('This snapshot is no longer available.');
     } else if(!withdraw) {
       if(!vault.previewed || vault.previewDeployment) throw expired();
@@ -141,6 +150,8 @@ export function publishing(db:Collections,source:PublicationSource,publishers:Pu
           'devices.id':req.session.deviceId},{projection:{_id:1}})) throw expired();
     };
     const run=async(bundle:StaticSite)=>{
+      if(restore && bundle.fingerprint!==expected)
+        throw new PublishingError('The reader or attachments changed. This exact version cannot be restored.');
       const token=approval ?? randomBytes(32).toString('base64url');
       const proof=digest(JSON.stringify([token,req.session.deviceId,key,kind,target,restore,withdraw,bundle.fingerprint]));
       await checkOwner();
@@ -191,6 +202,7 @@ async function deploy(db:Collections,provider:Publisher,target:Target,bundle:Sta
     promote=await provider.upload(bundle.files);
     const current=await provider.inspect();
     if(JSON.stringify(target)!==JSON.stringify(current)) throw changed();
+    if(!current.current) await provider.checkEmpty?.();
     await validate();
     const ready=await db.publications.updateOne({_id,status:'staging',active:true},{$set:{status:'pending'}});
     if(!ready.matchedCount) throw expired();

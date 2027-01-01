@@ -155,6 +155,30 @@ test('external history handles staging failures, lost responses, cleanup, review
   assert.equal((await collections.vaults.findOne({})).live,null);
 });
 
+test('a remote promotion is cancelled when the draft changes during upload',database,async t=>{
+  let onUpload,promotions=0;
+  const provider={kind:'workers',initial:'pinned',maxFileBytes:25*1024**2,
+    inspect:async()=>({projectId:'worker',origin:'https://test.demo.workers.dev',current:'pinned',branch:''}),
+    upload:async()=>{await onUpload();return async()=>{promotions++;return 'new';};}};
+  const {settings,patch,review,post,history,collections}=await studio(t,[provider]);
+  const data={kind:'workers',revision:2};
+  await patch({action:'preview',revision:1,settings});
+  const first=await review(data);
+  await collections.vaults.updateOne({},{$set:{'packageReview.expires':new Date(0)}});
+  assert.equal((await post({...data,approval:first.approval})).status,409);
+  const next=await review(data);
+  onUpload=()=>patch({action:'saveStudio',revision:2,settings:{...settings,title:'Different'}});
+  assert.equal((await post({...data,approval:next.approval})).status,409);
+  assert.equal(promotions,0);
+  assert.equal((await history())[0].status,'failed');
+  const id=randomUUID();
+  await collections.vaults.updateOne({},{$set:{media:[
+    {id,backend:'local',name:'large.pdf',mime:'application/pdf',size:25*1024**2+1},
+  ]}});
+  await patch({action:'preview',revision:3,settings:{...settings,mediaIds:[id]}});
+  assert.equal((await post({...data,revision:4})).status,413);
+});
+
 test('Cloudflare adapters isolate upload credentials, stage before promotion and check production status',async()=>{
   const token=randomUUID(),account='a'.repeat(32),vaultId='b'.repeat(24);
   const files=[textFile('index.html','<p>Test</p>')];
@@ -184,6 +208,7 @@ test('Cloudflare adapters isolate upload credentials, stage before promotion and
     return ok({id:'release',environment:'production',latest_stage:{name:'deploy',status:'success'}});
   });
   assert.equal((await pages.inspect()).origin,'https://demo.pages.dev');
+  await pages.checkEmpty();
   const promote=await pages.upload(files);
   assert.equal(promoted,false);
   assert.equal(await pages.status(await promote('main',randomUUID())),'success');
