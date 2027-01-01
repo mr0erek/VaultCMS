@@ -5,6 +5,7 @@ import { test } from 'node:test';
 import { strToU8, unzipSync, zipSync } from 'fflate';
 import { chromium } from 'playwright';
 import { EventEmitter, once } from 'node:events';
+import { Readable } from 'node:stream';
 import { fixture } from '../api/test/fixture.mjs';
 import { managedEditor } from './managed.mjs';
 import { candidate } from '../api/dist/githubSite.js';
@@ -1159,6 +1160,43 @@ test('Canvas commands, architecture, review, layout, presentation and exports', 
   }
   await page.setViewportSize(mobile);
   assert.ok(await fits(page));
+});
+
+test('Media library selects named storage, reports quota and preserves file locations',async t=>{
+  const bytes=new Map();
+  const storage={
+    'store-fixture':{
+      connection:{name:'store-images',kind:'s3',allowUploads:true,quotaBytes:1024**2},
+      async put(key,path){bytes.set(key,await readFile(path));},
+      async read(key,start,end){return Readable.from([bytes.get(key).subarray(start,end+1)]);},
+      async remove(key){bytes.delete(key);},
+    },
+  };
+  const {page,click,submit,newNote}=await workspace(t,{}, {storage});
+  await click('Create vault');
+  await page.getByLabel('Vault name').fill('Images');
+  await submit('Create vault');
+  await newNote('Test','Hello');
+  await click('Media library');
+  const pick=page.getByRole('combobox',{name:/Upload destination/});
+  await pick.selectOption('store-images');
+  const upload=name=>page.getByLabel('Upload media').setInputFiles({name,mimeType:'image/png',buffer:png});
+  await upload('Sketch.png');
+  await page.getByText('Stored on store-images').waitFor();
+  assert.equal(bytes.size,1);
+  await page.getByText('Storage across all workspaces').click();
+  await page.getByText(`${png.length} B of 1 MiB`,{exact:true}).waitFor();
+  await pick.selectOption('local');
+  await upload('Other.png');
+  await page.getByText('Stored on local').waitFor();
+  await button(page.getByRole('dialog'),'Sketch.png').click();
+  await page.getByText('Stored on store-images').waitFor();
+  await page.setViewportSize(mobile);
+  assert.ok(await page.locator('dialog').evaluate(d=>d.scrollWidth<=d.clientWidth));
+  page.once('dialog',d=>d.accept());
+  await click('Delete file');
+  await page.getByText('File deleted.').waitFor();
+  assert.equal(bytes.size,0);
 });
 
 test('private media, explicit publication, anonymous reading and revocation', async (t) => {

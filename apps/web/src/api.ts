@@ -16,6 +16,7 @@ export interface Note extends NoteFile { id: string }
 export interface Media { id: string; name: string; path?:string; mime: string; size: number }
 export interface StorageInfo {
   backend: 'r2' | 's3' | 'local' | 'disabled';
+  named?:boolean;
   accountMediaBytes: number;
   fileLimit: number;
   vaultLimit: number;
@@ -163,9 +164,10 @@ export async function request<T>(route: string, options: RequestInit = {}): Prom
   return data as T;
 }
 
-export function uploadFile(endpoint: string, revision: number, file: File, path?:string) {
+export function uploadFile(endpoint: string, revision: number, file: File, path?:string,connection?:string) {
   const params = new URLSearchParams({ name: file.name, revision: String(revision) });
   if(path)params.set('path',path);
+  if(connection)params.set('connection',connection);
   return request<{ file: Media; revision: number }>(`${endpoint}/media?${params}`, {
     method: 'POST', body: file, headers: { 'Content-Type': 'application/octet-stream' },
   });

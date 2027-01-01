@@ -4,6 +4,13 @@ import { errorMessage, formatBytes, mediaUrl, request, uploadFile, type Media, t
 import { MediaPreview } from './MediaPreview';
 import { batchLimit, mediaExtensions } from './files';
 
+const kinds={local:'Local storage',s3:'S3',r2:'Cloudflare R2',disabled:'Storage disabled'};
+interface Usage {
+  used:number;
+  locations:Record<string,string>;
+  connections:{name:string;kind:'local'|'s3'|'r2';selected:boolean;writable:boolean;used:number;quotaBytes?:number}[];
+}
+
 interface Props {
   initialId?:string;
   endpoint: string;
@@ -26,6 +33,19 @@ export function MediaLibrary({ endpoint, vault, dropped, busy, working, changed,
   const visible = media.filter((file) => file.name.toLowerCase().includes(query.toLowerCase().trim()));
   const active = visible.find((file) => file.id === selected) ?? visible[0];
   const disabled = storage.backend === 'disabled';
+  const [usage,showUsage]=useState<Usage>();
+  const [connection,choose]=useState('');
+  const [unavailable,failed]=useState(false);
+  const targets=usage?.connections.filter(item=>item.writable)??[];
+  const target=targets.find(item=>connection?item.name===connection:item.selected);
+  useEffect(()=>{
+    if(!storage.named || busy) return;
+    const controller=new AbortController();
+    request<Usage>(endpoint+'/media',{signal:controller.signal}).then(data=>{
+      if(!controller.signal.aborted){showUsage(data);failed(false);}
+    }).catch(()=>{if(!controller.signal.aborted) failed(true);});
+    return ()=>controller.abort();
+  },[endpoint,storage.named,busy,vault.revision]);
 
   async function upload(files: File[]) {
     if (!files.length || busy || disabled) return;
@@ -39,7 +59,7 @@ export function MediaLibrary({ endpoint, vault, dropped, busy, working, changed,
     try {
       for (const file of files) {
         setStatus(`Uploading ${count + 1} of ${files.length} · ${file.name}`);
-        const result = await uploadFile(endpoint, revision, file);
+        const result = await uploadFile(endpoint, revision, file,undefined,connection||target?.name);
         revision = result.revision;
         items = [...items, result.file];
         changed(revision, items);
@@ -89,11 +109,28 @@ export function MediaLibrary({ endpoint, vault, dropped, busy, working, changed,
     void upload([...event.dataTransfer.files]);
   }}>
     <div className="row">
-      <small>{storage.backend === 'r2' ? 'Cloudflare R2' : storage.backend==='s3'?'S3':disabled ? 'Storage disabled' : 'Local storage'} · {media.length} / {storage.countLimit} files</small>
-      <small>Total quota: {formatBytes(storage.accountMediaBytes)}</small>
+      <small>{storage.named?'Vault':kinds[storage.backend]} · {media.length} / {storage.countLimit} files</small>
+      <small>Total quota: {usage && `${formatBytes(usage.used)} of `}{formatBytes(storage.accountMediaBytes)}</small>
       <small>{formatBytes(used)} of {formatBytes(storage.vaultLimit)}</small>
     </div>
     <progress aria-label="Media storage used" value={used} max={storage.vaultLimit} />
+    {storage.named && !disabled && <label>Upload destination
+      <select disabled={busy||!targets.length} value={connection||target?.name||''} onChange={e=>choose(e.target.value)}>
+        {!targets.length && <option value="">Server default · {kinds[storage.backend]}</option>}
+        {targets.map(item=><option key={item.name} value={item.name}>
+          {item.name} · {kinds[item.kind]}{item.selected?' (default)':''}
+        </option>)}
+      </select>
+      <small>Applies to new uploads in this window. Imports use the server default.</small>
+    </label>}
+    {usage && <details>
+      <summary>Storage across all workspaces</summary>
+      {usage.connections.map(item=><div className="row" key={item.name}>
+        <small>{item.name}{!item.writable?' · uploads off':''}</small>
+        <small>{formatBytes(item.used)}{item.quotaBytes?` of ${formatBytes(item.quotaBytes)}`:''}</small>
+      </div>)}
+    </details>}
+    {unavailable && <small role="alert">Could not refresh storage usage. Reopen the library to retry.</small>}
     {disabled ? <p>Configure storage on the API server to enable uploads.</p> :
       <label className={`drop-area ${dragging ? 'dragging' : ''}`}>
         <Upload /> Drop files or choose from device
@@ -117,6 +154,7 @@ export function MediaLibrary({ endpoint, vault, dropped, busy, working, changed,
       </div>
       {active ? <div className="media-detail">
         <div className="row"><strong>{active.name}</strong><small>{formatBytes(active.size)}</small></div>
+        {usage?.locations[active.id] && <small>Stored on {usage.locations[active.id]}</small>}
         <MediaPreview key={active.id} file={active} endpoint={endpoint} savePage={file=>void upload([file])}
           insertPage={insert && !busy ? page=>insert(active,page) : undefined} />
         <div className="actions">
