@@ -10,7 +10,7 @@ import type { Response } from 'express';
 import type { WithId } from 'mongodb';
 import { z } from 'zod';
 import { keyFor } from './media.js';
-import { feedXml } from './publicFeed.js';
+import { feedXml } from './publicPages.js';
 import type { Storage } from './storage.js';
 import type { Site, Vault } from './vaults.js';
 

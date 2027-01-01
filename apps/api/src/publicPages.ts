@@ -1,21 +1,34 @@
-import type { RequestHandler } from 'express';
-import type { Collection } from 'mongodb';
-import { siteSlug, type Site, type Vault } from './vaults.js';
+// Shared by Express and the public Worker. Keep runtime imports out of this
+// module: the Worker receives only the published projection and reader files.
+import type { Site } from './vaults.js';
 
 const xml = (text:string) => text.replace(/[^\x09\x0a\x0d\x20-\ud7ff\ue000-\ufffd\u{10000}-\u{10ffff}]/gu,'')
   .replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;');
 
-export function publicFeed(vaults:Collection<Vault>, origin:string):RequestHandler {
-  return async (req,res)=>{
-    res.set({'Cache-Control':'no-store','X-Robots-Tag':'noindex'});
-    const slug=siteSlug.safeParse(req.params.slug);
-    if(!slug.success) return res.sendStatus(404);
-    const row=await vaults.findOne({workspaceId:{$in:res.locals.publicWorkspaces},publicSlug:slug.data,'live.design.rss':true},{
-      projection:{'live.title':1,'live.design.description':1,'live.notes':1,publishedAt:1,listedSince:1},
-    });
-    if(!row?.live || !row.publishedAt) return res.sendStatus(404);
-    res.type('application/rss+xml').send(feedXml(row.live,`${origin}/s/${slug.data}`,row.publishedAt,row.listedSince));
-  };
+const escape=(s:string)=>xml(s).replaceAll('"','&quot;');
+
+export function sitemapXml(site:Site,base:string) {
+  const urls=[base,...site.notes.filter(n=>!n.unlisted).map(n=>`${base}/n/${n.id}`)];
+  return `<?xml version="1.0" encoding="UTF-8"?>
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+${urls.map(url=>`  <url><loc>${escape(url)}</loc></url>`).join('\n')}
+</urlset>`;
+}
+
+export function readerPage(html:string,site:Site,siteId:string,base:string,page?:Site['notes'][number]) {
+  const address=escape(base+(page?`/n/${page.id}`:''));
+  const title=escape(page?`${page.path.split('/').pop()!.replace(/\.(md|markdown)$/i,'')} · ${site.title}`:site.title);
+  const description=escape(site.design?.description || site.title);
+  return html.replaceAll('="./','="/reader/')
+    .replace('<html lang="en">',()=>`<html lang="${escape(site.design?.language || 'en')}">`)
+    .replace('<title>VaultCMS</title>',()=>`<title>${title}</title>
+  <meta name="vault-site" content="${escape(siteId)}">
+  <link rel="canonical" href="${address}">
+  ${site.design?.rss?`<link rel="alternate" type="application/rss+xml" title="${escape(site.title)}" href="${escape(base)}/rss.xml">`:''}
+  <meta property="og:url" content="${address}">
+  <meta property="og:title" content="${title}">
+  <meta property="og:description" content="${description}">`)
+    .replace('<meta name="description" content="">',()=>`<meta name="description" content="${description}">`);
 }
 
 export function feedXml(site:Site,base:string,publishedAt?:Date,listedSince?:Record<string,Date>) {

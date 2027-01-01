@@ -16,7 +16,7 @@ import type { Publisher } from './providers.js';
 import type { ContentRepository } from './content.js';
 import { privateIngress, type IngressKeys } from './ingress.js';
 import { mediaUsage, publishedMedia } from './media.js';
-import { publicFeed } from './publicFeed.js';
+import { feedXml, readerPage, sitemapXml } from './publicPages.js';
 import { inboxRouter } from './inbox.js';
 import type { loadFeed } from './feedSource.js';
 import type { UploadOptions } from './uploads.js';
@@ -92,8 +92,16 @@ export function createApp({
   const cleanPaths=['/s/:slug','/s/:slug/n/:note'];
   const sitemapPath='/s/:slug/sitemap.xml';
   const feedPath='/s/:slug/rss.xml';
-  const feed=publicFeed(vaults,publicOrigin);
-  const escape=(s:string)=>s.replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;');
+  const feed:RequestHandler=async (req,res)=>{
+    res.set({'Cache-Control':'no-store','X-Robots-Tag':'noindex'});
+    const slug=siteSlug.safeParse(req.params.slug);
+    if(!slug.success) return res.sendStatus(404);
+    const row=await vaults.findOne({workspaceId:{$in:res.locals.publicWorkspaces},publicSlug:slug.data,'live.design.rss':true},{
+      projection:{'live.title':1,'live.design.description':1,'live.notes':1,publishedAt:1,listedSince:1},
+    });
+    if(!row?.live || !row.publishedAt) return res.sendStatus(404);
+    res.type('application/rss+xml').send(feedXml(row.live,`${publicOrigin}/s/${slug.data}`,row.publishedAt,row.listedSince));
+  };
   const sitemap:RequestHandler=async (req,res)=>{
     res.set('Cache-Control','no-store');
     const slug=siteSlug.safeParse(req.params.slug);
@@ -101,12 +109,7 @@ export function createApp({
     const row=await vaults.findOne({workspaceId:{$in:res.locals.publicWorkspaces},publicSlug:slug.data,'live.design.discovery':'sitemap'},
       {projection:{'live.notes.id':1,'live.notes.unlisted':1}});
     if(!row?.live) return res.sendStatus(404);
-    const base=`${publicOrigin}/s/${slug.data}`;
-    const urls=[base,...row.live.notes.filter(n=>!n.unlisted).map(n=>`${base}/n/${n.id}`)];
-    res.type('application/xml').send(`<?xml version="1.0" encoding="UTF-8"?>
-<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
-${urls.map(url=>`  <url><loc>${escape(url)}</loc></url>`).join('\n')}
-</urlset>`);
+    res.type('application/xml').send(sitemapXml(row.live,`${publicOrigin}/s/${slug.data}`));
   };
   const cleanSite:RequestHandler=async (req,res)=>{
     res.set('Cache-Control','no-store');
@@ -121,19 +124,7 @@ ${urls.map(url=>`  <url><loc>${escape(url)}</loc></url>`).join('\n')}
     if (note && !page) return res.sendStatus(404);
     if (page?.unlisted || row.live.design?.discovery==='noindex') res.set('X-Robots-Tag','noindex');
     const html=await readFile(readerHtml,'utf8');
-    const address=`${publicOrigin}/s/${value.data}${page?'/n/'+page.id:''}`;
-    const title=escape(page?`${page.path.split('/').pop()!.replace(/\.(md|markdown)$/i,'')} · ${row.live.title}`:row.live.title);
-    const description=escape(row.live.design?.description || row.live.title);
-    res.type('html').send(html.replaceAll('="./','="/reader/')
-      .replace('<html lang="en">',()=>`<html lang="${escape(row.live!.design?.language || 'en')}">`)
-      .replace('<title>VaultCMS</title>',()=>`<title>${title}</title>
-  <meta name="vault-site" content="${row._id.toHexString()}">
-  <link rel="canonical" href="${address}">
-  ${row.live!.design?.rss?`<link rel="alternate" type="application/rss+xml" title="${escape(row.live!.title)}" href="${publicOrigin}/s/${value.data}/rss.xml">`:''}
-  <meta property="og:url" content="${address}">
-  <meta property="og:title" content="${title}">
-  <meta property="og:description" content="${description}">`)
-      .replace('<meta name="description" content="">',()=>`<meta name="description" content="${description}">`));
+    res.type('html').send(readerPage(html,row.live,row._id.toHexString(),`${publicOrigin}/s/${value.data}`,page));
   };
   const anonymous = Router();
   anonymous.use('/sites',(_req,res,next)=>{res.set('X-Robots-Tag','noindex');next();});
