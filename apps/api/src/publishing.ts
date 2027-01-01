@@ -8,7 +8,7 @@ import { isDuplicateKey } from './db.js';
 import type { Collections } from './uploads.js';
 import type { Destination, PublicationSource, Publisher, Target } from './providers.js';
 import type { Site, Vault } from './vaults.js';
-import { downloads, downloadSite, packageLimit, PublishingError, textFile, withStaticSite, type StaticSite } from './staticSite.js';
+import { d1Bundle, downloads, downloadSite, packageLimit, PublishingError, textFile, withStaticSite, type StaticSite } from './staticSite.js';
 
 export interface Publication {
   workspaceId:ObjectId;
@@ -27,7 +27,7 @@ export interface Publication {
   withdraw:boolean;
   site?:Site;
 }
-const destination=z.enum(['pages','workers']);
+const destination=z.enum(['pages','workers','d1']);
 const selection=z.strictObject({
   kind:z.enum([...downloads.options,...destination.options]),revision:z.number().int().positive(),
   restore:z.string().regex(/^[a-f0-9]{24}$/).optional(),withdraw:z.literal(true).optional(),
@@ -53,7 +53,7 @@ async function reconcile({publications}:Collections,provider:Publisher,row:WithI
     if(stale) await fail();
     return;
   }
-  const remote=row.remote ?? await provider.locate(row.operation);
+  const remote=row.remote ?? await provider.locate(row.operation,row.fingerprint);
   if(!remote) {
     if(stale && target.current===row.previous) await fail();
     return;
@@ -166,9 +166,10 @@ export function publishing(db:Collections,source:PublicationSource,publishers:Pu
         const content=bundle.files.find(f=>f.name==='site.json'||f.name==='public/site.json')?.data;
         const config=bundle.files.find(f=>['vercel.json','render.yaml','_headers'].includes(f.name));
         res.json({approval:token,fingerprint:bundle.fingerprint,bytes:bundle.bytes,origin:target?.origin,
+          ...(kind==='d1' && {address:`${target!.origin}/s/${target!.branch}`}),
           files:bundle.files.map(({name,size,checksum})=>({name,size,checksum})),
           ...(config && Buffer.isBuffer(config.data) && {config:{name:config.name,text:config.data.toString()}}),
-          content:Buffer.isBuffer(content)?content.toString():undefined});
+          content:!withdraw && Buffer.isBuffer(content)?content.toString():undefined});
         return;
       }
       const claim=await db.vaults.updateOne({...key,'packageReview.digest':proof,'packageReview.expires':{$gt:new Date()}},
@@ -181,6 +182,7 @@ export function publishing(db:Collections,source:PublicationSource,publishers:Pu
       });
       res.sendStatus(204);
     };
+    if(kind==='d1') return run(d1Bundle(site,target!.branch));
     if(!site) return run(withdrawal);
     if(building) throw new PublishingError('Another site package is being built. Try again shortly.',429);
     building=true;
@@ -207,7 +209,7 @@ async function deploy(db:Collections,provider:Publisher,target:Target,bundle:Sta
   });
   let promote;
   try {
-    promote=await provider.upload(bundle.files);
+    promote=await provider.upload(bundle.files,target);
     const current=await provider.inspect();
     if(JSON.stringify(target)!==JSON.stringify(current)) throw changed();
     if(!current.current) await provider.checkEmpty?.();

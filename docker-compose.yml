@@ -53,6 +53,12 @@ services:
       CF_WORKERS_API_TOKEN: ${CF_WORKERS_API_TOKEN-}
       CF_WORKERS_VAULT_ID: ${CF_WORKERS_VAULT_ID-}
       CF_WORKERS_INITIAL_DEPLOYMENT: ${CF_WORKERS_INITIAL_DEPLOYMENT-}
+      CF_D1_ACCOUNT_ID: ${CF_D1_ACCOUNT_ID-}
+      CF_D1_DATABASE_ID: ${CF_D1_DATABASE_ID-}
+      CF_D1_ORIGIN: ${CF_D1_ORIGIN-}
+      CF_D1_SLUG: ${CF_D1_SLUG-}
+      CF_D1_API_TOKEN: ${CF_D1_API_TOKEN-}
+      CF_D1_VAULT_ID: ${CF_D1_VAULT_ID-}
     volumes:
       - media:/var/lib/vaultcms/media
     healthcheck:

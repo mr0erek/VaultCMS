@@ -7,14 +7,15 @@ import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join,resolve } from 'node:path';
 import { prepareReader } from './prepare.mjs';
+import { d1Bundle } from '../api/dist/staticSite.js';
+import { origin, simulatedD1, slug } from '../test/d1.mjs';
 
 const {Miniflare,convertV4MiniflareOptions}=createRequire(resolve(process.argv[2]??'.','package.json'))('miniflare');
 const scratch=await mkdtemp(join(tmpdir(),'vaultcms-worker-'));
 const folder=join(scratch,'reader');
-const origin='https://reader.example.workers.dev';
 let worker;
 try {
-  await prepareReader(folder,{CF_D1_ORIGIN:origin,CF_D1_DATABASE_ID:randomUUID(),CF_D1_SLUG:'research'});
+  await prepareReader(folder,{CF_D1_ORIGIN:origin,CF_D1_DATABASE_ID:randomUUID(),CF_D1_SLUG:slug});
   const config=JSON.parse(await readFile(join(folder,'wrangler.jsonc'),'utf8'));
   worker=new Miniflare(convertV4MiniflareOptions({
     host:'127.0.0.1',port:0,cf:false,compatibilityDate:config.compatibility_date,
@@ -36,10 +37,14 @@ try {
   const id=randomUUID();
   const site={title:'Field notes',theme:'paper',notes:[{id,path:'Start.md',text:'# Start'}],media:[],
     design:{rss:true,discovery:'sitemap'},rssPath:'/s/research/rss.xml'};
-  const write=await db.prepare(`UPDATE vaultcms_site SET operation=?,body=?,published_at=?
-    WHERE operation='' RETURNING public_id`).bind(randomUUID(),JSON.stringify(site),Date.now()).first();
+  const {provider}=simulatedD1(async(sql,params)=>(await db.prepare(sql).bind(...params).all()).results);
+  const write=await provider.inspect();
+  const publish=await provider.upload(d1Bundle(site,slug).files,write);
+  const remote=await publish(slug,randomUUID());
+  assert.equal(await provider.status(remote),'success');
+  await assert.rejects(publish(slug,randomUUID()),/changed/);
   const base='/s/research';
-  const api='/api/v1/sites/'+write.public_id;
+  const api='/api/v1/sites/'+write.publicId;
   assert.equal((await get('/')).headers.get('location'),origin+base);
   assert.deepEqual(await (await get(api)).json(),site);
   assert.match(await (await get(base+'/n/'+id)).text(),/Start · Field notes/);
@@ -49,7 +54,8 @@ try {
   assert.equal((await get('/reader/index.html')).status,404);
   assert.equal((await get(base,'POST')).status,405);
   assert.equal((await get('/setup')).status,404);
-  await db.prepare('UPDATE vaultcms_site SET body=NULL,published_at=NULL').run();
+  const withdraw=await provider.upload(d1Bundle(undefined,slug).files,await provider.inspect());
+  assert.equal(await provider.status(await withdraw(slug,randomUUID())),'success');
   assert.equal((await get(api)).status,404);
   console.log('Local workerd, D1 and reader assets passed.');
 } finally {

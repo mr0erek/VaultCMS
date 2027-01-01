@@ -3,6 +3,7 @@ import { isAbsolute } from 'node:path';
 import { profiles } from './providers.js';
 import { requireManagedDatabase } from './ingress.js';
 import { connectionName, readConnections, type Backend } from './connections.js';
+import { readD1 } from './d1Settings.js';
 
 const settings = z.object({
   NODE_ENV: z.enum(['production', 'development', 'test']).optional(),
@@ -131,6 +132,12 @@ export function readConfig(environment: NodeJS.ProcessEnv) {
     throw new Error('APP_ORIGIN must be an origin, such as https://dashboard.example.com.');
   }
   const published = new URL(env.PUBLIC_ORIGIN);
+  const d1=readD1(environment);
+  if(d1 && ([origin,published].some(url=>url.hostname.replace(/\.$/,'')===new URL(d1.origin).hostname) ||
+    new URL(d1.origin).hostname.split('.')[0]===env.CF_WORKERS_SCRIPT ||
+    [env.MFA_KEY,env.SESSION_SECRET,env.ADMIN_INGRESS_KEY,env.PUBLIC_INGRESS_KEY,env.CF_WORKERS_API_TOKEN,
+      env.CF_PAGES_API_TOKEN,env.R2_SECRET_ACCESS_KEY,env.S3_SECRET_ACCESS_KEY].includes(d1.token)))
+    throw Error('Use a dedicated D1 Worker, separate hostname and independent token.');
   if (published.hostname.replace(/\.$/,'') === origin.hostname.replace(/\.$/,'') || published.username || published.password ||
     published.pathname !== '/' || published.search || published.hash) {
     throw Error('PUBLIC_ORIGIN requires a separate HTTPS hostname without a path or credentials.');
@@ -149,7 +156,7 @@ export function readConfig(environment: NodeJS.ProcessEnv) {
     throw Error('Development requires two *.localhost origins on PORT, loopback only.');
 
   return {
-    profile:env.INSTALL_PROFILE,
+    profile:env.INSTALL_PROFILE,d1,
     ingress:managed?{admin:env.ADMIN_INGRESS_KEY!,reader:env.PUBLIC_INGRESS_KEY!}:undefined,
     github:env.GH_SYNC_REPOSITORY?{app:env.GH_SYNC_APP_ID!,installation:env.GH_SYNC_INSTALLATION_ID!,
       repositoryId:Number(env.GH_SYNC_REPOSITORY_ID),repository:env.GH_SYNC_REPOSITORY,

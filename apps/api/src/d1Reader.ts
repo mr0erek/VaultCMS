@@ -8,10 +8,10 @@ interface Env {
   SITE_SLUG:string;
   ASSETS:{fetch(request:Request):Promise<Response>};
   LIVE:{prepare(sql:string):{bind(...values:string[]):{first():Promise<{
-    public_id:string;body:string;published_at:number;
+    public_id:string;body:string;operation:string;published_at:number;
   }|null>}}};
 }
-const query=`SELECT public_id, body, published_at FROM vaultcms_site
+const query=`SELECT public_id, body, operation, published_at FROM vaultcms_site
   WHERE id=1 AND origin=? AND slug=? AND body IS NOT NULL`;
 const asset=/^\/reader\/(?:(?:assets|vendor)\/)?[\w-][\w.-]*\.(?:js|css|woff2|webp|svg|txt|md)$/;
 const headers={'Cache-Control':'no-store','Referrer-Policy':'no-referrer','X-Content-Type-Options':'nosniff',
@@ -32,7 +32,7 @@ export default {
     try {
       // Never forward incoming cookies, authorization or arbitrary URLs to bindings.
       const load=(name:string)=>env.ASSETS.fetch(new Request(url.origin+name));
-      if(asset.test(path)) {
+      if(asset.test(path) && path!=='/reader/standalone.js') {
         const file=await load(path);
         if(file.status!==200) return missing();
         return new Response(head?null:file.body,{headers:{...headers,
@@ -45,6 +45,9 @@ export default {
       if(!api && !note && !['/',base,base+'/rss.xml',base+'/sitemap.xml'].includes(path)) return missing();
       const row=await env.LIVE.prepare(query).bind(url.origin,env.SITE_SLUG).first();
       if(!row || !/^[a-f0-9]{24}$/.test(row.public_id)) return missing();
+      const hash=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(row.body));
+      const checksum=Array.from(new Uint8Array(hash),b=>b.toString(16).padStart(2,'0')).join('');
+      if(!/^[a-f0-9-]{36}:/.test(row.operation) || row.operation.slice(37)!==checksum) return missing();
       const site=JSON.parse(row.body) as Site;
       if(!Array.isArray(site.notes) || !Array.isArray(site.media) || site.media.length) return missing();
       const address=url.origin+base;

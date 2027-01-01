@@ -5,7 +5,7 @@ import { Modal } from './Picker';
 import GitHubReview from './GitHubReview';
 
 const names={zip:'Static ZIP',vercel:'Vercel · ZIP',netlify:'Netlify · ZIP',render:'Render Static Site · ZIP',
-  pages:'Cloudflare Pages',workers:'Workers Static Assets'};
+  pages:'Cloudflare Pages',workers:'Workers Static Assets',d1:'Cloudflare Worker + D1'};
 const instructions={
   zip:'Extract the ZIP and serve the folder over HTTPS.',
   vercel:'Extract the ZIP. Deploy the project root with vercel.json and its public folder to a dedicated Vercel project.',
@@ -21,7 +21,7 @@ type RecordItem={
 type Overview={destinations:Kind[];history:RecordItem[]};
 type Selection={kind:Kind;revision:number;restore?:string;withdraw?:true};
 type Review={
-  approval:string;fingerprint:string;bytes:number;origin?:string;content?:string;
+  approval:string;fingerprint:string;bytes:number;origin?:string;address?:string;content?:string;
   config?:{name:string;text:string};
   files:{name:string;size:number;checksum:string}[];
 };
@@ -89,10 +89,10 @@ export default function StudioPublishing({endpoint,revision,ready,close,github}:
       {busy && kind!=='github' && <small role="status">Checking files and deployment status…</small>}
       {notice && <p role="status">{notice}</p>}
       {kind==='github'?<GitHubReview {...{endpoint,revision,ready,busy,work}} repository={github!}/>:review ? <>
-        <strong>{review.withdraw?'Take this site offline':review.restore?'Restore an earlier snapshot':'Review package'}{review.origin && ` · ${review.origin}`}</strong>
-        <small>{review.files.length} files · {formatBytes(review.bytes)} · SHA-256</small>
+        <strong>{review.withdraw?'Take this site offline':review.restore?'Restore an earlier snapshot':'Review package'}{review.origin && ` · ${review.address??review.origin}`}</strong>
+        <small>{review.files.length} {review.files.length===1?'file':'files'} · {formatBytes(review.bytes)} · SHA-256</small>
         <code>{review.fingerprint}</code>
-        {review.withdraw ? <p>Replace the live site with an offline page. Third-party copies and cached pages can remain accessible.</p>
+        {review.withdraw ? <p>{kind==='d1'?'Remove the D1 snapshot. The reader will return 404.':'Replace the live site with an offline page.'} Third-party copies and cached pages can remain accessible.</p>
           : <p>Publishing exposes all selected text, settings, paths and attachments, including unlisted files. Check the contents before approving.</p>}
         {review.content && <details open={!!review.restore}><summary>Exact public content</summary>
           <pre>{JSON.stringify(JSON.parse(review.content),null,2)}</pre></details>}
@@ -106,6 +106,7 @@ export default function StudioPublishing({endpoint,revision,ready,close,github}:
         </div>
       </> : <>
         <small>Independent of your VaultCMS server site. Unpublishing on the server leaves external sites online.</small>
+        {kind==='d1' && <small>Experimental text-only reader · 1 MiB maximum. Publishes reviewed JSON to a separately installed Worker with clean links, RSS and sitemap support.</small>}
         {isDownload(kind) && <small>{instructions[kind]} Downloading does not deploy the site. ZIPs omit RSS and sitemap. VaultCMS cannot revoke downloaded copies.</small>}
         {overview && !configured && <p>Connect a dedicated {names[kind]} site to this vault in the server configuration. See SELF-HOSTING.md.</p>}
         {configured && !ready && <small>Use Preview website on your current selection to prepare a new package.</small>}

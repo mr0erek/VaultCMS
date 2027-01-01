@@ -10,7 +10,7 @@ import { createServer as http } from 'node:http';
 import { activeOwner, requireInstallation } from './owner.js';
 import { retryRemovals } from './uploads.js';
 import { scanFile } from './scanner.js';
-import { cloudflarePages, cloudflareWorkers } from './cloudflare.js';
+import { cloudflareD1, cloudflarePages, cloudflareWorkers } from './cloudflare.js';
 import { githubContent } from './github.js';
 
 export async function start(tls?: ServerOptions) {
@@ -42,6 +42,7 @@ export async function start(tls?: ServerOptions) {
     const publishers=[];
     if(config.pages) publishers.push(cloudflarePages(config.pages));
     if(config.workers) publishers.push(cloudflareWorkers(config.workers));
+    if(config.d1) publishers.push(cloudflareD1(config.d1));
     const repository=config.github?await githubContent(config.github):undefined;
     const app = createApp({ ...config, collections, sessionStore, storage, scan, publishers, repository });
     const server = tls ? https(tls,app) : http(app);

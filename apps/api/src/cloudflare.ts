@@ -2,8 +2,9 @@ import { readFile } from 'node:fs/promises';
 import { extname } from 'node:path';
 import { blake3 } from '@noble/hashes/blake3.js';
 import { z } from 'zod';
+import { digest } from './owner.js';
 import type { readConfig } from './config.js';
-import type { Publisher } from './providers.js';
+import type { Publisher, Target } from './providers.js';
 import { PublishingError, type StaticFile } from './staticSite.js';
 
 type Settings = ReturnType<typeof readConfig>;
@@ -118,6 +119,63 @@ export function cloudflarePages(settings:NonNullable<Settings['pages']>, send:ty
       throw new PublishingError('Choose an empty Direct Upload project without other deployments.');
   }
   return {kind:'pages',initial:null,vaultId:settings.vaultId,maxFileBytes:25*1024*1024,inspect,checkEmpty,upload,status,remove,locate};
+}
+
+export function cloudflareD1(settings:NonNullable<Settings['d1']>,send:typeof fetch=fetch):Publisher {
+  const {account,database,origin,slug,token,vaultId}=settings;
+  const call=client(token,send);
+  const path=`/accounts/${account}/d1/database/${database}/query`;
+  const result=z.array(z.object({success:z.literal(true),results:z.array(z.unknown()).length(1)})).length(1);
+  const row=z.object({public_id:z.string().regex(/^[a-f0-9]{24}$/),operation:z.string(),body:z.string().nullable()});
+  const project=(publicId:string)=>digest(JSON.stringify(['d1',account,database,origin,slug,publicId]));
+  // Preserve the exact prior bytes for the conditional write without adding
+  // content to the serialized target, approval or history.
+  const prior=new WeakMap<Target,string>();
+  async function query(sql:string,params:string[]) {
+    const response=result.safeParse(await call(path,json({sql,params})));
+    if(!response.success) throw new PublishingError('D1 site missing or changed. Check its initialization and deployment history.');
+    return response.data[0].results[0];
+  }
+  async function inspect() {
+    const {public_id,operation,body}=row.parse(await query(
+      'SELECT public_id,operation,body FROM vaultcms_site WHERE id=1 AND origin=? AND slug=?',[origin,slug]));
+    if(body==='null' || (operation ? !z.uuid().safeParse(operation.slice(0,36)).success ||
+      operation.slice(36)!==':'+digest(body??'null') : body!==null))
+      throw new PublishingError('The D1 snapshot changed outside VaultCMS. Check the dedicated database.');
+    const target={projectId:project(public_id),publicId:public_id,origin,branch:slug,current:operation||null};
+    prior.set(target,body??'null');
+    return target;
+  }
+  async function upload(files:StaticFile[],target:Target) {
+    const [file]=files;
+    const previous=prior.get(target);
+    if(files.length!==1 || file.name!=='site.json' || !Buffer.isBuffer(file.data) || file.size>1024**2 ||
+      previous===undefined || !target.publicId || project(target.publicId)!==target.projectId) throw unavailable();
+    const body=file.data.toString('utf8');
+    if(digest(body)!==file.checksum) throw unavailable();
+    const publicId=target.publicId;
+    // A single conditional SQL update is the promotion. D1 never sees
+    // unapproved drafts or receives a staging copy before revalidation.
+    return async (_branch:string,operation:string)=>{
+      const remote=z.uuid().parse(operation)+':'+file.checksum;
+      const updated=await query(`UPDATE vaultcms_site SET operation=?,body=NULLIF(?,'null'),
+        published_at=CASE WHEN ?='offline' THEN NULL ELSE unixepoch()*1000 END
+        WHERE id=1 AND origin=? AND slug=? AND public_id=? AND operation=?
+          AND body IS NULLIF(?,'null') RETURNING operation`,
+        [remote,body,body==='null'?'offline':'live',origin,slug,publicId,target.current??'',previous]);
+      if(z.object({operation:z.string()}).parse(updated).operation!==remote) throw unavailable();
+      return remote;
+    };
+  }
+  return {kind:'d1',vaultId,initial:null,maxFileBytes:0,inspect,upload,
+    async status(remote){return (await inspect()).current===remote?'success':'pending';},
+    async locate(operation,fingerprint){
+      const current=(await inspect()).current;
+      if(!current?.startsWith(operation+':')) return;
+      if(digest(JSON.stringify(['site.json',current.slice(37)])+'\n')!==fingerprint)
+        throw new PublishingError('The D1 publication does not match the approved content.');
+      return current;
+    }};
 }
 
 export function cloudflareWorkers(settings:NonNullable<Settings['workers']>,send:typeof fetch=fetch):Publisher {

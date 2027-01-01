@@ -114,6 +114,16 @@ export async function textSite(site:Site):Promise<StaticSite> {
   return bundle;
 }
 
+// The D1 reader code and assets are installed separately. Only a single
+// reviewed public JSON document crosses the database API boundary.
+export function d1Bundle(site:Site|undefined,slug:string) {
+  if(site?.media.length) throw new PublishingError('D1 supports text only. Remove the selected attachments or choose another destination.');
+  const data=site?{...site,rssPath:site.design?.rss?`/s/${slug}/rss.xml`:undefined}:null;
+  const file=textFile('site.json',JSON.stringify(data));
+  if(file.size>1024**2) throw new PublishingError('Select fewer documents. D1 snapshots are limited to 1 MiB.',413);
+  return finishBundle([file]);
+}
+
 // Stage only the public projection shared with the Studio preview. Key and
 // filename generation never use a user-supplied path or an arbitrary URL.
 export async function withStaticSite<T>(vault:WithId<Vault>, site:Site, storage:Storage, fileLimit:number,

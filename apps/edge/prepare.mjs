@@ -1,6 +1,6 @@
 import { copyFile, mkdir, readFile, realpath, writeFile } from 'node:fs/promises';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { readerSettings } from '../api/dist/d1Settings.js';
 
 const repo=fileURLToPath(new URL('../../',import.meta.url));
@@ -38,7 +38,7 @@ export async function prepareReader(folder,env) {
   await writeFile(join(destination,'wrangler.jsonc'),JSON.stringify(config,null,2)+'\n',{mode:0o600});
 }
 
-if(import.meta.main) {
+if(process.argv[1] && pathToFileURL(process.argv[1]).href===import.meta.url) {
   try {
     if(process.argv.length!==3) throw Error();
     await prepareReader(process.argv[2],process.env);
