@@ -6,6 +6,7 @@ import { strToU8, unzipSync, zipSync } from 'fflate';
 import { chromium } from 'playwright';
 import { EventEmitter, once } from 'node:events';
 import { fixture } from '../api/test/fixture.mjs';
+import { candidate } from '../api/dist/githubSite.js';
 import { inkNote } from './ink.mjs';
 import { edgePath } from '../web/reader/edge-path.js';
 
@@ -14,7 +15,7 @@ const button = (scope, name) => scope.getByRole('button', { name, exact: true })
 const fits = (page) => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth);
 const mobile = { width: 390, height: 844 };
 
-async function openBrowser(t, options = {}, pageOptions = {}) {
+async function browserPages(t) {
   const browser = await chromium.launch({ executablePath: process.env.TEST_BROWSER_PATH || undefined });
   const errors = [];
   // Node runs after hooks in registration order. Close the browser (and any PDF
@@ -23,14 +24,18 @@ async function openBrowser(t, options = {}, pageOptions = {}) {
     await browser.close();
     assert.deepEqual(errors, []);
   });
-  const { origin, publicOrigin, credentials, codes } = await fixture(t,options);
-  const newPage = async (options) => {
+  return async (options) => {
     // Separate contexts ensure that visitors never inherit the editor's cookies.
     const context = await browser.newContext(options);
     context.setDefaultTimeout(45000);
     context.on('page', page => page.on('pageerror', (error) => errors.push(error.message)));
     return context.newPage();
   };
+}
+
+async function openBrowser(t, options = {}, pageOptions = {}) {
+  const newPage = await browserPages(t);
+  const { origin, publicOrigin, credentials, codes } = await fixture(t,options);
   const page = await newPage(pageOptions);
   await page.goto(origin+'/'+credentials.slug);
   return { origin, publicOrigin, page, newPage, credentials, codes };
@@ -57,6 +62,49 @@ async function workspace(t, pageOptions, options={}) {
   await button(page, 'Create vault').waitFor();
   return { origin, publicOrigin, page, newPage, click, submit, editor, newNote };
 }
+
+// Serve the standalone files under a project path without API or asset fallback.
+async function standalone(page,files) {
+  const missing=[];
+  await page.route('**/*',route=>{
+    const url=new URL(route.request().url());
+    const path=url.pathname.slice('/public/'.length)||'index.html';
+    const bytes=files[path];
+    if(!url.href.startsWith('https://standalone.example/public/') || !bytes) {
+      missing.push(url.pathname);
+      return route.abort();
+    }
+    const contentType={html:'text/html',js:'text/javascript',css:'text/css',json:'application/json',png:'image/png',
+      webp:'image/webp',woff2:'font/woff2',svg:'image/svg+xml'}[path.split('.').pop()];
+    return route.fulfill({body:Buffer.from(bytes),contentType});
+  });
+  await page.goto('https://standalone.example/public/?preview=ignored');
+  return missing;
+}
+
+test('GitHub Pages candidate renders under a project path with no server or external requests',async t=>{
+  const newPage=await browserPages(t);
+  const page=await newPage({viewport:mobile});
+  const site=await candidate({title:'Field notes',listed:['Start.md','Index.base'],unlisted:['Hidden.md']},[
+    {path:'Start.md',text:'# Welcome\n\nA public chapter.'},
+    {path:'Hidden.md',text:'# Unlisted chapter'},
+    {path:'Index.base',text:'views: [{type: table, name: Library}]'},
+    {path:'Draft.md',text:'PRIVATE'},
+  ]);
+  const missing=await standalone(page,Object.fromEntries(site.files.map(f=>[f.name,f.data])));
+  await page.locator('.hero').waitFor();
+  assert.match(await page.title(),/Field notes$/);
+  assert.equal(await page.locator('meta[name="robots"]').getAttribute('content'),'noindex');
+  assert.ok(await fits(page));
+  await page.setViewportSize({width:1280,height:840});
+  const menu=page.locator('#rail .site-menu');
+  assert.equal(await menu.getByText('Unlisted chapter').count(),0);
+  await menu.getByText('Welcome',{exact:true}).first().click();
+  await page.getByText('A public chapter.',{exact:true}).first().waitFor();
+  await page.reload();
+  await page.getByText('A public chapter.',{exact:true}).first().waitFor();
+  assert.deepEqual(missing,[]);
+});
 
 test('unified Explorer reorders folders and files, resolves bare images and publishes the reviewed tree',async t=>{
   const {page,click,submit,newPage}=await workspace(t);
@@ -122,20 +170,7 @@ test('unified Explorer reorders folders and files, resolves bare images and publ
   const files=unzipSync(await readFile(await (await downloaded).path()));
   await submit('Close');
   const independent=await newPage();
-  const missing=[];
-  await independent.route('**/*',route=>{
-    const url=new URL(route.request().url());
-    const path=url.pathname.slice('/public/'.length)||'index.html';
-    const bytes=files[path];
-    if(!url.href.startsWith('https://standalone.example/public/') || !bytes) {
-      missing.push(url.pathname);
-      return route.abort();
-    }
-    const contentType={html:'text/html',js:'text/javascript',css:'text/css',json:'application/json',png:'image/png',
-      webp:'image/webp',woff2:'font/woff2',svg:'image/svg+xml'}[path.split('.').pop()];
-    return route.fulfill({body:Buffer.from(bytes),contentType});
-  });
-  await independent.goto('https://standalone.example/public/?preview=ignored');
+  const missing=await standalone(independent,files);
   await check(independent);
   await independent.waitForFunction(()=>document.querySelector('.canvas-node img')?.naturalWidth>0);
   assert.deepEqual(missing,[]);
@@ -181,6 +216,9 @@ test('GitHub Studio approval and opt-in imports keep local and remote changes se
   const dialog=page.getByRole('dialog',{name:'Static sites & exports'});
   await dialog.getByRole('combobox',{name:'Destination'}).selectOption('github');
   await submit('Compare with GitHub');
+  await dialog.getByText('Selected paths for GitHub Actions').click();
+  assert.deepEqual(JSON.parse(await dialog.getByLabel('Suggested website.json').inputValue()),
+    {title:'My site',listed:['First.md'],unlisted:[],noindex:true});
   await dialog.getByText('Compare source').click();
   await dialog.locator('.import-diff ins',{hasText:'Local'}).waitFor();
   assert.equal(writes.length,0);

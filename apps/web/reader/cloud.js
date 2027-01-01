@@ -308,10 +308,10 @@ export async function loadSnapshot() {
   if (site.design?.rss && /^\/s\/[a-z0-9-]+\/rss\.xml$/.test(site.rssPath)) feed=site.rssPath;
   if (endpoint==='./site.json' && site.rssPath==='./rss.xml') feed=site.rssPath;
   if(privateView || site.design?.discovery==='noindex') {
-    const robots=document.createElement('meta');
+    const robots=document.head.querySelector('meta[name="robots"]') ?? document.createElement('meta');
     robots.name='robots';
     robots.content='noindex';
-    document.head.append(robots);
+    if(!robots.isConnected) document.head.append(robots);
   }
   const state = {
     version: 1, notes: site.notes.map(noteFromSnapshot), assets: (site.media ?? []).map(asset),
