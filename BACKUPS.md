@@ -54,7 +54,7 @@ Require `verified: true` and compare the inventory with the source. Verification
 
 ## 4. Rehearse on an isolated target
 
-1. Provision an **empty, separate** database, fresh credentials and a dedicated empty storage directory or bucket. Block access to source services. Keep all app replicas stopped. Leave publication integrations unconfigured. Use [owner enrollment](SELF-HOSTING.md#fresh-installation) to run `create-admin` with new secrets, MFA and recovery codes. **Do not log in yet**: the first login creates workspace data.
+1. Provision an **empty, separate** database, fresh credentials and a dedicated empty storage directory or bucket. Block access to source services. Keep all app replicas stopped. Leave publication integrations unconfigured. Enroll the owner using [create-admin](SELF-HOSTING.md#fresh-installation) or [browser setup](SELF-HOSTING.md#browser-owner-setup) with new secrets, MFA and recovery codes. Stop setup and remove its temporary variables. **Do not log in yet**: the first login creates workspace data.
 2. Supply only the **target** environment. Restore places all attachments on its default `STORAGE_DRIVER`. For local storage, explicitly set `LOCAL_STORAGE_PATH` to the existing private directory. For S3/R2, verify conditional creation with `If-None-Match: *` on disposable storage first. Enable scanning and start the configured ClamAV service. Cloud requires scanning for uploads. A text-only archive can use `disabled`.
 3. Run a dry run. It verifies the archive, checks ownership, target emptiness and media limits, and performs no database or bucket writes:
 

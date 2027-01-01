@@ -12,7 +12,7 @@ Write Markdown, organize Obsidian vaults and publish selected notes, diagrams an
 | [Self-hosted](SELF-HOSTING.md) | Browser editor, Node and MongoDB; local disk, S3, MinIO or R2 | Server reader, static ZIP or connected Cloudflare site |
 | [Cloud](SELF-HOSTING.md#cloud-profile) | Same browser editor on a managed Node host, MongoDB and private S3/R2 or text only | Same destinations as self-hosted |
 
-Both browser profiles require a single owner, MFA, a private terminal for setup and two separate HTTPS hostnames. A managed host can provide the hostnames if it satisfies the [login privacy requirements](SELF-HOSTING.md#https-and-login-privacy). Cloudflare can host the public site on its own HTTPS address while the editor is asleep. Provider accounts, quotas and costs depend on your choices. No central VaultCMS sign-in is required.
+Both browser profiles require a single owner, MFA, operator access and two separate HTTPS hostnames. On a fresh installation you can [enroll the owner in a browser](SELF-HOSTING.md#browser-owner-setup) with a temporary setup service. A managed host can provide the hostnames if it satisfies the [login privacy requirements](SELF-HOSTING.md#https-and-login-privacy). Cloudflare can host the public site on its own HTTPS address while the editor is asleep. Provider accounts, quotas and costs depend on your choices. No central VaultCMS sign-in is required.
 
 [Private storage](STORAGE.md) supports multiple named S3 and R2 connections, per-connection quotas and reviewed offline transfers. Choose a destination for new attachments in **Media library**.
 
@@ -73,7 +73,7 @@ Open `.sdocx` files in the [media library](apps/README.md#media-library) and emb
 
 ## Owner access
 
-Create the owner through the server CLI and enroll an authenticator. Save the private sign-in address and recovery codes offline. Public registration and account sharing have been removed. Review the migration report before upgrading an existing installation.
+Create the owner through the [server CLI](SELF-HOSTING.md#fresh-installation) or the temporary [browser setup service](SELF-HOSTING.md#browser-owner-setup). Enroll an authenticator and save the private sign-in address and recovery codes offline. Public registration and account sharing have been removed. Review the migration report before upgrading an existing installation.
 
 Check [Release safeguards](https://github.com/mr0erek/VaultCMS/actions/workflows/verify.yml) for the exact revision you plan to deploy. The cloud job reports API, packaged Obsidian companion and browser test results separately.
 

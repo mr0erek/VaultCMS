@@ -8,7 +8,7 @@ Use a clean checkout, Docker with Compose v2, a TLS reverse proxy on the same ho
 
 1. In a private terminal, run `umask 077` then `cp -n .env.example .env`. Restrict `.env` to the operator. Generate **four independent** values using `openssl rand -hex 32` four times. Set `MFA_KEY`, `SESSION_SECRET`, `MONGO_ROOT_PASSWORD` and `MONGO_APP_PASSWORD`. Keep the database passwords hex for URI safety. Use a secret manager for long-term storage. Do not print resolved Compose configuration or container environments in tickets or logs.
 2. Set `APP_ORIGIN` and `PUBLIC_ORIGIN` to distinct HTTPS origins, including any nonstandard port, with no paths, credentials or query strings. Keep `COMPOSE_PROFILES=scan` and the private local media volume for the default installation. Configure the [proxy](#https-and-login-privacy) before opening the login URL.
-3. From the repository root:
+3. From the repository root (for [browser owner setup](#browser-owner-setup), omit the last command and follow that section in place of step 4):
 
    ```sh
    docker compose config --quiet
@@ -25,6 +25,42 @@ Use a clean checkout, Docker with Compose v2, a TLS reverse proxy on the same ho
 
 Use Node 24 and MongoDB 8. Run `npm ci --prefix apps --ignore-scripts` and `npm run build --prefix apps`. Supply the same origins, secrets and limits via service environment, plus `NODE_ENV=production`, `MONGODB_URI`, `MONGODB_DATABASE`, `HOST=127.0.0.1`, `PORT=3001`, `INTERNAL_PORT=3002` and `TRUST_PROXY_HOPS=1` for a single local proxy. For local storage, create an absolute, private `LOCAL_STORAGE_PATH` writable only by the service user, outside the repository and all web roots. Configure clamd below. Run `node apps/api/dist/admin.js create-admin`, then supervise `node apps/api/dist/server.js` as this user. The loopback-only probe listener serves `GET /health` and `GET /ready`; readiness checks MongoDB and the active owner. Monitor scanner and object-store availability separately. Development uses [a separate entry point](apps/README.md#run-locally).
 
+## Browser owner setup
+
+Use this optional, temporary service for a **new, empty database**. It creates the same single owner as `create-admin`. You can manage the process through a hosting dashboard that supports private services, secret variables and temporary start commands. The normal editor never starts enrollment. Existing databases require [offline migration](#existing-installations) or [owner recovery](#recovery).
+
+### Prepare a private route
+
+1. Configure the production database, secrets, two hostnames and storage as above. Use `NODE_ENV=production` and `TRUST_PROXY_HOPS=1`. Keep all other writers and the normal editor stopped. Use one setup instance. Restrict access to the intended operator through a private network or VPN.
+2. Use the [HTTPS proxy rules](#https-and-login-privacy), including a fixed admin host, one client IP in `X-Forwarded-For`, `X-Forwarded-Proto: https` and no `Forwarded` or `X-Forwarded-Host`. Block direct access to the backend. Disable request, response and error capture throughout the route. Managed installations still require [private ingress](HOSTING.md#run-a-private-editor).
+3. Set these **temporary** runtime variables through the private service secret store. Never include them in templates, image layers, URLs, command arguments or source control.
+
+   | Variable | Value |
+   | --- | --- |
+   | `OWNER_SETUP_TOKEN` | Generate 32 random bytes (64 lowercase hexadecimal characters) in a trusted password manager. Use an independent value once. |
+   | `OWNER_SETUP_EXPIRES` | A UTC timestamp in `YYYY-MM-DDTHH:mm:ssZ` format, 15–25 minutes ahead. Startup rejects expired values and deadlines over 30 minutes away. |
+
+4. Temporarily set the start command to `node api/dist/setup.js` in the image (`node apps/api/dist/setup.js` from a built checkout). The service listens on `PORT` until the deadline or operator shutdown. It has no editor routes, reader assets or normal health probes. Run it as a one-off service, with automatic restarts disabled.
+
+   With Compose, supply both temporary variables through the operator shell's protected environment. This invocation publishes the service's configured loopback port and passes variables by name:
+
+   ```sh
+   docker compose run --rm --no-deps --service-ports \
+     -e OWNER_SETUP_TOKEN -e OWNER_SETUP_EXPIRES app node api/dist/setup.js
+   ```
+
+   Use the same storage overlays as the app. Keep MongoDB running. Do not add the temporary variables to the normal service.
+
+### Enroll and start the editor
+
+1. On a trusted browser, open `/setup` on **`APP_ORIGIN`**. Paste the token into **Setup token**. Verify the displayed installation profile, upload status and deadline. Do not refresh or change tabs after verification. A claim consumes the token immediately and binds the next step to a secure browser cookie and a CSRF token.
+2. Enter the owner's email identifier and a unique password. Add the displayed time-based key to your authenticator and enter a six-digit code. Complete this step within ten minutes and before the original deadline.
+3. Save the private login address and all eight one-use recovery codes offline. The page clears them after five minutes or when you clear the screen. No browser login session is created during setup.
+4. Stop the temporary process, **remove both setup variables** and restore the normal start command (`node api/dist/server.js` in the image). The editor refuses startup with leftover setup values. If [restoring a portable backup](BACKUPS.md#4-rehearse-on-an-isolated-target), complete the restore before starting the editor or logging in.
+5. Start the editor, check private readiness and confirm `/setup` returns 404. Visit the saved address with a **fresh** MFA code. Check draft isolation and publication as in step 5 of [Fresh installation](#fresh-installation).
+
+**Interrupted setup:** The database remembers the token digest, deadline and claim budget across restarts. It allows 20 claim attempts per token and five failed authenticator codes per claimed session. After expiry, exhaustion, refresh or process loss, stop setup. Check whether an owner already exists. For an empty installation use a new token and deadline. If the owner was created, follow [recovery](#recovery). Never delete users, vault data or claim records to retry. Keep private operator access available for recovery, migration and backups.
+
 ## Cloud profile
 
 Set `INSTALL_PROFILE=cloud` for a managed Node 24 installation. The default is `self-hosted`. Both profiles use the same browser workspace, single-owner setup and MongoDB collections. Desktop users can [work directly in Obsidian](STUDIO.md).
@@ -34,7 +70,7 @@ For Render or Railway, follow [Run a private editor](HOSTING.md#run-a-private-ed
 1. Choose a service that runs the Node server or the repository's container, allows private operator commands, supports a private readiness probe, and meets the [HTTPS and login privacy requirements](#https-and-login-privacy). Verify path redaction at every proxy **before** using the owner URL. Two distinct provider-generated HTTPS hostnames can serve `APP_ORIGIN` and `PUBLIC_ORIGIN`. Forward the original host and set `TRUST_PROXY_HOPS` to match the controlled proxy chain. Keep `INTERNAL_PORT` private. A static host alone cannot run this server.
 2. Supply a dedicated MongoDB database, restricted credentials, TLS for remote connections, independent keys and the normal production variables from [Without Docker](#without-docker). Use a private secret store. Keep a private, writable temporary directory for uploads and website packages. Cloud mode excludes local media storage, even when a local path is present. Do not switch a database with local media references until those references have been migrated and verified.
 3. Choose `STORAGE_DRIVER=disabled` to write Markdown, Canvas and Bases without binary uploads. This is the Cloud default when the variable is absent. **Compose and the example files explicitly default to `local`**, so replace that value. No scanner service is needed for disabled uploads. Existing objects and pending removals still require their recorded storage backends. To enable uploads, use `r2` or `s3` and a private, reachable clamd. Cloud mode rejects a scanner bypass with uploads enabled.
-4. Run the owner command in a private interactive terminal before starting the service. Follow the same MFA, backup, recovery and verification steps as for self-hosting. Avoid hosts that retain private console output or request paths. The Cloud profile does not create a provider account, provision resources or run the editor on Workers.
+4. Before starting the service, use [browser owner setup](#browser-owner-setup) or run the owner command in a private interactive terminal. Follow the same MFA, backup, recovery and verification steps as for self-hosting. Avoid hosts that retain private console output or request paths. The Cloud profile does not create a provider account, provision resources or run the editor on Workers.
 
 ## Independent publishing
 
@@ -108,6 +144,7 @@ server {
         proxy_set_header X-Forwarded-Proto https;
         proxy_set_header X-Forwarded-For $remote_addr;
         proxy_set_header X-Forwarded-Host "";
+        proxy_set_header Forwarded "";
         proxy_request_buffering off;
         proxy_send_timeout 900s;
         proxy_read_timeout 1100s;
