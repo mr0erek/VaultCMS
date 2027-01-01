@@ -33,11 +33,20 @@ const settings = z.object({
   R2_BUCKET: z.string().optional(),
   R2_ACCESS_KEY_ID: z.string().optional(),
   R2_SECRET_ACCESS_KEY: z.string().optional(),
+  CF_PAGES_ACCOUNT_ID: z.string().regex(/^[a-f0-9]{32}$/i).optional(),
+  CF_PAGES_API_TOKEN: z.string().regex(/^\S{20,512}$/).optional(),
+  CF_PAGES_PROJECT: z.string().max(58).regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/).optional(),
+  CF_PAGES_VAULT_ID: z.string().regex(/^[0-9a-f]{24}$/).optional(),
+  CF_WORKERS_ACCOUNT_ID: z.string().regex(/^[a-f0-9]{32}$/i).optional(),
+  CF_WORKERS_API_TOKEN: z.string().regex(/^\S{20,512}$/).optional(),
+  CF_WORKERS_SCRIPT: z.string().max(63).regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/).optional(),
+  CF_WORKERS_VAULT_ID: z.string().regex(/^[0-9a-f]{24}$/).optional(),
+  CF_WORKERS_INITIAL_DEPLOYMENT: z.string().regex(/^[a-f0-9-]{32,36}$/i).optional(),
 });
 
 export function readConfig(environment: NodeJS.ProcessEnv) {
   const input = Object.fromEntries(Object.entries(environment).filter(([name,value])=>
-    !(value==='' && /^(S3_|R2_)/.test(name))));
+    !(value==='' && /^(S3_|R2_|CF_PAGES_|CF_WORKERS_)/.test(name))));
   const parsed = settings.safeParse(input);
   if (!parsed.success) {
     const fields = parsed.error.issues.map((issue) => issue.path.join('.'));
@@ -45,6 +54,13 @@ export function readConfig(environment: NodeJS.ProcessEnv) {
   }
 
   const env = parsed.data;
+  const pagesFields=[env.CF_PAGES_ACCOUNT_ID,env.CF_PAGES_PROJECT,env.CF_PAGES_API_TOKEN,env.CF_PAGES_VAULT_ID];
+  if(pagesFields.some(Boolean) && !pagesFields.every(Boolean))
+    throw Error('Set all four CF_PAGES_ settings together or leave them empty.');
+  const workerFields=[env.CF_WORKERS_ACCOUNT_ID,env.CF_WORKERS_SCRIPT,env.CF_WORKERS_API_TOKEN,
+    env.CF_WORKERS_VAULT_ID,env.CF_WORKERS_INITIAL_DEPLOYMENT];
+  if(workerFields.some(Boolean) && !workerFields.every(Boolean))
+    throw Error('Set all five CF_WORKERS_ settings together or leave them empty.');
   if (env.MFA_KEY.toLowerCase() === env.SESSION_SECRET.toLowerCase()) throw Error('Use independent keys for MFA_KEY and SESSION_SECRET.');
   const production = env.NODE_ENV !== 'development';
   if (env.PORT === env.INTERNAL_PORT) throw Error('Choose distinct PORT and INTERNAL_PORT.');
@@ -85,6 +101,10 @@ export function readConfig(environment: NodeJS.ProcessEnv) {
 
   return {
     mongoUri: env.MONGODB_URI,
+    pages:env.CF_PAGES_PROJECT?{project:env.CF_PAGES_PROJECT,account:env.CF_PAGES_ACCOUNT_ID!,
+      token:env.CF_PAGES_API_TOKEN!,vaultId:env.CF_PAGES_VAULT_ID!}:undefined,
+    workers:env.CF_WORKERS_SCRIPT?{script:env.CF_WORKERS_SCRIPT,account:env.CF_WORKERS_ACCOUNT_ID!,
+      token:env.CF_WORKERS_API_TOKEN!,vaultId:env.CF_WORKERS_VAULT_ID!,initial:env.CF_WORKERS_INITIAL_DEPLOYMENT!}:undefined,
     database: env.MONGODB_DATABASE,
     sessionSecret: env.SESSION_SECRET,
     mfaKey: env.MFA_KEY,
