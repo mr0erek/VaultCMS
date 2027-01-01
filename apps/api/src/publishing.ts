@@ -102,8 +102,9 @@ export function publishing(db:Collections,source:PublicationSource,publishers:Pu
         .sort({active:-1,createdAt:-1}).toArray();
       const older=await db.publications.find({...scope(vault),kind,status:{$in:['failed','replaced']}},{projection})
         .sort({createdAt:-1}).limit(15).toArray();
-      history.push(...rows);
-      history.push(...older);
+      // Keep pending work first and otherwise show the most recent attempt,
+      // including a failed update that left an earlier deployment live.
+      history.push(...[...rows,...older].sort((a,b)=>Number(b.active)-Number(a.active) || +b.createdAt-+a.createdAt));
     }
     res.json({destinations,history});
   });
