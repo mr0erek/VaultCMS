@@ -138,7 +138,7 @@ async function authenticated(route:string,options:RequestInit) {
   return response;
 }
 
-export async function downloadSite(route:string,body:string,fingerprint:string) {
+export async function downloadSite(route:string,body:string,fingerprint:string,format:string) {
   const response=await authenticated(route,{method:'POST',body});
   if(!response.ok || response.headers.get('Content-Type')!=='application/zip') {
     const data=await response.json().catch(()=>null);
@@ -146,7 +146,7 @@ export async function downloadSite(route:string,body:string,fingerprint:string) 
   }
   const link=document.createElement('a');
   link.href=URL.createObjectURL(await response.blob());
-  link.download=`vaultcms-${fingerprint.slice(0,12)}.zip`;
+  link.download=`vaultcms-${format==='zip'?'':format+'-'}${fingerprint.slice(0,12)}.zip`;
   link.click();
   setTimeout(()=>URL.revokeObjectURL(link.href),60000);
 }

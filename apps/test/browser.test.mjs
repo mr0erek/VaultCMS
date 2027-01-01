@@ -6,6 +6,7 @@ import { strToU8, unzipSync, zipSync } from 'fflate';
 import { chromium } from 'playwright';
 import { EventEmitter, once } from 'node:events';
 import { fixture } from '../api/test/fixture.mjs';
+import { managedEditor } from './managed.mjs';
 import { candidate } from '../api/dist/githubSite.js';
 import { inkNote } from './ink.mjs';
 import { edgePath } from '../web/reader/edge-path.js';
@@ -62,6 +63,31 @@ async function workspace(t, pageOptions, options={}) {
   await button(page, 'Create vault').waitFor();
   return { origin, publicOrigin, page, newPage, click, submit, editor, newNote };
 }
+
+test('managed production editor accepts MFA behind HTTPS and isolates the public reader',{timeout:120000},async t=>{
+  const newPage=await browserPages(t);
+  const {origin,publicOrigin,credentials,code}=await managedEditor(t);
+  const page=await newPage({ignoreHTTPSErrors:true});
+  await page.route('**/*',route=>[origin,publicOrigin].includes(new URL(route.request().url()).origin)?
+    route.continue():route.abort());
+  assert.equal((await page.goto(publicOrigin+'/'+credentials.slug)).status(),404);
+  assert.equal((await page.goto(origin+'/'+credentials.slug)).status(),200);
+  await page.getByLabel('Email').fill(credentials.email);
+  await page.getByLabel('Password').fill(credentials.password);
+  await page.getByLabel('Authenticator or recovery code').fill(code);
+  await button(page,'Sign in').click();
+  await button(page,'Create vault').waitFor();
+  assert.equal(page.url(),origin+'/');
+  const [session]=await page.context().cookies(origin);
+  assert.equal(session.name,'__Host-vaultcms.sid');
+  assert.ok(session.secure && session.httpOnly && session.sameSite==='Strict');
+  assert.equal((await page.context().cookies(publicOrigin)).length,0);
+  assert.equal(await page.evaluate(async()=> (await fetch('/api/v1/workspaces',{
+    method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name:'Private-test-document'}),
+  })).status),403);
+  assert.equal((await page.goto(publicOrigin+'/api/v1/auth/me')).status(),404);
+  assert.equal((await page.goto(publicOrigin+'/reader/index.html')).status(),200);
+});
 
 // Serve the standalone files under a project path without API or asset fallback.
 async function standalone(page,files) {
@@ -163,11 +189,23 @@ test('unified Explorer reorders folders and files, resolves bare images and publ
   await check(preview);
   // Serve the downloaded files in a separate context with no API, session,
   // or fallback to the application's reader directory.
-  await click('Static ZIP & Cloudflare');
+  await click('Static sites & exports');
   await submit('Review package');
   const downloaded=page.waitForEvent('download');
   await submit('Approve & download ZIP');
   const files=unzipSync(await readFile(await (await downloaded).path()));
+  const dialog=page.getByRole('dialog',{name:'Static sites & exports'});
+  await dialog.getByRole('combobox',{name:'Destination'}).selectOption('vercel');
+  await submit('Review package');
+  await dialog.getByText('Hosting configuration · vercel.json').click();
+  await dialog.locator('pre',{hasText:'outputDirectory'}).waitFor();
+  const vercelDownload=page.waitForEvent('download');
+  await submit('Approve & download ZIP');
+  const archive=await vercelDownload;
+  assert.match(archive.suggestedFilename(),/^vaultcms-vercel-[a-f0-9]{12}\.zip$/);
+  const vercel=unzipSync(await readFile(await archive.path()));
+  for(const [name,data] of Object.entries(files)) assert.deepEqual(vercel['public/'+name],data);
+  assert.ok(vercel['vercel.json']);
   await submit('Close');
   const independent=await newPage();
   const missing=await standalone(independent,files);
@@ -212,7 +250,7 @@ test('GitHub Studio approval and opt-in imports keep local and remote changes se
   await click('Site Studio');
   await page.getByLabel('First.md',{exact:true}).check();
   await click('Preview website');
-  await click('ZIP, Cloudflare & GitHub');
+  await click('Static sites & exports');
   const dialog=page.getByRole('dialog',{name:'Static sites & exports'});
   await dialog.getByRole('combobox',{name:'Destination'}).selectOption('github');
   await submit('Compare with GitHub');
@@ -264,7 +302,7 @@ test('independent Cloudflare workflow requires approval, reports pending status 
   await click('Site Studio');
   await page.getByLabel('First.md',{exact:true}).check();
   await click('Preview website');
-  await click('Static ZIP & Cloudflare');
+  await click('Static sites & exports');
   const dialog=page.getByRole('dialog',{name:'Static sites & exports'});
   const choose=()=>dialog.getByRole('combobox',{name:'Destination'}).selectOption('pages');
   await choose();
@@ -282,7 +320,7 @@ test('independent Cloudflare workflow requires approval, reports pending status 
   await submit('Close');
   await page.setViewportSize({width:1280,height:840});
   await click('History');
-  await click('Static sites & exports');
+  await click('Manage external sites');
   await choose();
   await submit('Review withdrawal');
   assert.equal(uploads.length,1);

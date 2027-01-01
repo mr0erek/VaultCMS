@@ -354,7 +354,7 @@ export default function Studio({vault,settings,workspaceId,endpoint,busy,savingS
           <Transfer settings={settings} files={files} apply={next=>{edit(next);select('Content');}}/>
         </Suspense>}
         {panel==='History' && <>
-          <button className="secondary" disabled={busy || unsavedSettings} onClick={()=>openPublishing(true)}>Static sites &amp; exports</button>
+          <button className="secondary" disabled={busy || unsavedSettings} onClick={()=>openPublishing(true)}>Manage external sites</button>
           <strong>VaultCMS server · {vault.publishedAt?'Published':'Offline'}</strong>
           {!!vault.publishedAt && <small>Last published {new Date(vault.publishedAt).toLocaleString()}</small>}
           <Deployments key={vault.revision} endpoint={endpoint} busy={busy || unsavedSettings} review={id=>{view(true);restore(id);}}/>

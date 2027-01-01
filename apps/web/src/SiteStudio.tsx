@@ -452,8 +452,7 @@ export function SitePreview({ workspaceId, vault, preview, busy, publish, elsewh
     <div className="row">
       <small>{stale?'Previous preview · review changes':reviewed?'Private preview':'Private draft'} · {preview.notes.length} notes · {(preview.media?.length ?? 0) + (preview.resources?.length ?? 0)} files.
         {reviewed && !stale && ' Publishing shares paths and contents.'}</small>
-      {reviewed && !stale && !rollback && <button className="secondary" disabled={busy || !health} onClick={elsewhere}>
-        {vault.github?'ZIP, Cloudflare & GitHub':'Static ZIP & Cloudflare'}</button>}
+      {reviewed && !stale && !rollback && <button className="secondary" disabled={busy || !health} onClick={elsewhere}>Static sites &amp; exports</button>}
       {reviewed && !stale && <button title="Publish on this VaultCMS server" disabled={busy || !health} onClick={publish}><Globe /> {rollback ? `Republish deployment #${rollback}` : vault.publishedAt ? 'Publish update' : 'Publish website'}</button>}
     </div>
     <div className="row">

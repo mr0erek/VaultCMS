@@ -4,7 +4,15 @@ import { downloadSite, errorMessage, formatBytes, request } from './api';
 import { Modal } from './Picker';
 import GitHubReview from './GitHubReview';
 
-const names={zip:'Static ZIP',pages:'Cloudflare Pages',workers:'Workers Static Assets'};
+const names={zip:'Static ZIP',vercel:'Vercel · ZIP',netlify:'Netlify · ZIP',render:'Render Static Site · ZIP',
+  pages:'Cloudflare Pages',workers:'Workers Static Assets'};
+const instructions={
+  zip:'Extract the ZIP and serve the folder over HTTPS.',
+  vercel:'Extract the ZIP. Deploy the project root with vercel.json and its public folder to a dedicated Vercel project.',
+  netlify:'Extract the ZIP. Drop the folder with index.html and _headers into Netlify’s manual deploy screen.',
+  render:'Extract into a new site-only repository. Use render.yaml in an isolated workspace with no existing vaultcms-reader service.',
+};
+const isDownload=(kind:string):kind is keyof typeof instructions=>Object.hasOwn(instructions,kind);
 type Kind=keyof typeof names;
 type RecordItem={
   _id:string;kind:Kind;origin:string;revision:number;status:string;active:boolean;createdAt:string;
@@ -14,6 +22,7 @@ type Overview={destinations:Kind[];history:RecordItem[]};
 type Selection={kind:Kind;revision:number;restore?:string;withdraw?:true};
 type Review={
   approval:string;fingerprint:string;bytes:number;origin?:string;content?:string;
+  config?:{name:string;text:string};
   files:{name:string;size:number;checksum:string}[];
 };
 
@@ -36,7 +45,7 @@ export default function StudioPublishing({endpoint,revision,ready,close,github}:
   },[path]);
   const history=overview?.history.filter(item=>item.kind===kind)??[];
   const active=history.find(item=>item.active);
-  const configured=kind==='zip'||kind==='github'||overview?.destinations.includes(kind);
+  const configured=isDownload(kind)||kind==='github'||overview?.destinations.includes(kind);
   async function run(action:()=>Promise<void>) {
     work(true);report('');tell('');
     try { await action(); }
@@ -58,9 +67,9 @@ export default function StudioPublishing({endpoint,revision,ready,close,github}:
   function approve({approval,kind,revision,restore,withdraw,fingerprint}:Review & Selection) {
     void run(async()=>{
       const body=JSON.stringify({approval,kind,revision,restore,withdraw});
-      if(kind==='zip') {
-        await downloadSite(path,body,fingerprint);
-        tell('Download started. Extract the ZIP and serve the folder over HTTPS.');
+      if(isDownload(kind)) {
+        await downloadSite(path,body,fingerprint,kind);
+        tell('Download started. '+instructions[kind]);
       } else {
         await request(path,{method:'POST',body});
         tell('Request submitted. Check the deployment status below.');
@@ -87,15 +96,17 @@ export default function StudioPublishing({endpoint,revision,ready,close,github}:
           : <p>Publishing exposes all selected text, settings, paths and attachments, including unlisted files. Check the contents before approving.</p>}
         {review.content && <details open={!!review.restore}><summary>Exact public content</summary>
           <pre>{JSON.stringify(JSON.parse(review.content),null,2)}</pre></details>}
+        {review.config && <details><summary>Hosting configuration · {review.config.name}</summary>
+          <pre>{review.config.text}</pre></details>}
         <details><summary>Files and checksums</summary><pre>{review.files.map(f=>`${f.name} · ${formatBytes(f.size)}\n${f.checksum}`).join('\n\n')}</pre></details>
         <div className="actions">
           <button className="secondary" disabled={busy} onClick={()=>setReview(undefined)}>Back</button>
-          <button disabled={busy} onClick={()=>approve(review)}>{kind==='zip'?<><Download/>Approve &amp; download ZIP</>:
+          <button disabled={busy} onClick={()=>approve(review)}>{isDownload(kind)?<><Download/>Approve &amp; download ZIP</>:
             review.withdraw?'Confirm withdrawal':review.restore?'Approve & restore':'Approve & publish'}</button>
         </div>
       </> : <>
         <small>Independent of your VaultCMS server site. Unpublishing on the server leaves external sites online.</small>
-        {kind==='zip' && <small>For static hosting. The ZIP omits the server RSS feed and sitemap. VaultCMS cannot revoke downloaded copies.</small>}
+        {isDownload(kind) && <small>{instructions[kind]} Downloading does not deploy the site. ZIPs omit RSS and sitemap. VaultCMS cannot revoke downloaded copies.</small>}
         {overview && !configured && <p>Connect a dedicated {names[kind]} site to this vault in the server configuration. See SELF-HOSTING.md.</p>}
         {configured && !ready && <small>Use Preview website on your current selection to prepare a new package.</small>}
         {configured && ready && !active && <button disabled={busy} onClick={()=>prepare()}><Globe/>Review package</button>}
