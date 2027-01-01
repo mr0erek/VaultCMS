@@ -306,6 +306,7 @@ export async function loadSnapshot() {
     left:site.design.mapLeft,depth:site.design.mapDepth,expanded:site.design.mapExpanded,
   };
   if (site.design?.rss && /^\/s\/[a-z0-9-]+\/rss\.xml$/.test(site.rssPath)) feed=site.rssPath;
+  if (endpoint==='./site.json' && site.rssPath==='./rss.xml') feed=site.rssPath;
   if(privateView || site.design?.discovery==='noindex') {
     const robots=document.createElement('meta');
     robots.name='robots';

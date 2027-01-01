@@ -44,7 +44,7 @@ const upload = z.object({
 });
 const conflict = 'This vault changed elsewhere. Reload before managing files.';
 const unavailable = 'Attachment storage is unavailable. Check the server storage configuration.';
-const keyFor = (vault: WithId<Vault>, id: string) => `vaultcms/${vault._id.toHexString()}/${id}`;
+export const keyFor = (vault: WithId<Vault>, id: string) => `vaultcms/${vault._id.toHexString()}/${id}`;
 
 async function sendFile(request: Request, response: Response, vault: WithId<Vault>, storage: Storage) {
   const file = vault.media?.find((item) => item.id === request.params.fileId);

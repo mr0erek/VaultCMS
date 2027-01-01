@@ -11,7 +11,9 @@ const manifest = JSON.parse(await readFile(new URL('../../studio/reader-files.js
 const skip = new Set(['vault-recovery.js', 'vault-backup.js', 'vault-archive.js', 'obsidian-vaults.js', 'publication.js']);
 const scope = `(document.querySelector('meta[name="vault-site"]') ? '?site='+document.querySelector('meta[name="vault-site"]').content : location.search)`;
 const text = async (url) => (await readFile(url, 'utf8')).replaceAll('\r\n', '\n');
+const readerFiles = new Set();
 async function emit(name, data) {
+  readerFiles.add(name);
   const file = fileURLToPath(new URL(name, output));
   await mkdir(dirname(file), { recursive: true });
   await writeFile(file, data);
@@ -168,3 +170,7 @@ for (const name of ['graph-lessons', 'canvas-walkthrough']) {
   const module = await text(new URL(`../../scripts/${name}.mjs`, import.meta.url));
   await emit(`${name}.js`, module.replaceAll("from '../dist/", "from './"));
 }
+// Export only the generated reader. Never walk the web root, where Studio
+// bundles, unrelated public files or leftovers from another build may exist.
+await emit('standalone.js',await text(new URL('./reader/standalone.js',import.meta.url)));
+await emit('static-files.json',JSON.stringify([...readerFiles].sort()));
