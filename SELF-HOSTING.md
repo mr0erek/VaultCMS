@@ -86,7 +86,7 @@ In **Site Studio**, select content and choose **Preview website**. Inspect the p
 
 Extract into a **clean** directory and serve its contents over HTTPS. Keep the directory structure and correct MIME types for JavaScript modules and fonts. A subdirectory works with a trailing slash. Opening `index.html` with `file://` may block modules and JSON requests. Use an atomic replacement or a fresh deployment when updating so old attachments disappear. Set `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer` and `Cache-Control: no-store` on the host. Keep private infrastructure and administrator assets off this origin.
 
-The package contains the shared reader, notices, the selected snapshot and its media. Notes use fragment links. The portable ZIP omits the origin-specific RSS feed and sitemap. Connected Cloudflare sites include `rss.xml` for listed notes when RSS is enabled. Server clean paths and per-note sitemaps remain server features. A static site is a public copy; use the vault export for editable content and a [full backup](#backup-restore-and-upgrades) for recovery.
+The package contains the shared reader, notices, the selected snapshot and its media. Notes use fragment links. The portable ZIP omits the origin-specific RSS feed and sitemap. Connected Cloudflare sites include `rss.xml` for listed notes when RSS is enabled. Clean paths and per-note sitemaps are available on the server and the [D1 reader](D1.md). A static site is a public copy; use the vault export for editable content and a [full backup](#backup-restore-and-upgrades) for recovery.
 
 To verify a ZIP independently, save the full review fingerprint before approval. From the repository root, point the desktop verification function at the clean extracted folder:
 
@@ -102,7 +102,7 @@ VaultCMS allows 256 MiB of uncompressed site files including reader assets. The 
 
 These integrations are experimental. Local tests use simulated provider responses. Start with a disposable account or project and public sample material. Use a **dedicated** destination with no other writers, custom admin domains, deployments from Git or unrelated routes. An external publisher can still race the last provider check. Use separate scoped API tokens for each service and limit them to the intended Cloudflare account. Keep tokens out of browser settings, URLs, Git, build arguments, logs and screenshots.
 
-Obtain the vault ID privately from the editor URL: in `#/vault/<workspace>/<vault>` it is the second 24-character value. Set each group in full in the server environment, or leave the entire group empty. Restart the API. The examples and Compose service support both groups, each bound to one vault.
+Obtain the vault ID privately from the editor URL: in `#/vault/<workspace>/<vault>` it is the second 24-character value. Set each group in full in the server environment, or leave the entire group empty. Restart the API. The examples and Compose service support one vault per destination.
 
 | Destination | Prepare in Cloudflare | Server variables |
 | --- | --- | --- |
@@ -111,12 +111,14 @@ Obtain the vault ID privately from the editor URL: in `#/vault/<workspace>/<vaul
 
 The initial Worker deployment ID authorizes replacing that placeholder only. Later deployments must match VaultCMS history. A Worker update replaces the full asset set; never point this at application code or a Worker with bindings. Both adapters enforce 25 MiB per attachment. Confirm [Pages limits](https://developers.cloudflare.com/pages/platform/limits/) and [Workers limits](https://developers.cloudflare.com/workers/platform/limits/) including quotas and billing before publishing. A provider-generated address needs no purchased domain.
 
+For a text-only site with clean URLs, see [Cloudflare Worker + D1](D1.md). This separate destination needs its own Worker, database and six `CF_D1_` settings. The 1 MiB package contains only the selected public JSON. The operator installs the reader code separately. Approval and rollback cover the JSON; withdrawal clears the snapshot and returns HTTP 404 for content routes. The editor continues to use MongoDB.
+
 ### Check status, recover or withdraw
 
 Open **Site Studio → History → Manage external sites** and select the destination. Use **Refresh status** after a slow request, timeout or restart. Refresh checks the recorded operation without uploading again. Check the provider dashboard if the result stays uncertain. A staging failure leaves the previous site in place. If submission may have succeeded, check the public address before assuming the old site is live. A stale staging attempt or a submission with no matching operation and an unchanged destination can be marked failed on refresh after 15 minutes.
 
-- **Review rollback** rebuilds a previous public snapshot. Up to five successful content snapshots per destination are retained. It requires matching reader files and original media bytes; a missing attachment or changed package prevents exact restoration. Inspect and approve again. The private draft remains unchanged.
-- **Review withdrawal** replaces a live deployment with an offline page after confirmation. Pages additionally removes the previous deployment URL after a successful replacement. During `cleanup`, the new production version is live but a previous URL may still work. Refresh to retry cleanup. Workers may retain earlier versions in your account; keep preview URLs disabled.
+- **Review rollback** rebuilds a previous public snapshot. Up to five successful content snapshots per destination are retained. Static packages require matching reader files and original media bytes; a missing attachment or changed package prevents exact restoration. Inspect and approve again. The private draft remains unchanged.
+- **Review withdrawal** replaces a live static deployment with an offline page after confirmation. Pages additionally removes the previous deployment URL after a successful replacement. During `cleanup`, the new production version is live but a previous URL may still work. Refresh to retry cleanup. Workers may retain earlier versions in your account; keep preview URLs disabled.
 - Verify withdrawn paths, earlier URLs and caches independently. Purge caches or remove residual copies in the provider dashboard when necessary. Third-party downloads cannot be revoked. Withdrawing or updating each site is essential before retiring server credentials.
 - Back up `staticPublications` with the rest of the database. Keep external publishing credentials out of restore rehearsals. A restored database may disagree with the current remote deployment. Investigate the difference before publishing; VaultCMS refuses to overwrite an unexpected deployment.
 

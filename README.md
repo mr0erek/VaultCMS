@@ -20,6 +20,8 @@ Both browser profiles require a single owner, MFA, operator access and two separ
 
 **Independent publishing is in development.** [Download a reviewed site for Netlify, Vercel or Render](HOSTING.md#publish-a-static-site) without giving VaultCMS provider credentials. A plain ZIP works with other static hosts. Connected Cloudflare Pages and Workers integrations have local fixture coverage; verify them with a disposable project before relying on them. See [configuration and limits](SELF-HOSTING.md#independent-publishing).
 
+The experimental [Cloudflare Worker + D1 reader](D1.md) serves a reviewed text site with clean note URLs, optional RSS and a sitemap. It accepts up to 1 MiB of public JSON without attachments. Private editing and owner authentication remain on Node and MongoDB.
+
 The experimental [Render and Railway editor templates](HOSTING.md#run-a-private-editor) require private networking, a separately operated HTTPS proxy and a pre-enrolled owner. Public provider domains are suitable for reviewed static sites. Keep the private editor off provider HTTP endpoints that record request paths.
 
 **GitHub workflows (experimental):** [Exchange reviewed documents with a private repository](GITHUB.md#private-document-exchange) from the browser editor, or [build a text-only site in GitHub Actions](GITHUB.md#browser-only-publishing) with a separate approval for GitHub Pages. The Actions template needs a published source revision containing the new builder. Neither workflow has been tested against a live GitHub installation.
