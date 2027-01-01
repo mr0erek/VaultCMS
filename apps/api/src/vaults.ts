@@ -8,7 +8,9 @@ import { isDuplicateKey, type openCollections } from './db.js';
 import type { UploadOptions } from './uploads.js';
 import { describe, mediaRouter, mediaUsage, type Media, type StoredMedia } from './media.js';
 import type { Storage } from './storage.js';
-import { design, pruneEvidence, publicProperties, publicResources, publicSteps, resources, type Resource } from './publication.js';
+import { design, publicProperties, publicResources, publicSteps, resources, type Resource } from './publication.js';
+import { changeNote, file, isPrivate, noteMutation, remember, trashList, validateNotes } from './noteDraft.js';
+import { mongoNotes } from './mongoNotes.js';
 import { ownerCanvas, resourceChanges, type CanvasFields } from './canvas.js';
 import { presetRouter } from './studioPresets.js';
 import { readerTags } from '../../reader-tags.mjs';
@@ -20,11 +22,6 @@ import { contentSync } from './contentSync.js';
 import type { ContentRepository } from './content.js';
 
 const title = z.string().trim().min(1).max(80);
-const path = z.string().trim().min(1).max(240).refine((value) =>
-  /\.(md|markdown)$/i.test(value) && !/[\\:*?"<>|\x00-\x1f]/.test(value) &&
-  value.split('/').every((part) => part && !part.startsWith('.') && !/[. ]$/.test(part))
-);
-const file = z.strictObject({ path, text: z.string().max(256 * 1024) });
 const create = z.strictObject({ name: title, notes: z.array(file).max(300), resources: resources.optional() });
 export const siteSlug = z.string().min(3).max(48).regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/);
 const rulePath = z.string().min(1).max(240).normalize().refine(value=>value==='/' ||
@@ -60,11 +57,7 @@ const mutation = z.discriminatedUnion('action', [
   z.strictObject({ revision, action: z.literal('resources'), resources }),
   z.strictObject({ revision, action: z.literal('rename'), name: title }),
   z.strictObject({ revision, action: z.literal('reviewDeployment'), deployment: revision }),
-  z.strictObject({ revision, action: z.literal('create'), note: file, resources: resources.optional() }),
-  z.strictObject({ revision, action: z.literal('edit'), id: z.uuid(), note: file }),
-  z.strictObject({ revision, action: z.literal('delete'), id: z.uuid() }),
-  z.strictObject({ revision, action: z.literal('restore'), id: z.uuid(), path }),
-  z.strictObject({ revision, action: z.literal('purge'), id: z.uuid() }),
+  z.strictObject({ revision, action: z.literal('create'), note: file, resources }),
   z.strictObject({ revision, action: z.literal('preview'), settings }),
   z.strictObject({ revision, action: z.literal('saveStudio'), settings }),
   z.strictObject({ revision, action: z.literal('publish'), deployment: revision.optional() }),
@@ -114,21 +107,6 @@ export interface Vault extends CanvasFields {
   previewDeployment?: number | null;
   live: Site | null;
   publishedAt: Date | null;
-}
-
-// Newest first. Bound recovery data separately from active notes and the published snapshot.
-function remember(vault: Vault, ...notes: Note[]) {
-  const saved = notes.map(note=>({ ...note, revision: vault.revision, savedAt: vault.updatedAt }));
-  const entries = [...saved, ...(vault.history ?? [])];
-  let remaining = 4 * 1024 * 1024;
-  const versions = new Map<string,number>();
-  return entries.filter((entry, i) => {
-    const count=(versions.get(entry.id) ?? 0)+1;
-    versions.set(entry.id,count);
-    if (i >= 500 || count > 20) return false;
-    remaining -= Buffer.byteLength(JSON.stringify(entry)) + 1;
-    return remaining >= 0;
-  });
 }
 
 function sharedPaths(vault:Vault) {
@@ -184,29 +162,6 @@ function mergeImport(vault: Vault, change: Extract<z.infer<typeof mutation>,{act
   fields.settings.resourcePaths=fields.settings.resourcePaths.filter(p=>existing.has(p));
   if(fields.settings.unlistedResources) fields.settings.unlistedResources=fields.settings.unlistedResources.filter(p=>existing.has(p));
   return {...fields, notes:combined, editedAt, history:remember(vault,...previous)};
-}
-
-function trashList(items: SavedNote[] = []) {
-  return items.map(({ id, path, savedAt }) => ({ id, path, savedAt }));
-}
-
-function validateNotes(notes: Note[]) {
-  if (notes.length > 300 || Buffer.byteLength(JSON.stringify(notes)) > 2 * 1024 * 1024) {
-    return 'This vault exceeds 300 notes or 2 MiB of note data.';
-  }
-  const paths = new Set(notes.map((note) => note.path.normalize().toLowerCase()));
-  if (paths.size !== notes.length) return 'Note paths must be unique, including capitalization variants.';
-  for (const name of paths) {
-    const parts = name.split('/');
-    while (parts.length > 1) {
-      parts.pop();
-      if (paths.has(parts.join('/'))) return 'A note and a folder cannot have the same path.';
-    }
-  }
-}
-
-function isPrivate(path: string) {
-  return path.split('/').some((part) => /^[._]/.test(part)) || /(^|\/)session-[^/]+\.(md|markdown)$/i.test(path);
 }
 
 function publicNote(note: Note, metadata: boolean, approved: Set<string>) {
@@ -363,6 +318,7 @@ export function publicSite(vaults: Collection<Vault>): RequestHandler {
 export function vaultRouter(collections: Awaited<ReturnType<typeof openCollections>>, storage: Storage, options: UploadOptions,
   repository?:ContentRepository) {
   const { vaults, deployments } = collections;
+  const drafts=mongoNotes(vaults);
   const historyKey = (vault: WithId<Vault>) => ({ workspaceId: vault.workspaceId, vaultId: vault._id });
   const recent = (vault: WithId<Vault>) => ({ ...historyKey(vault), archivedAt: { $gt: new Date(Date.now() - 30 * 86400000) } });
   async function deployment(vault: WithId<Vault>, revision: number) {
@@ -461,11 +417,28 @@ export function vaultRouter(collections: Awaited<ReturnType<typeof openCollectio
     response.json(saved);
   });
 
+  // The parent workspace router has already authorized this owner. Handle
+  // Markdown-only changes without loading live content or device grants.
+  router.patch('/:id',express.json({limit:'3mb'}),async (req,res,next)=>{
+    const parsed=noteMutation.safeParse(req.body);
+    if(!parsed.success) return next();
+    const id=objectId(req.params.id);
+    if(!id) return res.status(404).json({error:'Vault not found.'});
+    const result=await changeNote(drafts,{vaultId:String(id),workspaceId:String(res.locals.workspaceId)},parsed.data);
+    return res.status(result.status).json('error' in result?{error:result.error}:result.body);
+  });
+  router.get('/:id/history/:noteId',async (req,res)=>{
+    const id=objectId(req.params.id);
+    const vault=id && await drafts.read({vaultId:String(id),workspaceId:String(res.locals.workspaceId)});
+    if(!vault) return res.status(404).json({error:'Vault not found.'});
+    if(!vault.notes.some(n=>n.id===req.params.noteId)) return res.status(404).json({error:'Note not found.'});
+    return res.json({entries:(vault.history??[]).filter(n=>n.id===req.params.noteId)});
+  });
   router.use('/:id', async (request, response, next) => {
     const _id = objectId(request.params.id);
     const overview=request.method==='GET'&&request.path==='/';
     const projection = overview ? {history:0,'live.notes.text':0,'live.resources.text':0,'fileHistory.text':0} :
-      request.method === 'GET' && !request.path.startsWith('/history/') ? { live: 0, history: 0 } : { live: 0 };
+      request.method === 'GET' ? { live: 0, history: 0 } : { live: 0 };
     const vault = _id && await vaults.findOne({ _id, workspaceId: response.locals.workspaceId }, {
       projection: { ...projection, ...(request.method !== 'PATCH' && { ...(!overview&&{fileHistory:0}), fileTrash: 0 }),
         ...(request.path==='/github' && {history:0,trash:0,canvasDevices:0}) },
@@ -516,14 +489,7 @@ export function vaultRouter(collections: Awaited<ReturnType<typeof openCollectio
     try { return response.json(snapshot(vault)); }
     catch { return response.status(400).json({ error: 'Review your selection in Site Studio.' }); }
   });
-  router.get('/:id/history/:noteId', (request, response) => {
-    const vault: WithId<Vault> = response.locals.vault;
-    const id = request.params.noteId;
-    if (!vault.notes.some((note) => note.id === id)) return response.status(404).json({ error: 'Note not found.' });
-    return response.json({ entries: (vault.history ?? []).filter((entry) => entry.id === id) });
-  });
-
-  router.patch('/:id', express.json({ limit: '3mb' }), async (request, response) => {
+  router.patch('/:id', async (request, response) => {
     const vault: WithId<Vault> = response.locals.vault;
     const parsed = mutation.safeParse(request.body);
     if (!parsed.success) return response.status(400).json({ error: 'Check the note path, size (256K characters), or Studio settings.' });
@@ -550,7 +516,6 @@ export function vaultRouter(collections: Awaited<ReturnType<typeof openCollectio
     const update: Partial<Vault> = { updatedAt: new Date(), previewed: false, previewDeployment: null };
     let preview: Site | undefined;
     let noteId: string | undefined;
-    let restored: Note | undefined;
     if(change.action==='organize') {
       const result=organize(vault,change.command,update.updatedAt!);
       if(typeof result==='string')return response.status(400).json({error:result});
@@ -634,56 +599,16 @@ export function vaultRouter(collections: Awaited<ReturnType<typeof openCollectio
       update.listedSince = {};
       update.publishedAt = null;
     } else {
-      if (change.action === 'create') {
-        if (change.resources) {
-          const files = resourceChanges(vault, change.resources);
-          if (!files) return response.status(409).json({ error: 'File trash is full.' });
-          Object.assign(update, files);
-        }
-        noteId = randomUUID();
-        vault.notes.push({ ...change.note, id: noteId });
-      } else if (change.action === 'restore' || change.action === 'purge') {
-        const item = vault.trash?.find(({ id }) => id === change.id);
-        if (!item) return response.status(404).json({ error: 'This note is no longer in the trash.' });
-        update.trash = vault.trash!.filter(({ id }) => id !== change.id);
-        if (change.action === 'restore') {
-          restored = { path: change.path, text: item.text, id: item.id };
-          vault.notes.push(restored);
-        } else {
-          update.history = (vault.history ?? []).filter(({ id }) => id !== change.id);
-        }
-      } else {
-        const index = vault.notes.findIndex((note) => note.id === change.id);
-        if (index === -1) return response.status(404).json({ error: 'Note not found.' });
-        if (change.action === 'delete' || isPrivate(change.note.path)) {
-          update.settings = { ...vault.settings, included: vault.settings.included.filter((id) => id !== change.id) };
-          if (vault.settings.unlisted) update.settings.unlisted=vault.settings.unlisted.filter(id=>id!==change.id);
-          const design = update.settings.design;
-          if (design?.homeNote === change.id) delete design.homeNote;
-          if (design?.diffNote === change.id) delete design.diffNote;
-          if (design?.featuredNote === change.id) delete design.featuredNote;
-          if (design?.shortcuts) design.shortcuts=design.shortcuts.filter(link=>!('note' in link) || link.note!==change.id);
-          if (design?.projects) for (const project of design.projects) if(project.note===change.id) delete project.note;
-          if (design?.boards) design.boards=pruneEvidence(design.boards,source=>source===change.id);
-        }
-        if (change.action === 'delete') {
-          update.trash = [{ ...vault.notes[index], savedAt: new Date(), revision: vault.revision }, ...(vault.trash ?? [])];
-          if (update.trash.length > 300 || Buffer.byteLength(JSON.stringify(update.trash)) > 2 * 1024 * 1024) {
-            return response.status(400).json({ error: 'Trash is full. Remove or restore a trashed note first.' });
-          }
-          vault.notes.splice(index, 1);
-        } else {
-          update.history = remember(vault, vault.notes[index]);
-          vault.notes[index] = { ...change.note, id: change.id };
-        }
-      }
-      const problem = validateNotes(vault.notes);
-      if (problem) return response.status(400).json({ error: problem });
-      update.notes = vault.notes;
-      const editedAt = { ...vault.editedAt };
-      if (change.action === 'delete' || change.action === 'purge') delete editedAt[change.id];
-      else editedAt[change.action === 'create' ? noteId! : change.id] = update.updatedAt!;
-      update.editedAt = editedAt;
+      // Creating a note from a Canvas also changes the board and its history.
+      // Preserve that compound operation as one MongoDB write.
+      const files=resourceChanges(vault,change.resources);
+      if(!files) return response.status(409).json({error:'File trash is full.'});
+      Object.assign(update,files);
+      noteId=randomUUID();
+      update.notes=[...vault.notes,{...change.note,id:noteId}];
+      const problem=validateNotes(update.notes);
+      if(problem) return response.status(400).json({error:problem});
+      update.editedAt={...vault.editedAt,[noteId]:update.updatedAt!};
     }
 
     if((update.notes||update.resources) && pathsConflict([
@@ -692,8 +617,7 @@ export function vaultRouter(collections: Awaited<ReturnType<typeof openCollectio
       return response.status(400).json({error:'A file and folder cannot share a path.'});
     const result = await vaults.updateOne(
       { _id: vault._id, workspaceId: vault.workspaceId, revision: change.revision },
-      { $set: update, $inc: { revision: 1 },
-        ...(change.action === 'purge' && { $pull: { favoriteIds: change.id } }) },
+      { $set: update, $inc: { revision: 1 } },
     ).catch(error=>{
       if (isDuplicateKey(error) && update.publicSlug) return null;
       throw error;
@@ -707,7 +631,7 @@ export function vaultRouter(collections: Awaited<ReturnType<typeof openCollectio
         media:update.media?.map(describe),folders:update.folders,order:update.order}),
       ...(update.live!==undefined && {livePaths:update.live?[...update.live.notes.map(n=>n.path),
         ...(update.live.media??[]).map(mediaPath),...(update.live.resources??[]).map(f=>f.path)]:[]}),
-      trash: update.trash && trashList(update.trash), restored,
+      trash: update.trash && trashList(update.trash),
     });
   });
   return router;
