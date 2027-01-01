@@ -133,6 +133,8 @@ test('GitHub comparisons restrict writes to the reviewed selection, owner sessio
     assert.equal(res.status,200);
     const plan=await res.json();
     assert.ok(!JSON.stringify(plan).includes('PRIVATE'));
+    assert.deepEqual(plan.listed,['A.md','A.canvas']);
+    assert.equal(plan.hasMedia,false);
     assert.deepEqual(plan.unlisted,['B.md']);
     assert.deepEqual(plan.kept,['Remote.md']);
     return {approval:plan.approval,replace:true};

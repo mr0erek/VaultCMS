@@ -4,7 +4,8 @@ import { Compare } from './ImportFiles';
 
 type Plan={
   repository:string;branch:string;head:string;fingerprint:string;approval:string;
-  changes:(NoteFile & {previous?:string})[];kept:string[];unchanged:number;unlisted:string[];
+  changes:(NoteFile & {previous?:string})[];kept:string[];unchanged:number;
+  listed:string[];unlisted:string[];hasMedia:boolean;
 };
 
 export default function GitHubReview({endpoint,revision,repository,ready,busy,work}:{
@@ -43,7 +44,15 @@ export default function GitHubReview({endpoint,revision,repository,ready,busy,wo
         <strong>{plan.repository} · {plan.branch} · {plan.head.slice(0,12)}</strong>
         <small>{plan.changes.length} changes · {plan.unchanged} unchanged · {plan.kept.length} other files kept on GitHub</small>
         <code>{plan.fingerprint}</code>
-        {!!plan.unlisted.length && <p role="alert">Unlisted status is lost. These files can become listed in a separate site build: {plan.unlisted.join(', ')}</p>}
+        {!!plan.unlisted.length && <p role="alert">The commit omits visibility settings. Keep these paths unlisted in any separate build: {plan.unlisted.join(', ')}</p>}
+        {plan.hasMedia && <p role="alert">Attachments stay in VaultCMS. Check image links and Canvas references before building a text-only site.</p>}
+        <details><summary>Selected paths for GitHub Actions</summary>
+          <p>The commit leaves website.json alone. To use this selection in a separate Actions build, review these paths, choose a title and edit website.json on the default branch.</p>
+          {!plan.listed.some(path=>/\.(md|markdown)$/i.test(path)) && <p role="alert">Actions requires a listed Markdown note.</p>}
+          <textarea aria-label="Suggested website.json" readOnly rows={9} value={JSON.stringify({
+            title:'My site',listed:plan.listed,unlisted:plan.unlisted,noindex:true,
+          },null,2)}/>
+        </details>
         {!!plan.kept.length && <details><summary>Files kept on GitHub</summary><pre>{plan.kept.join('\n')}</pre></details>}
         <div className="import-list">{plan.changes.map(({path,text,previous})=><section key={path}>
           <strong>{previous===undefined?'Add':'Replace'} · {path}</strong>

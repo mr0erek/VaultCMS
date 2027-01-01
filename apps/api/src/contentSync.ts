@@ -54,9 +54,12 @@ export function contentSync(db:Collections,snapshot:(vault:Vault)=>Site,repo?:Co
       if(input.action==='compare') {
         const result=await db.vaults.updateOne(filter,{$set:{gitReview:{digest:proof,expires:new Date(Date.now()+900000)}}});
         if(!result.matchedCount) throw stale();
+        const paths=[...site.notes,...site.resources??[]];
+        const listed=paths.filter(f=>!f.unlisted).map(f=>f.path);
         return res.json({...target,approval:token,fingerprint,
           changes:changes.map(f=>({...f,previous:previous.get(f.path)})),kept:keep.map(f=>f.path),
-          unchanged:outgoing.length-changes.length,unlisted:[...site.notes,...site.resources??[]].filter(f=>f.unlisted).map(f=>f.path)});
+          unchanged:outgoing.length-changes.length,listed,unlisted:paths.filter(f=>f.unlisted).map(f=>f.path),
+          hasMedia:site.media.length>0});
       }
       if(vault.gitReview?.digest!==proof || vault.gitReview.expires<=new Date() ||
         !changes.length || (!input.replace && changes.some(f=>previous.has(f.path)))) throw stale();
