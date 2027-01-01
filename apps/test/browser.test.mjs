@@ -9,6 +9,7 @@ import { EventEmitter, once } from 'node:events';
 import { Readable } from 'node:stream';
 import { fixture } from '../api/test/fixture.mjs';
 import { managedEditor } from './managed.mjs';
+import { localD1 } from './d1.mjs';
 import { candidate } from '../api/dist/githubSite.js';
 import { inkNote } from './ink.mjs';
 import { edgePath } from '../web/reader/edge-path.js';
@@ -341,6 +342,55 @@ test('GitHub Studio approval and opt-in imports keep local and remote changes se
   assert.equal(await editor.innerText(),'Remote');
   assert.equal(await button(page,'New.md').count(),0);
   assert.equal(await page.getByText('View site',{exact:true}).count(),0);
+});
+
+test('D1 Studio approval serves a clean mobile reader and withdrawal removes public routes',async t=>{
+  const {provider,settings,row,get}=await localD1(t);
+  const {page,newPage,click,submit,newNote}=await workspace(t,{}, {publishers:[provider],driver:'disabled'});
+  await click('Create vault');
+  await page.getByLabel('Vault name').fill('Field notes');
+  await submit('Create vault');
+  await newNote('Private','Keep this out of D1');
+  await newNote('Trail','# Field research\n\nSurvey methods');
+  provider.vaultId=page.url().match(/#\/vault\/[a-f0-9]{24}\/([a-f0-9]{24})/)[1];
+  await click('Site Studio');
+  await page.getByLabel('Trail.md',{exact:true}).check();
+  await click('Preview website');
+  await click('Static sites & exports');
+  const dialog=page.getByRole('dialog',{name:'Static sites & exports'});
+  await dialog.getByRole('combobox',{name:'Destination'}).selectOption('d1');
+  await dialog.getByText(/1 MiB maximum/).waitFor();
+  await submit('Review package');
+  const address=settings.origin+'/s/'+settings.slug;
+  await dialog.getByText('Review package · '+address).waitFor();
+  await dialog.getByText('Exact public content').click();
+  const content=await dialog.locator('pre').first().textContent();
+  assert.match(content,/Survey methods/);
+  assert.doesNotMatch(content,/Keep this out/);
+  assert.equal(row().body,null);
+  await submit('Approve & publish');
+  await dialog.getByText(/live · Revision/).waitFor();
+  const visitor=await newPage({viewport:mobile});
+  await visitor.route('**/*',async route=>{
+    const url=new URL(route.request().url());
+    if(url.origin!==settings.origin) return route.abort();
+    const response=await get(url.pathname+url.search);
+    return route.fulfill({status:response.status,headers:Object.fromEntries(response.headers),
+      body:Buffer.from(await response.arrayBuffer())});
+  });
+  await visitor.goto(address);
+  await visitor.locator('.shelf-list a').first().click();
+  await visitor.locator('article.md',{hasText:'Survey methods'}).waitFor();
+  assert.equal(visitor.url(),address+'/n/'+JSON.parse(row().body).notes[0].id);
+  await visitor.reload();
+  await visitor.locator('article.md',{hasText:'Survey methods'}).waitFor();
+  assert.equal(await visitor.locator('link[rel=canonical]').getAttribute('href'),visitor.url());
+  assert.ok(await fits(visitor));
+  await submit('Review withdrawal');
+  await dialog.getByText(/reader will return 404/).waitFor();
+  await submit('Confirm withdrawal');
+  await dialog.getByText(/withdrawn · Withdrawal/).waitFor();
+  assert.equal((await visitor.reload()).status(),404);
 });
 
 test('independent Cloudflare workflow requires approval, reports pending status and withdraws from History',async t=>{

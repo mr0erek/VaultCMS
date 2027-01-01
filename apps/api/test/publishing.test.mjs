@@ -1,12 +1,15 @@
 import assert from 'node:assert/strict';
 import { createHash,randomUUID } from 'node:crypto';
-import { mkdir,writeFile } from 'node:fs/promises';
+import { mkdir,mkdtemp,readFile,readdir,rm,writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import { dirname,join } from 'node:path';
 import { test } from 'node:test';
 import { unzipSync } from 'fflate';
 import { fixture,hasDatabase } from './fixture.mjs';
 import { cloudflarePages,cloudflareWorkers } from '../dist/cloudflare.js';
-import { textFile } from '../dist/staticSite.js';
+import { d1Bundle,textFile } from '../dist/staticSite.js';
+import { localD1,origin,slug } from '../../test/d1.mjs';
+import { prepareReader } from '../../edge/prepare.mjs';
 import { readConfig } from '../dist/config.js';
 import { fingerprint } from '../../../scripts/review-candidate.mjs';
 
@@ -42,6 +45,122 @@ async function studio(t,publishers=[]) {
   return {...f,headers,path,id,vault,settings,patch,post,review,history};
 }
 const error=r=>r.ok?'':r.text();
+
+test('D1 configuration isolates provider credentials and prepares only the Worker and reader',async t=>{
+  const {settings}=await localD1(t);
+  const base={MONGODB_URI:'mongodb://localhost',SESSION_SECRET:randomUUID(),MFA_KEY:'a'.repeat(64),
+    APP_ORIGIN:'https://admin.example',PUBLIC_ORIGIN:'https://public.example'};
+  const env={...base,CF_D1_ACCOUNT_ID:settings.account,CF_D1_DATABASE_ID:settings.database,CF_D1_ORIGIN:origin,
+    CF_D1_SLUG:slug,CF_D1_API_TOKEN:settings.token,CF_D1_VAULT_ID:settings.vaultId};
+  assert.deepEqual(readConfig(env).d1,settings);
+  assert.equal(readConfig({...base,CF_D1_API_TOKEN:''}).d1,undefined);
+  for(const override of [{CF_D1_DATABASE_ID:''},{CF_D1_SLUG:'../path'},{CF_D1_ORIGIN:origin+'/path'},
+    {CF_D1_ORIGIN:'https://example.com'},{PUBLIC_ORIGIN:origin},{CF_D1_API_TOKEN:base.SESSION_SECRET}])
+    assert.throws(()=>readConfig({...env,...override}),/D1/);
+  const dir=await mkdtemp(join(tmpdir(),'d1-fixture-'));
+  t.after(()=>rm(dir,{recursive:true,force:true}));
+  const project=join(dir,'worker');
+  await assert.rejects(prepareReader('relative',env));
+  await assert.rejects(prepareReader(join(process.cwd(),'worker'),env));
+  await prepareReader(project,env);
+  await assert.rejects(prepareReader(project,env));
+  assert.deepEqual((await readdir(project)).sort(),['assets','d1Reader.js','publicPages.js','schema.sql','wrangler.jsonc']);
+  const config=JSON.parse(await readFile(join(project,'wrangler.jsonc'),'utf8'));
+  assert.equal(config.assets.run_worker_first,true);
+  assert.equal(config.preview_urls,false);
+  assert.deepEqual(config.vars,{SITE_ORIGIN:origin,SITE_SLUG:slug});
+  assert.ok(!JSON.stringify(config).includes(settings.token));
+  const files=await readdir(join(project,'assets/reader'));
+  assert.ok(files.includes('endpoint.js') && files.includes('LICENSE.txt') && files.includes('NOTICE.md'));
+  assert.ok(!files.some(name=>['site.json','standalone.js','static-files.json','setup.html'].includes(name)));
+});
+
+test('D1 rejects media, oversized UTF-8, changed bytes and concurrent promotions',async t=>{
+  const {provider,db,row,get}=await localD1(t);
+  const site={title:'Hello',notes:[],media:[],design:{discovery:'noindex'}};
+  assert.throws(()=>d1Bundle({...site,media:[{}]},slug),/attachments/);
+  assert.throws(()=>d1Bundle({...site,title:'€'.repeat(350000)},slug),e=>e.status===413);
+  const bundle=d1Bundle(site,slug);
+  const start=await provider.inspect();
+  const publish=await provider.upload(bundle.files,start);
+  assert.equal(row().body,null);
+  const operation=randomUUID();
+  const remote=await publish(slug,operation);
+  await assert.rejects(publish(slug,randomUUID()),/changed/);
+  assert.equal(await provider.locate(operation,bundle.fingerprint),remote);
+  await assert.rejects(provider.locate(operation,'wrong'),/approved/);
+  assert.equal((await get('/s/research')).headers.get('x-robots-tag'),'noindex');
+  for(const path of ['/s/research/rss.xml','/s/research/sitemap.xml','/s/research?preview=x','/setup',
+    '/reader/index.html','/api/v1/sites/'+'0'.repeat(24),'/api/v1/workspaces','/reader/standalone.js'])
+    assert.equal((await get(path)).status,404,path);
+  const replace=await provider.upload(bundle.files,await provider.inspect());
+  db.exec(`UPDATE vaultcms_site SET body='{"notes":[],"media":[],"title":"Changed"}'`);
+  await assert.rejects(replace(slug,randomUUID()),/changed/);
+  await assert.rejects(provider.inspect(),/outside/);
+  assert.equal((await get('/api/v1/sites/'+row().public_id)).status,404);
+  assert.equal(JSON.parse(row().body).title,'Changed');
+});
+
+test('D1 Studio publishes only reviewed text, reconciles a lost response, rolls back and withdraws',database,async t=>{
+  const {provider,row,requests,settings:connection,get,loseNext}=await localD1(t);
+  const {settings,patch,post,review,history,collections,id,credentials}=await studio(t,[provider]);
+  const data={kind:'d1',revision:1};
+  settings.design.discovery='sitemap';
+  assert.equal((await post(data)).status,409);
+  const preview=async title=>{
+    data.revision=(await patch({action:'preview',revision:data.revision,settings:{...settings,title}})).revision;
+    return review(data);
+  };
+  const stale=await preview('Earlier');
+  const first=await preview(settings.title);
+  assert.equal((await post({...data,approval:stale.approval})).status,409);
+  assert.ok(requests.every(r=>r.sql.startsWith('SELECT') && !JSON.stringify(r).includes('First page')));
+  assert.equal(first.address,origin+'/s/research');
+  assert.equal((await get('/')).status,404);
+  assert.equal((await post({...data,approval:first.approval})).status,204);
+  assert.equal((await post({...data,approval:first.approval})).status,409);
+  assert.equal(row().body,first.content);
+  const site=JSON.parse(first.content);
+  assert.equal(site.rssPath,'/s/research/rss.xml');
+  const api='/api/v1/sites/'+row().public_id;
+  assert.equal(await (await get(api)).text(),first.content);
+  const base='/s/research';
+  const note=base+'/n/'+site.notes[0].id;
+  const html=await (await get(note,{headers:{cookie:'private'}})).text();
+  assert.ok(html.includes('Public · Test &lt;/title&gt; &lt;script&gt;'));
+  assert.equal((await get(base+'/n/'+site.notes[1].id)).headers.get('x-robots-tag'),'noindex');
+  for(const path of [base+'/rss.xml',base+'/sitemap.xml']) {
+    const text=await (await get(path)).text();
+    assert.ok(text.includes(origin+note) && !text.includes(site.notes[1].id));
+  }
+  const entry=(await history())[0];
+  assert.equal(entry.status,'live');
+  const next=await preview('Latest');
+  assert.equal(row().body,first.content);
+  loseNext();
+  assert.equal((await post({...data,approval:next.approval})).status,502);
+  assert.equal((await history())[0].status,'pending');
+  assert.equal((await post({kind:'d1'},undefined,'/refresh')).status,204);
+  assert.equal((await history())[0].status,'live');
+  assert.equal(requests.filter(r=>r.sql.startsWith('UPDATE')).length,2);
+  assert.equal(row().body,next.content);
+  const rollback={...data,restore:entry._id};
+  const plan=await review(rollback);
+  assert.equal(plan.fingerprint,first.fingerprint);
+  assert.equal((await post({...rollback,approval:plan.approval})).status,204);
+  assert.equal(row().body,first.content);
+  const withdrawal={...data,withdraw:true};
+  const {approval}=await review(withdrawal);
+  assert.equal((await post({...withdrawal,approval})).status,204);
+  assert.equal(row().body,null);
+  assert.equal((await history())[0].status,'withdrawn');
+  for(const path of ['/',api,base,note,base+'/rss.xml',base+'/sitemap.xml'])
+    assert.equal((await get(path)).status,404);
+  const transmitted=JSON.stringify([requests,first,await history()]);
+  for(const value of ['PRIVATE_',credentials.slug,id,'Private.md',connection.token,connection.database])
+    assert.ok(!transmitted.includes(value),'Unexpected private material');
+  assert.equal((await collections.vaults.findOne({})).live,null);
+});
 
 test('ZIP approval binds the exact files, session, revision and destination; no draft or admin data',database,async t=>{
   const f=await studio(t);
