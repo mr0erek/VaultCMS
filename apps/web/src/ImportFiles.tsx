@@ -28,7 +28,7 @@ function compareText(file:NoteFile) {
   }
   return file.text;
 }
-function Compare({old,file}:{old?:NoteFile;file:NoteFile}) {
+export function Compare({old,file}:{old?:NoteFile;file:NoteFile}) {
   const [expanded,expand]=useState(false);
   const changes=useMemo(()=>expanded&&old?diffLines(compareText(old),compareText(file),{timeout:80,maxEditLength:1000}):undefined,[old,file,expanded]);
   return <details onToggle={e=>expand(e.currentTarget.open)}><summary>{old?'Compare source':'Preview source'}</summary>
@@ -77,6 +77,7 @@ export default function ImportFiles({vault,endpoint,dropped,busy,working,done}:{
   const [status,setStatus]=useState('');
   const [confirmed,confirmShared]=useState(false);
   const [destination,setDestination]=useState('');
+  const [remote,setRemote]=useState('');
   const started=useRef(false);
   const existing=new Map([...vault.notes,...vault.resources??[]].map(f=>[key(f.path),f]));
   const folders=new Set(treeIndex(vault.media.map(mediaPath),vault.folders).children.keys());
@@ -89,12 +90,15 @@ export default function ImportFiles({vault,endpoint,dropped,busy,working,done}:{
       parts.pop();
     }
   }
-  async function select(files:File[]) {
-    if(!files.length || busy) return;
+  async function select(files:File[],github=false) {
+    if((!files.length && !github) || busy) return;
     working(true); setStatus('Reading files…'); setError(''); confirmShared(false);
-    setRows([]);setMedia([]);setSkipped(0);setInclude(false);
+    setRows([]);setMedia([]);setSkipped(0);setInclude(false);setRemote('');
     try {
-      const input=await readNotes(files,scanMedia);
+      const result=github?await request<{files:NoteFile[];head:string;branch:string}>(endpoint+'/github',
+        {method:'POST',body:JSON.stringify({action:'read',revision:vault.revision})}):undefined;
+      if(result) setRemote(`${result.branch} · ${result.head.slice(0,12)} · ${result.files.length} files`);
+      const input=result?{notes:result.files,resources:[],media:[],skipped:0}:await readNotes(files,scanMedia);
       const uploads=input.media.filter(file=>!vault.media.some(m=>key(m.name)===key(file.name)));
       setMedia(uploads);
       setSkipped(input.skipped+input.media.length-uploads.length);
@@ -103,7 +107,7 @@ export default function ImportFiles({vault,endpoint,dropped,busy,working,done}:{
         const old=existing.get(key(file.path)), warning=check(file);
         const embeds=!resource(file.path)&&file.text.length<=256*1024&&file.text.includes('![')
           ?metadata({...file,id:file.path}).embeds:[];
-        return {file,old,warning,embeds,action:old||warning?'skip':'add',
+        return {file,old,warning,embeds,action:github||old||warning?'skip':'add',
           path:file.path.replace(/(\.[^.]+)$/,' copy$1')};
       }));
     } catch(cause) {setError(cause instanceof Error?cause.message:'Could not read files.');}
@@ -161,7 +165,7 @@ export default function ImportFiles({vault,endpoint,dropped,busy,working,done}:{
   return <div className="import-files">
     <p>Import into <strong>{vault.name}</strong>. Choose the Obsidian vault folder to keep its paths, or choose a destination before selecting individual files.</p>
     {!!folders.size && <label>Destination folder<select value={destination} disabled={busy} onChange={e=>{
-      setDestination(e.target.value);setRows([]);setMedia([]);setSkipped(0);setError('');
+      setDestination(e.target.value);setRows([]);setMedia([]);setSkipped(0);setError('');setRemote('');
     }}>
       <option value="">Vault root</option>
       {[...folders].sort().map(path=><option key={path} value={path}>{path}</option>)}
@@ -170,7 +174,7 @@ export default function ImportFiles({vault,endpoint,dropped,busy,working,done}:{
       <strong>Drop files or a ZIP here</strong>
       <small>Markdown · Canvas · Base{scanMedia?' · Media':''}</small>
       {vault.storage.backend!=='disabled'&&<label className="check"><input type="checkbox" disabled={busy} checked={scanMedia}
-        onChange={e=>{scan(e.target.checked);setRows([]);setMedia([]);setSkipped(0);setError('');}}/>Check for attachments</label>}
+        onChange={e=>{scan(e.target.checked);setRows([]);setMedia([]);setSkipped(0);setError('');setRemote('');}}/>Check for attachments</label>}
       <div className="actions">
         <label className="btn secondary"><FileUp/>Files or ZIP<input className="file-picker" type="file" multiple disabled={busy}
           accept={`.md,.markdown,.base,.canvas,.zip${scanMedia?','+mediaExtensions:''}`} onChange={e=>{void select([...e.target.files??[]]);e.target.value='';}}/></label>
@@ -178,6 +182,9 @@ export default function ImportFiles({vault,endpoint,dropped,busy,working,done}:{
           {...{webkitdirectory:''}} onChange={e=>{void select([...e.target.files??[]]);e.target.value='';}}/></label>
       </div>
     </div>
+    {vault.github && <button className="secondary" disabled={busy} onClick={()=>void select([],true)}>
+      Compare GitHub files · {vault.github}</button>}
+    {remote && <small>{remote}. Choose files to import privately. Replacing a file also replaces its frontmatter and private Canvas fields. Keep both to preserve the original.</small>}
     {!!(rows.length+media.length+skipped) && <>
       <small>{rows.filter(r=>!r.old).length} new · {rows.filter(r=>r.old&&r.old.text!==r.file.text).length} modified · {rows.filter(r=>r.old?.text===r.file.text).length} unchanged · {skipped} excluded (unsupported, private or existing media)</small>
       <div className="import-list">{rows.map(({old,file,action,path,warning},i)=>{

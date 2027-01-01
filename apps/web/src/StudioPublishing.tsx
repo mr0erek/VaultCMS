@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Download, Globe, RefreshCw } from 'lucide-react';
 import { downloadSite, errorMessage, formatBytes, request } from './api';
 import { Modal } from './Picker';
+import GitHubReview from './GitHubReview';
 
 const names={zip:'Static ZIP',pages:'Cloudflare Pages',workers:'Workers Static Assets'};
 type Kind=keyof typeof names;
@@ -16,12 +17,12 @@ type Review={
   files:{name:string;size:number;checksum:string}[];
 };
 
-export default function StudioPublishing({endpoint,revision,ready,close}:{
-  endpoint:string;revision:number;ready:boolean;close:()=>void;
+export default function StudioPublishing({endpoint,revision,ready,close,github}:{
+  endpoint:string;revision:number;ready:boolean;close:()=>void;github?:string;
 }) {
   const path=endpoint+'/publishing';
   const [overview,setOverview]=useState<Overview>();
-  const [kind,select]=useState<Kind>('zip');
+  const [kind,select]=useState<Kind|'github'>('zip');
   const [review,setReview]=useState<(Review & Selection)>();
   const [busy,work]=useState(false);
   const [error,report]=useState('');
@@ -35,7 +36,7 @@ export default function StudioPublishing({endpoint,revision,ready,close}:{
   },[path]);
   const history=overview?.history.filter(item=>item.kind===kind)??[];
   const active=history.find(item=>item.active);
-  const configured=kind==='zip'||overview?.destinations.includes(kind);
+  const configured=kind==='zip'||kind==='github'||overview?.destinations.includes(kind);
   async function run(action:()=>Promise<void>) {
     work(true);report('');tell('');
     try { await action(); }
@@ -47,6 +48,7 @@ export default function StudioPublishing({endpoint,revision,ready,close}:{
     }
   }
   function prepare(extra:Partial<Selection>={}) {
+    if(kind==='github') return;
     const input={kind,revision,...extra};
     void run(async()=>{
       const data=await request<Review>(path,{method:'POST',body:JSON.stringify(input)});
@@ -69,14 +71,15 @@ export default function StudioPublishing({endpoint,revision,ready,close}:{
   return <Modal title="Static sites & exports" wide busy={busy} close={close}>
     <div className="static-publishing">
       <label>Destination
-        <select disabled={busy || !!review} value={kind} onChange={e=>{select(e.target.value as Kind);tell('');report('');}}>
+        <select disabled={busy || !!review} value={kind} onChange={e=>{select(e.target.value as Kind|'github');tell('');report('');}}>
           {Object.entries(names).map(([id,title])=><option key={id} value={id}>{title}</option>)}
+          {github && <option value="github">GitHub · private documents</option>}
         </select>
       </label>
       {error && <p role="alert" className="danger">{error}</p>}
-      {busy && <small role="status">Checking files and deployment status…</small>}
+      {busy && kind!=='github' && <small role="status">Checking files and deployment status…</small>}
       {notice && <p role="status">{notice}</p>}
-      {review ? <>
+      {kind==='github'?<GitHubReview {...{endpoint,revision,ready,busy,work}} repository={github!}/>:review ? <>
         <strong>{review.withdraw?'Take this site offline':review.restore?'Restore an earlier snapshot':'Review package'}{review.origin && ` · ${review.origin}`}</strong>
         <small>{review.files.length} files · {formatBytes(review.bytes)} · SHA-256</small>
         <code>{review.fingerprint}</code>

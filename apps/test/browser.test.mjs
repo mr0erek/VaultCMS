@@ -162,6 +162,51 @@ test('unified Explorer reorders folders and files, resolves bare images and publ
   await visitor.locator('.photo-view').waitFor({state:'detached'});
 });
 
+test('GitHub Studio approval and opt-in imports keep local and remote changes separate',async t=>{
+  const writes=[];
+  const repository={name:'example/writing',identity:'demo',
+    read:async()=>({ref:'demo',head:'a'.repeat(40),files:[{path:'First.md',text:'Remote'},{path:'New.md',text:'New'}]}),
+    commit:async(_base,files,validate)=>{await validate();writes.push(files);return 'b'.repeat(40);}};
+  const {page,click,submit,newNote,editor}=await workspace(t,{}, {repository});
+  await click('Create vault');
+  await page.getByLabel('Vault name').fill('Writing');
+  await submit('Create vault');
+  await newNote('First','Local');
+  repository.vaultId=page.url().match(/#\/vault\/[a-f0-9]{24}\/([a-f0-9]{24})/)[1];
+  await page.reload();
+  await click('Site Studio');
+  await page.getByLabel('First.md',{exact:true}).check();
+  await click('Preview website');
+  await click('ZIP, Cloudflare & GitHub');
+  const dialog=page.getByRole('dialog',{name:'Static sites & exports'});
+  await dialog.getByRole('combobox',{name:'Destination'}).selectOption('github');
+  await submit('Compare with GitHub');
+  await dialog.getByText('Compare source').click();
+  await dialog.locator('.import-diff ins',{hasText:'Local'}).waitFor();
+  assert.equal(writes.length,0);
+  assert.ok(await button(dialog,'Approve GitHub commit').isDisabled());
+  await page.setViewportSize(mobile);
+  assert.ok(await dialog.evaluate(d=>d.scrollWidth<=d.clientWidth));
+  await dialog.getByLabel(/Replace 1 changed GitHub/).check();
+  await submit('Approve GitHub commit');
+  await dialog.getByText(/Saved 1 file/).waitFor();
+  assert.deepEqual(writes,[[{path:'First.md',text:'Local'}]]);
+  await submit('Close');
+  await page.setViewportSize({width:1280,height:840});
+  await click('Editor');
+  await click('Import files');
+  await submit('Compare GitHub files · example/writing');
+  const action=page.getByLabel('Action for First.md');
+  assert.equal(await action.inputValue(),'skip');
+  assert.equal(await page.getByLabel('Action for New.md').inputValue(),'skip');
+  await action.selectOption('replace');
+  await submit('Import selected (1)');
+  await page.getByText(/Imported 1 file privately/).waitFor();
+  assert.equal(await editor.innerText(),'Remote');
+  assert.equal(await button(page,'New.md').count(),0);
+  assert.equal(await page.getByText('View site',{exact:true}).count(),0);
+});
+
 test('independent Cloudflare workflow requires approval, reports pending status and withdraws from History',async t=>{
   let current=null,ready=false;
   const uploads=[];

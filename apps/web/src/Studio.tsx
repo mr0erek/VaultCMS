@@ -387,7 +387,7 @@ export default function Studio({vault,settings,workspaceId,endpoint,busy,savingS
       </div>}
     </section>
     {publishing && <Suspense fallback={<small>Opening destinations…</small>}>
-      <Publishing key={vault.revision} endpoint={endpoint} revision={vault.revision}
+      <Publishing key={vault.revision} endpoint={endpoint} revision={vault.revision} github={vault.github}
         ready={!!preview?.reviewed && !stale && !rollback} close={()=>openPublishing(false)}/>
     </Suspense>}
   </main>;

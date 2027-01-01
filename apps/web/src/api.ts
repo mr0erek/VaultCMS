@@ -91,6 +91,7 @@ export interface Revision extends Note { savedAt: string; revision: number }
 export type SavedItem = { kind: 'search'; name: string; query: string } | { kind: 'collection'; name: string; ids: string[] };
 export interface Library { version: number; entries: SavedItem[] }
 export interface Vault extends VaultItem {
+  github?:string;
   folders?:string[];
   order?:string[];
   livePaths?:string[];
