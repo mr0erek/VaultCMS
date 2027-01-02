@@ -5,6 +5,9 @@ import { describe,editorView } from './editorView.js';
 import { mediaPath } from '../../vault-paths.mjs';
 import { withoutAttachment,type MediaStore } from './mediaDraft.js';
 import type { StoredMedia } from './media.js';
+import { checksum,split } from './sqlChunks.js';
+import { siteSchema,siteWrites,sqlSites } from './sqlStudio.js';
+import type { StudioDraft,StudioStore,StudioWrite } from './studioDraft.js';
 import type { ExplorerDraft,ExplorerStore } from './explorerDraft.js';
 import { library } from './vaultSchema.js';
 
@@ -36,6 +39,7 @@ export const draftSchema=[
   ) STRICT`,
   `CREATE TABLE private_note_heads (
     workspace TEXT NOT NULL, vault TEXT NOT NULL, revision INTEGER NOT NULL CHECK(revision>0),
+    public_slug TEXT UNIQUE, published_at TEXT,
     name TEXT NOT NULL, name_key TEXT NOT NULL, updated_at TEXT NOT NULL,
     overview TEXT NOT NULL CHECK(json_type(overview,'$.notes') IS 'array'),
     generation TEXT NOT NULL, parts INTEGER NOT NULL CHECK(parts BETWEEN 1 AND 33),
@@ -56,6 +60,7 @@ export const draftSchema=[
     PRIMARY KEY(workspace,vault,note),
     FOREIGN KEY(workspace,vault) REFERENCES private_note_heads(workspace,vault)
   ) STRICT`,
+  siteSchema,
 ];
 
 const invalid=()=>new Error('Incomplete or invalid private note draft.');
@@ -64,22 +69,18 @@ function scope({workspaceId,vaultId}:DraftKey) {
   return [workspaceId,vaultId];
 }
 
-async function checksum(text:string) {
-  const bytes=new TextEncoder().encode(text);
-  if(bytes.length>16*1024**2) throw invalid();
-  const hash=await crypto.subtle.digest('SHA-256',bytes);
-  return Array.from(new Uint8Array(hash),b=>b.toString(16).padStart(2,'0')).join('');
-}
-
-// Stored otherPaths contains only paths external to these two editors.
-// Each editor sees the other's paths, never its text or recovery records.
-type Stored=NoteDraft & Pick<ExplorerDraft,'resources'|'fileHistory'|'fileTrash'|'order'> & {media?:StoredMedia[]};
+type Publication=Pick<StudioDraft,'publicSlug'|'publishedAt'|'listedSince'|'previewed'|'previewDeployment'|'draftPreviewRevision'> & {
+  live?:{title:string;notes:{id:string;path:string}[];media:{id:string;path?:string;name:string}[];resources:{path:string}[]};
+};
+type Stored=NoteDraft & Pick<ExplorerDraft,'resources'|'fileHistory'|'fileTrash'|'order'> &
+  {media?:StoredMedia[];publication?:Publication};
 function encode(draft:Stored) {
-  // Keep grants, live content and pending reviews out of SQL.
+  // Only paths, identifiers and publication state travel with the draft.
   const {revision,updatedAt,notes,settings,editedAt,history,trash,folders,otherPaths}=draft;
   const {resources,fileHistory,fileTrash,order,media}=draft;
   return JSON.stringify({revision,updatedAt,notes,settings,editedAt,history,trash,folders,otherPaths,
-    resources,fileHistory,fileTrash,order,media:media?.map(file=>({...describe(file),backend:file.backend}))});
+    resources,fileHistory,fileTrash,order,media:media?.map(file=>({...describe(file),backend:file.backend})),
+    publication:draft.publication});
 }
 
 function date(value:unknown) {
@@ -95,6 +96,9 @@ function decode(text:string,revision:unknown):Stored {
     if(!Number.isSafeInteger(revision) || draft.revision!==revision || !Array.isArray(draft.notes) ||
       !Array.isArray(draft.otherPaths) || !Array.isArray(draft.settings.included)) throw invalid();
     draft.updatedAt=date(draft.updatedAt);
+    const published=draft.publication;
+    if(published?.publishedAt) published.publishedAt=date(published.publishedAt);
+    if(published?.listedSince) published.listedSince=Object.fromEntries(Object.entries(published.listedSince).map(([id,v])=>[id,date(v)]));
     if(draft.editedAt) draft.editedAt=Object.fromEntries(Object.entries(draft.editedAt).map(([id,v])=>[id,date(v)]));
     for(const entry of [...draft.history??[],...draft.trash??[]]) entry.savedAt=date(entry.savedAt);
     for(const entry of [...draft.fileHistory??[],...draft.fileTrash??[]]) entry.at=date(entry.at);
@@ -102,56 +106,63 @@ function decode(text:string,revision:unknown):Stored {
   } catch { throw invalid(); }
 }
 
-// At most three UTF-8 bytes per UTF-16 code unit. Keep every row below
-// D1's 2 MB limit without splitting a supplementary character across rows.
-function split(text:string) {
-  const parts=[];
-  for(let start=0;start<text.length;) {
-    let end=Math.min(text.length,start+512*1024);
-    if(/[\ud800-\udbff]/.test(text[end-1])) end--;
-    parts.push(text.slice(start,end));
-    start=end;
-  }
-  return parts;
-}
-
-export function sqlNotes(db:Database):NoteStore & ResourceStore & ExplorerStore & MediaStore & {
-  initialize(key:DraftKey,draft:Stored,name:string):Promise<boolean>;
+export function sqlNotes(db:Database):NoteStore & ResourceStore & ExplorerStore & MediaStore & StudioStore & {
+  initialize(key:DraftKey,draft:Omit<Stored,'publication'|'media'>,name:string):Promise<boolean>;
   rename(key:DraftKey,revision:number,name:string):ReturnType<WorkspaceStore['renameVault']>;
 } {
   type RecordRead={workspaceId:string;vaultId:string;generation:string;draft:Stored};
-  const expected=new WeakMap<NoteDraft|ResourceDraft|ExplorerDraft,RecordRead>();
-  function original(key:DraftKey,view:NoteDraft|ResourceDraft|ExplorerDraft) {
+  const sites=sqlSites(db);
+  const expected=new WeakMap<NoteDraft|ResourceDraft|ExplorerDraft|StudioDraft,RecordRead>();
+  function original(key:DraftKey,view:NoteDraft|ResourceDraft|ExplorerDraft|StudioDraft) {
     const record=expected.get(view);
     return record && record.workspaceId===key.workspaceId && record.vaultId===key.vaultId ? record : null;
   }
   const prepare=(sql:string,...args:Value[])=>db.prepare(sql).bind(...args);
   const match='workspace=? AND vault=?';
   const owns=`EXISTS(SELECT 1 FROM private_note_heads WHERE ${match} AND generation=?)`;
-  async function commit(key:DraftKey,draft:Stored,options:{previous?:string;purge?:string;name?:string;expires?:Date}) {
-    const {previous,purge,name}=options;
+  async function commit(key:DraftKey,draft:Stored,options:{previous?:string;purge?:string;name?:string;expires?:Date;studio?:StudioWrite}) {
+    const {previous,purge,name,studio}=options;
     const ids=scope(key);
     const generation=crypto.randomUUID();
+    // Every content write expires approval. Only a fresh Studio review can
+    // enable it again. Preferences never touch the draft or its generation.
+    if(draft.publication || studio) {
+      const publication:Publication={publishedAt:null,...draft.publication,previewed:studio?.previewed??false,
+        previewDeployment:studio?.previewDeployment??null,draftPreviewRevision:studio?.draftPreviewRevision};
+      if(studio?.publicSlug) publication.publicSlug=studio.publicSlug;
+      if(studio?.live!==undefined) {
+        const {live}=studio;
+        publication.publishedAt=studio.publishedAt??null;
+        publication.listedSince=studio.listedSince;
+        publication.live=live?{title:live.title,notes:live.notes.map(({id,path})=>({id,path})),
+          media:live.media.map(({id,name,path})=>({id,name,path})),resources:(live.resources??[]).map(({path})=>({path}))}:undefined;
+      }
+      draft={...draft,publication};
+    }
+    const live=draft.publication?.live,slug=draft.publication?.publicSlug??null;
     const body=encode(draft);
     const digest=await checksum(body);
     const parts=split(body);
     // Update dashboard paths and favorite membership checks in the same write.
     const overview=JSON.stringify({notes:draft.notes.map(({id,path})=>({id,path})),editedAt:draft.editedAt,
-      siteTitle:draft.settings.title,trashCount:draft.trash?.length??0,mediaCount:draft.media?.length??0,
+      siteTitle:live?.title??draft.settings.title,publishedIds:live?.notes.map(n=>n.id)??[],
+      trashCount:draft.trash?.length??0,mediaCount:draft.media?.length??0,
       mediaBytes:(draft.media??[]).reduce((sum,f)=>sum+f.size,0)});
     const nameKey=name?.normalize().toLowerCase()??null;
-    const params=[generation,parts.length,digest,draft.updatedAt.toISOString(),overview,name??null,nameKey,...ids,draft.revision];
+    const params=[generation,parts.length,digest,draft.updatedAt.toISOString(),overview,name??null,nameKey];
     // A losing compare-and-set must also skip every following statement.
     // Gate them on a fresh generation known only to this batch.
     const head=previous
       ?prepare(`UPDATE private_note_heads SET generation=?,parts=?,checksum=?,updated_at=?,overview=?,
-        name=coalesce(?,name),name_key=coalesce(?,name_key),revision=revision+1
+        name=coalesce(?,name),name_key=coalesce(?,name_key),revision=revision+1,public_slug=?,published_at=?
         WHERE ${match} AND revision=?-1 AND generation=?
         AND NOT EXISTS(SELECT 1 FROM private_note_heads WHERE workspace=? AND vault<>? AND name_key=?)
-        ${options.expires?"AND unixepoch('subsec')*1000<?":''} RETURNING generation`,...params,previous,...ids,nameKey,
+        AND NOT EXISTS(SELECT 1 FROM private_note_heads WHERE public_slug=? AND NOT (${match}))
+        ${options.expires?"AND unixepoch('subsec')*1000<?":''} RETURNING generation`,
+        ...params,slug,draft.publication?.publishedAt?.toISOString()??null,...ids,draft.revision,previous,...ids,nameKey,slug,...ids,
         ...(options.expires?[options.expires.getTime()]:[]))
       :prepare(`INSERT INTO private_note_heads(generation,parts,checksum,updated_at,overview,name,name_key,workspace,vault,revision)
-        VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT DO NOTHING RETURNING generation`,...params);
+        VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT DO NOTHING RETURNING generation`,...params,...ids,draft.revision);
     const statements=[head,
       prepare(`DELETE FROM private_note_parts WHERE ${match} AND ${owns}`,...ids,...ids,generation),
       ...parts.map((part,i)=>prepare(`INSERT INTO private_note_parts(workspace,vault,generation,position,body)
@@ -159,6 +170,7 @@ export function sqlNotes(db:Database):NoteStore & ResourceStore & ExplorerStore 
     ];
     if(purge) statements.push(prepare(`DELETE FROM private_note_favorites WHERE ${match} AND note=? AND ${owns}`,
       ...ids,purge,...ids,generation));
+    if(studio) statements.push(...await siteWrites(db,key,generation,draft.revision-1,studio));
     const results=await db.batch(statements);
     if(results.length!==statements.length || results.some(r=>!r.success)) throw invalid();
     return results[0].results[0]?.generation===generation;
@@ -201,12 +213,32 @@ export function sqlNotes(db:Database):NoteStore & ResourceStore & ExplorerStore 
     } catch { throw invalid(); }
   }
   return {
+    ...sites,
+    async readStudio(key) {
+      const record=await load(key);
+      if(!record) return null;
+      const {revision,notes,resources,settings,media,order,publication,otherPaths}=record.draft;
+      if(otherPaths.length) throw invalid();
+      const {live,...state}=publication??{live:undefined,previewed:false,publishedAt:null};
+      const view={revision,notes,resources,settings,media:media?.map(describe),order,...state};
+      expected.set(view,record);
+      return view;
+    },
+    async saveStudio(key,before,write) {
+      const record=original(key,before);
+      if(!record) return 'conflict';
+      const saved=await commit(key,{...record.draft,revision:record.draft.revision+1,updatedAt:write.updatedAt,
+        settings:write.settings??record.draft.settings},{previous:record.generation,studio:write});
+      if(saved) return 'saved';
+      if(write.publicSlug && write.publicSlug!==before.publicSlug && await sites.addressTaken(write.publicSlug)) return 'taken';
+      return 'conflict';
+    },
     async readMedia(key) {
       const record=await load(key);
       if(!record) return null;
       const {revision,notes,resources,folders,settings,media,otherPaths}=record.draft;
       if(otherPaths.length) throw invalid();
-      return {revision,folders,settings,media,notes:notes.map(({path})=>({path})),
+      return {revision,folders,settings,media,live:record.draft.publication?.live,notes:notes.map(({path})=>({path})),
         resources:resources?.map(({path})=>({path}))};
     },
     async attach(key,revision,file,expires) {
@@ -219,6 +251,7 @@ export function sqlNotes(db:Database):NoteStore & ResourceStore & ExplorerStore 
     async detach(key,before,file) {
       const record=await load(key);
       if(!record || record.draft.revision!==before.revision || record.draft.otherPaths.length ||
+        record.draft.publication?.live?.media.some(f=>f.id===file.id) ||
         !record.draft.media?.some(f=>f.id===file.id && f.backend===file.backend)) return false;
       return commit(key,{...record.draft,media:record.draft.media.filter(f=>f.id!==file.id),
         settings:withoutAttachment(record.draft.settings,file.id),updatedAt:new Date(),revision:before.revision+1},
@@ -232,12 +265,12 @@ export function sqlNotes(db:Database):NoteStore & ResourceStore & ExplorerStore 
       if(!record && !prefs) return null;
       const name=head.results[0]?.name;
       if(!record || !prefs || typeof name!=='string') throw invalid();
-      return editorView(key.vaultId,{...record.draft,...prefs,name,publishedAt:null,previewed:false});
+      return editorView(key.vaultId,{...record.draft,...prefs,name,publishedAt:null,previewed:false,...record.draft.publication});
     },
     async readTree(key) {
       const record=await load(key);
       if(!record) return null;
-      const {otherPaths,media,...content}=record.draft;
+      const {otherPaths,media,publication,...content}=record.draft;
       if(otherPaths.length) throw invalid();
       const view={...content,media:media?.map(describe)};
       expected.set(view,record);
@@ -256,7 +289,7 @@ export function sqlNotes(db:Database):NoteStore & ResourceStore & ExplorerStore 
     },
     async initialize(key,draft,name) {
       if(draft.revision!==1 || !name) throw invalid();
-      return commit(key,draft,{name});
+      return commit(key,{...draft,publication:undefined,media:undefined},{name});
     },
     async rename(key,revision,name) {
       const record=await load(key);
@@ -271,7 +304,7 @@ export function sqlNotes(db:Database):NoteStore & ResourceStore & ExplorerStore 
     async read(key) {
       const record=await load(key);
       if(!record) return null;
-      const {resources,fileHistory,fileTrash,order,media,...view}=record.draft;
+      const {resources,fileHistory,fileTrash,order,media,publication,...view}=record.draft;
       view.otherPaths=[...(resources??[]).map(f=>f.path),...(media??[]).map(mediaPath),...view.otherPaths];
       expected.set(view,record);
       return view;

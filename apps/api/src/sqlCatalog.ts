@@ -8,11 +8,11 @@ const newId=()=>Array.from(crypto.getRandomValues(new Uint8Array(12)),b=>b.toStr
 const workspace=z.strictObject({id:identifier,name:z.string()});
 const timestamp=z.iso.datetime().transform(text=>new Date(text));
 const summary=z.object({id:identifier,name:z.string(),updatedAt:timestamp,revision:z.int().positive(),
-  count:z.int().nonnegative(),mediaBytes:z.int().nonnegative()});
+  count:z.int().nonnegative(),mediaBytes:z.int().nonnegative(),publishedAt:timestamp.nullable()});
 const detail=z.strictObject({
   notes:z.array(z.strictObject({id:z.uuid(),path:z.string()})).max(300),
   editedAt:z.record(z.uuid(),timestamp).optional(),siteTitle:z.string(),trashCount:z.int().nonnegative(),
-  mediaCount:z.int().nonnegative(),mediaBytes:z.int().nonnegative(),
+  mediaCount:z.int().nonnegative(),mediaBytes:z.int().nonnegative(),publishedIds:z.array(z.uuid()).max(300),
 });
 
 // Private compatibility tests only.
@@ -50,15 +50,16 @@ export function sqlCatalog(db:Database):Catalog {
           // No note text, file history or saved queries are needed to list a workspace.
           const extra=overview?`,h.overview,(SELECT json_group_array(note) FROM private_note_favorites f
             WHERE f.workspace=h.workspace AND f.vault=h.vault) AS favorites`:'';
-          const rows=await query(`SELECT vault AS id,name,updated_at AS updatedAt,revision,
+          const rows=await query(`SELECT vault AS id,name,updated_at AS updatedAt,revision,public_slug,published_at AS publishedAt,
             json_extract(overview,'$.mediaBytes') AS mediaBytes,json_array_length(overview,'$.notes') AS count${extra} FROM private_note_heads h
             WHERE workspace=? ORDER BY updated_at DESC`,id);
           return rows.map(row=>{
-            const item:VaultItem={...summary.parse(row),publishedAt:null};
+            const item:VaultItem=summary.parse(row);
+            if(typeof row.public_slug==='string') item.publicSlug=row.public_slug;
             if(!overview) return item;
             const data=detail.parse(JSON.parse(String(row.overview)));
             const favoriteIds=z.array(z.uuid()).parse(JSON.parse(String(row.favorites)));
-            return {...item,...data,favoriteIds,publishedIds:[]};
+            return {...item,...data,favoriteIds};
           });
         },
         async createVault({name,nameKey,...draft}) {
