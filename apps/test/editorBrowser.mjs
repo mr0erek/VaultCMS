@@ -1,0 +1,61 @@
+import assert from 'node:assert/strict';
+import { chromium } from 'playwright';
+import { origin,publicOrigin } from './editorContract.mjs';
+
+export async function exerciseBrowser({credentials,codes},send) {
+  const browser=await chromium.launch({executablePath:process.env.TEST_BROWSER_PATH||undefined});
+  try {
+    const context=await browser.newContext({serviceWorkers:'block'});
+    context.setDefaultTimeout(20000);
+    const page=await context.newPage();
+    let errors=0;
+    page.on('pageerror',()=>errors++);
+    // All browser requests are intercepted. Let the browser manage Secure
+    // cookies, Origin, CSP and CSRF, and never contact a real HTTPS host.
+    await context.route('**/*',async route=>{
+      const req=route.request(),url=new URL(req.url());
+      if(url.origin!==origin) return route.abort();
+      const headers=Object.fromEntries(Object.entries(await req.allHeaders()).filter(([k])=>
+        ['cookie','origin','user-agent','x-csrf-token','content-type'].includes(k)));
+      const response=await send(url.href,{method:req.method(),headers,body:req.postDataBuffer()??undefined});
+      await route.fulfill({status:response.status,headers:Object.fromEntries(response.headers),
+        body:Buffer.from(await response.arrayBuffer())});
+    });
+    const click=(name,scope=page)=>scope.getByRole('button',{name,exact:true}).click();
+    const submit=name=>click(name,page.getByRole('dialog'));
+    await page.goto(origin+'/'+credentials.slug);
+    await page.getByLabel('Email').fill(credentials.email);
+    await page.getByLabel('Password').fill(credentials.password);
+    await page.getByLabel('Authenticator or recovery code').fill(codes[1]);
+    await click('Sign in');
+    await click('Create vault');
+    const [cookie]=await context.cookies(origin);
+    assert.ok(cookie.name==='__Host-vaultcms.sid' && cookie.httpOnly && cookie.secure && cookie.sameSite==='Strict');
+    assert.equal((await context.cookies(publicOrigin)).length,0);
+    await page.getByLabel('Vault name').fill('Browser rehearsal');
+    await submit('Create vault');
+    await click('New note');
+    await page.getByLabel('Note path').fill('Research');
+    await submit('Create note');
+    await page.getByRole('dialog').waitFor({state:'hidden'});
+    const editor=page.locator('.cm-content');
+    await editor.click();
+    await page.keyboard.insertText('# Field observations');
+    await page.getByText('Saved',{exact:true}).waitFor();
+    await page.reload();
+    assert.equal(await editor.innerText(),'# Field observations');
+    await click('Site Studio');
+    await page.getByLabel('Research.md',{exact:true}).check();
+    await click('Preview website');
+    const frame=page.frameLocator('iframe[title="Private website preview"]');
+    await frame.locator('.shelf-list a').first().click();
+    await frame.locator('article.md h1',{hasText:'Field observations'}).waitFor();
+    await page.goto(origin+'/');
+    await page.getByLabel('Account menu').click();
+    await click('Sign out');
+    await page.getByText(/Session closed/).waitFor();
+    assert.equal((await context.cookies(origin)).length,0);
+    assert.equal((await page.goto(origin+'/reader/index.html')).status(),404);
+    assert.equal(errors,0);
+  } finally {await browser.close();}
+}
