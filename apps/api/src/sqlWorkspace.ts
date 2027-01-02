@@ -4,20 +4,20 @@ import { newVault } from './catalog.js';
 import { empty,fail,input,json,missing } from './editorHttp.js';
 import { changeFiles,fileMutation,fileState } from './resourceDraft.js';
 import { sqlCatalog } from './sqlCatalog.js';
+import { mediaRequest,mediaUsage,type PrivateMedia } from './sqlMedia.js';
 import { sqlNotes,type Database } from './sqlNotes.js';
 import { releaseInput,workspaceInput } from './validation.js';
 import { vaultCommands } from './vaultCommands.js';
 import { library } from './vaultSchema.js';
 import { changePreset,releaseHistoryLimit as limit,serializeRelease } from './workspaceRecords.js';
 
-export const storage={backend:'disabled',accountMediaBytes:0,fileLimit:0,vaultLimit:0,countLimit:0};
 const identifier=/^[a-f0-9]{24}$/;
 const favorite=z.strictObject({id:z.uuid(),favorite:z.boolean()});
 const absent=()=>fail(404,'Vault not found.');
 
 // The session guard applies to the same workspace used to construct every
 // draft key. Request bodies can never choose the owner or a different parent.
-export async function workspaceRequest(request:Request,url:URL,owner:string,scope:(workspace?:string)=>Database) {
+export async function workspaceRequest(request:Request,url:URL,owner:string,scope:(workspace?:string)=>Database,media?:PrivateMedia) {
   const {method}=request;
   const path=url.pathname.slice('/api/v1/workspaces'.length);
   if(!path) {
@@ -54,6 +54,8 @@ export async function workspaceRequest(request:Request,url:URL,owner:string,scop
   }
   if(!identifier.test(vaultId)) return missing();
   const key={workspaceId,vaultId},store=sqlNotes(db);
+  if(rest[0]==='media' && rest.length<=2) return mediaRequest(request,url,db,owner,key,store,media,rest[1]);
+  const storage=mediaUsage(media);
   const commands=vaultCommands(store,store,store,store,storage.countLimit);
   const route=rest.join('/');
   if(method==='GET') {

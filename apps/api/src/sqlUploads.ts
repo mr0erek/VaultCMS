@@ -4,6 +4,9 @@ import type { Database } from './sqlNotes.js';
 import { cleanupDelay,leaseMs,type UploadStore } from './uploadStore.js';
 
 export const uploadSchema=[
+  `CREATE TABLE private_bucket (
+    slot INTEGER PRIMARY KEY CHECK(slot=1), fingerprint TEXT NOT NULL CHECK(length(fingerprint)=64)
+  ) STRICT`,
   `CREATE TABLE private_uploads (
     owner TEXT PRIMARY KEY, token TEXT NOT NULL, expires INTEGER NOT NULL
   ) STRICT`,

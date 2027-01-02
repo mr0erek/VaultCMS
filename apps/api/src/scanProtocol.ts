@@ -11,22 +11,27 @@ export function payloadSize(request:Request) {
 }
 
 // Bound allocation and count the actual bytes on both sides of the binding.
-export async function readPayload(request:Request,size:number) {
+export async function readPayload(request:Request,size:number,signal?:AbortSignal) {
   if(!Number.isSafeInteger(size) || size<1 || size>maxUpload) return;
   const reader=request.body?.getReader();
   if(!reader) return;
+  const cancel=()=>{void reader.cancel().catch(()=>{});};
+  signal?.addEventListener('abort',cancel,{once:true});
   const bytes=new Uint8Array(size);
   let offset=0;
   try {
     for(;;) {
       const {done,value}=await reader.read();
-      if(done) return offset===size?bytes:undefined;
+      if(done) return !signal?.aborted && offset===size?bytes:undefined;
       bytes.set(value,offset);
       offset+=value.byteLength;
     }
   } catch {
-    void reader.cancel().catch(()=>{});
-  } finally { reader.releaseLock(); }
+    cancel();
+  } finally {
+    signal?.removeEventListener('abort',cancel);
+    reader.releaseLock();
+  }
 }
 
 export function hex(bytes:ArrayBuffer) {

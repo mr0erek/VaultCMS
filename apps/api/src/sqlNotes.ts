@@ -85,7 +85,7 @@ function encode(draft:Stored) {
   const {revision,updatedAt,notes,settings,editedAt,history,trash,folders,otherPaths}=draft;
   const {resources,fileHistory,fileTrash,order,media}=draft;
   return JSON.stringify({revision,updatedAt,notes,settings,editedAt,history,trash,folders,otherPaths,
-    resources,fileHistory,fileTrash,order,media:media?.map(file=>({...describe(file),backend:file.backend})),
+    resources,fileHistory,fileTrash,order,media:media?.map(file=>({...describe(file),backend:file.backend,sha256:file.sha256})),
     publication:draft.publication});
 }
 

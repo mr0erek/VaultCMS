@@ -21,7 +21,7 @@ export interface Media {
   size: number;
   mime: string;
 }
-export interface StoredMedia extends Media { backend: keyof Storage }
+export interface StoredMedia extends Media { backend: keyof Storage; sha256?:string }
 
 export function mediaUsage({driver,fileLimit,vaultLimit,countLimit,accountMediaBytes}:UploadOptions,storage:Storage) {
   const connection=driver==='disabled'?undefined:storage[driver]?.connection;

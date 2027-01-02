@@ -7,13 +7,15 @@ import { retryAfter } from './requestLimit.js';
 import { sqlCatalog } from './sqlCatalog.js';
 import type { Database } from './sqlNotes.js';
 import { AccessChanged,sessionDatabase,sqlOwner } from './sqlOwner.js';
-import { storage,workspaceRequest } from './sqlWorkspace.js';
+import { workspaceRequest } from './sqlWorkspace.js';
+import { mediaUsage,type PrivateMedia } from './sqlMedia.js';
 import { appearance } from './validation.js';
 
 // Disposable private bindings only. No public route, installer, remote
 // publishing credentials or access to the public reader database.
 type Options=EditorConfig & {
   db:Database;
+  media?:PrivateMedia;
   loginHtml:string; asset:(path:string)=>Promise<Response>;
 };
 const name='__Host-vaultcms.sid';
@@ -21,7 +23,7 @@ const cookie=(handle:string)=>`${name}=${handle}; Path=/; HttpOnly; Secure; Same
 const expired=()=>fail(401,'Session expired.');
 const hidden=()=>new Response('Not Found',{status:404});
 
-export function sqlEditor({db,origin,publicOrigin,mfaKey,sessionSecret,loginHtml,asset}:Options) {
+export function sqlEditor({db,origin,publicOrigin,mfaKey,sessionSecret,loginHtml,asset,media}:Options) {
   validateEditor({origin,publicOrigin,mfaKey,sessionSecret});
   const store=sqlOwner(db);
   // The caller supplies a trusted client bucket, never a forwarded header
@@ -29,7 +31,8 @@ export function sqlEditor({db,origin,publicOrigin,mfaKey,sessionSecret,loginHtml
   return async function handle(request:Request,client:string) {
     const url=new URL(request.url),{pathname:path}=url;
     const {method,headers}=request;
-    const write=method!=='GET';
+    const mediaHead=method==='HEAD' && /^\/api\/v1\/workspaces\/[a-f0-9]{24}\/vaults\/[a-f0-9]{24}\/media\/[a-f0-9-]{36}$/.test(path);
+    const write=method!=='GET' && !mediaHead;
     const previous=uniqueCookie(headers.get('Cookie'),name);
     let setCookie:string|undefined;
     async function limited(scope:string,max:number,owner?:string) {
@@ -42,7 +45,7 @@ export function sqlEditor({db,origin,publicOrigin,mfaKey,sessionSecret,loginHtml
     }
     async function dispatch() {
       if(url.origin!==origin || (headers.has('Host') && headers.get('Host')!==url.host)) return hidden();
-      if(!['GET','POST','PUT','PATCH','DELETE'].includes(method)) return hidden();
+      if(!mediaHead && !['GET','POST','PUT','PATCH','DELETE'].includes(method)) return hidden();
       if((write || headers.has('Origin')) && headers.get('Origin')!==origin)
         return fail(403,'Request origin is not allowed.');
       const login=path==='/api/v1/auth/login' && method==='POST';
@@ -97,7 +100,7 @@ export function sqlEditor({db,origin,publicOrigin,mfaKey,sessionSecret,loginHtml
       // Roll the browser's idle timeout; the device's absolute expiry still
       // comes from the original MFA claim and cannot be extended by a cookie.
       setCookie=cookie(previous);
-      if(path==='/api/v1/auth/me' && !write) return json({user:profile,csrf:actor.csrf,publicOrigin,storage});
+      if(path==='/api/v1/auth/me' && !write) return json({user:profile,csrf:actor.csrf,publicOrigin,storage:mediaUsage(media)});
       if(path==='/api/v1/auth/security' && !write) {
         const info=await securityInfo(store,actor);
         return info?json(info):expired();
@@ -127,7 +130,7 @@ export function sqlEditor({db,origin,publicOrigin,mfaKey,sessionSecret,loginHtml
       if(!/^\/api\/v1\/workspaces(?:\/|$)/.test(path)) return missing();
       try {
         return await workspaceRequest(request,url,actor.userId,
-          workspace=>sessionDatabase(db,actor,previous,write,workspace));
+          workspace=>sessionDatabase(db,actor,previous,write,workspace),media);
       } catch(error) {
         if(error instanceof AccessChanged && await store.resume(previous)) return missing();
         throw error;
