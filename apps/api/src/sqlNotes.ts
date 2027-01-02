@@ -20,7 +20,7 @@ type Value=string|number|null;
 type Result={success:boolean;results:Record<string,unknown>[]};
 interface Statement {
   bind(...values:Value[]):Statement;
-  all():Promise<Result>;
+  all():Promise<Result>|Result;
 }
 export interface Database {
   prepare(sql:string):Statement;
@@ -78,7 +78,7 @@ function scope({workspaceId,vaultId}:DraftKey) {
 type Publication=Pick<StudioDraft,'publicSlug'|'publishedAt'|'listedSince'|'previewed'|'previewDeployment'|'draftPreviewRevision'> & {
   live?:{title:string;notes:{id:string;path:string}[];media:{id:string;path?:string;name:string}[];resources:{path:string}[]};
 };
-type Stored=NoteDraft & Pick<ExplorerDraft,'resources'|'fileHistory'|'fileTrash'|'order'> &
+export type Stored=NoteDraft & Pick<ExplorerDraft,'resources'|'fileHistory'|'fileTrash'|'order'> &
   {media?:StoredMedia[];publication?:Publication};
 function encode(draft:Stored) {
   // Only paths, identifiers and publication state travel with the draft.
@@ -110,6 +110,22 @@ function decode(text:string,revision:unknown):Stored {
     for(const entry of [...draft.fileHistory??[],...draft.fileTrash??[]]) entry.at=date(entry.at);
     return draft;
   } catch { throw invalid(); }
+}
+
+// New drafts, edits and offline rehearsals use exactly the same encoding,
+// row boundaries, dashboard summaries and private quota accounting.
+export async function draftRows(draft:Stored) {
+  const body=encode(draft);
+  const digest=await checksum(body);
+  const parts=split(body);
+  const usage:Record<string,number>=Object.create(null);
+  for(const {backend,size} of draft.media??[]) usage[backend]=(usage[backend]??0)+size;
+  const live=draft.publication?.live;
+  const overview=JSON.stringify({notes:draft.notes.map(({id,path})=>({id,path})),editedAt:draft.editedAt,
+    siteTitle:live?.title??draft.settings.title,publishedIds:live?.notes.map(n=>n.id)??[],
+    trashCount:draft.trash?.length??0,mediaCount:draft.media?.length??0,
+    mediaBytes:Object.values(usage).reduce((sum,size)=>sum+size,0)});
+  return {digest,parts,overview,usage:JSON.stringify(usage)};
 }
 
 export function sqlNotes(db:Database):NoteStore & ResourceStore & ExplorerStore & MediaStore & StudioStore & {
@@ -145,17 +161,8 @@ export function sqlNotes(db:Database):NoteStore & ResourceStore & ExplorerStore 
       }
       draft={...draft,publication};
     }
-    const live=draft.publication?.live,slug=draft.publication?.publicSlug??null;
-    const body=encode(draft);
-    const digest=await checksum(body);
-    const parts=split(body);
-    // Update dashboard paths and favorite membership checks in the same write.
-    const usage:Record<string,number>=Object.create(null);
-    for(const {backend,size} of draft.media??[]) usage[backend]=(usage[backend]??0)+size;
-    const overview=JSON.stringify({notes:draft.notes.map(({id,path})=>({id,path})),editedAt:draft.editedAt,
-      siteTitle:live?.title??draft.settings.title,publishedIds:live?.notes.map(n=>n.id)??[],
-      trashCount:draft.trash?.length??0,mediaCount:draft.media?.length??0,
-      mediaBytes:Object.values(usage).reduce((sum,size)=>sum+size,0)});
+    const slug=draft.publication?.publicSlug??null;
+    const {digest,parts,overview,usage}=await draftRows(draft);
     const nameKey=name?.normalize().toLowerCase()??null;
     const params=[generation,parts.length,digest,draft.updatedAt.toISOString(),overview,name??null,nameKey];
     // A losing compare-and-set must also skip every following statement.
@@ -167,7 +174,7 @@ export function sqlNotes(db:Database):NoteStore & ResourceStore & ExplorerStore 
         AND NOT EXISTS(SELECT 1 FROM private_note_heads WHERE workspace=? AND vault<>? AND name_key=?)
         AND NOT EXISTS(SELECT 1 FROM private_note_heads WHERE public_slug=? AND NOT (${match}))
         ${lease?activeUpload:''} RETURNING generation`,
-        ...params,slug,draft.publication?.publishedAt?.toISOString()??null,JSON.stringify(usage),
+        ...params,slug,draft.publication?.publishedAt?.toISOString()??null,usage,
         ...ids,draft.revision,previous,...ids,nameKey,slug,...ids,
         ...(lease?[+lease.expires,lease.owner,lease.token,+lease.expires]:[]))
       :prepare(`INSERT INTO private_note_heads(generation,parts,checksum,updated_at,overview,name,name_key,workspace,vault,revision)
