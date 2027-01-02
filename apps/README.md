@@ -218,7 +218,7 @@ Run additional suites separately as needed:
 | `npm run test:native --prefix apps -- api` | Full API suite, including a 256 MiB stream and lease recovery. Set `TEST_CLAMD_PORT` only for a dedicated loopback test scanner configured for 256 MiB and EICAR testing. |
 | `npm run test:native --prefix apps -- storage` | Named connections and offline transfers with a disposable local S3 test service. |
 | `npm run test:native --prefix apps -- publishing` | Reviewed site packages, remote publication history and [Worker + D1](../D1.md#local-verification) using simulated provider responses and in-memory SQLite. The optional workerd rehearsal runs separately. |
-| `npm run test:native --prefix apps -- drafts` | The same Markdown edits against disposable MongoDB and in-memory SQLite, including concurrent saves, private paths, history, trash, favorites, saved searches and failed transactions. See [private draft storage](#private-draft-storage). |
+| `npm run test:native --prefix apps -- drafts` | Workspace and vault creation, Markdown, Canvas, Bases, preferences and recovery on disposable MongoDB and in-memory SQLite. Includes concurrent edits and simulated write failures. See [private draft storage](#private-draft-storage). |
 | `npm run test:native --prefix apps -- backup` | [Encrypted backup](../BACKUPS.md) and isolated restore, including failed reads, scanner rejection, storage conflicts and publication review. Uses disposable keys and loopback services. |
 | `npm run test:native --prefix apps -- setup` | [Browser owner enrollment](../SELF-HOSTING.md#browser-owner-setup), one-use claims, concurrent requests and existing data protection. The browser suite checks the HTTPS handoff. |
 | `npm run test:native --prefix apps -- browser` | Playwright Chromium and OpenSSL 3 for the managed HTTPS test (PATH or the standard Git for Windows installation) |
@@ -232,13 +232,17 @@ For a focused rerun, append a test-name pattern, for example `npm run test:nativ
 
 **MongoDB remains the only active editor database.** No installation changes or migration are needed. The [public D1 reader](../D1.md) still receives only separately approved snapshots. Never give that Worker access to private data.
 
+The [workspace catalog](api/src/catalog.ts) checks ownership before it allows vault creation, dashboard listing or renaming. A new vault starts with an empty publication selection. The dashboard can list note paths, edit dates and favorites without loading note bodies or recovery records. Renaming a vault advances its revision and leaves the website title and live snapshot alone.
+
 The editor now uses [a shared note interface](api/src/noteDraft.ts) for ordinary Markdown creation, editing, deletion, restore, purge and history reads. The owner and workspace checks run before the editor calls this interface. The [MongoDB adapter](api/src/mongoNotes.ts) loads the draft, history, trash, settings and paths needed for conflict checks. Each successful save advances the expected revision, clears preview and external review state and leaves published content untouched. Moving a note to a private path also removes it from the draft selection. A conflicting save returns HTTP 409.
+
+[Canvas and Base edits](api/src/resourceDraft.ts) use the same vault revision as Markdown. Converting a text card to a Markdown file saves the new note and the board link together. If the path conflicts or another edit wins, neither change is applied. Deleting a linked board revokes its Obsidian link. After restoring the board, issue a fresh link if you want to reconnect it. The portable editing code sees only device paths and expiry dates.
 
 Favorites, saved searches and bookmark collections use the same interface. A star requires an active note and survives moving the note to trash and restoring it. Permanent purge removes its star. The searches and collections have their own version, so two concurrent changes to the same list cannot silently overwrite one another. None of these preference updates advance the content revision or invalidate publication approval.
 
-The [SQL adapter](api/src/sqlNotes.ts) is available for compatibility tests only. It splits the private Markdown state across rows, verifies the count, ordering and checksum on read, and replaces the rows in a single conditional batch. The generation identifier prevents a losing writer from deleting the winner's rows or favorites. Every Markdown save rewrites the draft and its bounded recovery data. Updating preferences skips those rows. The checksum detects inconsistent data; it provides no encryption or authorization.
+The [SQL catalog](api/src/sqlCatalog.ts) and [draft adapter](api/src/sqlNotes.ts) are available for compatibility tests only. They store Markdown, Canvas and Base content across rows, verify the count, ordering and checksum on read, and update the dashboard summary and draft in a single conditional batch. A generation identifier prevents a losing writer from deleting the winner's rows or favorites. Every content save or vault rename rewrites the draft and its bounded recovery data. Updating preferences skips those rows. The checksum detects inconsistent data; it provides no encryption or authorization.
 
-The SQL tests use synthetic content. There is no private SQL deployment, dual write, automatic import or runtime database switch. Owner authentication, sessions, vault creation, Canvas and Base changes, media, publication and backup still depend on MongoDB. Creating a note from a Canvas changes both files and stays in one MongoDB operation.
+The SQL tests use synthetic content and a fresh schema. There is no private SQL deployment, dual write, automatic import or runtime database switch. Owner authentication, sessions, opening the full editor, Explorer moves, imports, Obsidian device access, media, publication and backup still depend on MongoDB. The SQL dashboard tests cover unpublished vaults without attachments.
 
 For an optional local D1 check, build the apps and use the temporary Miniflare installation described in [local verification](../D1.md#local-verification). From the repository root:
 
@@ -246,7 +250,7 @@ For an optional local D1 check, build the apps and use the temporary Miniflare i
 node apps/test/rehearseDrafts.mjs "/absolute/temp/worker-tools"
 ```
 
-The test runs the note operations in Node against an isolated local D1 binding. Its temporary Worker returns 404 on every route. It needs no account, network database, operator token or real vault. It does not test a deployed editor, provider limits or the performance of a full vault.
+The test runs the catalog and editing operations in Node against an isolated local D1 binding. Its temporary Worker returns 404 on every route. It needs no account, network database, operator token or real vault. It does not test a deployed editor, provider limits or the performance of a full vault.
 
 ### Complete release checks
 
