@@ -1,19 +1,13 @@
-import { createCipheriv, createDecipheriv, createHash, randomBytes, timingSafeEqual } from 'node:crypto';
+import { createCipheriv, randomBytes } from 'node:crypto';
 import { ObjectId, type Db, type WithId } from 'mongodb';
 import { verifySync } from 'otplib';
-import { hashPassword } from './auth.js';
+import { digest,hashPassword,newSlug,openFactor } from './proof.js';
 import { ensureOwnerIndex, openCollections, type User } from './db.js';
 import { credentials } from './validation.js';
 
-export const digest = (value: string) => createHash('sha256').update(value).digest('hex');
-export const newSlug = () => randomBytes(32).toString('base64url');
+export { digest,matchesSlug,newSlug } from './proof.js';
 export const activeOwner = { owner: true, migrating: { $exists: false }, restoring: { $exists: false }, disabled: { $ne: true },
   'mfa.encrypted': { $exists: true }, loginDigest: { $exists: true } } as const;
-
-export function matchesSlug(value: unknown, expected?: string) {
-  return typeof value === 'string' && /^[\w-]{43}$/.test(value) && !!expected &&
-    /^[a-f0-9]{64}$/.test(expected) && timingSafeEqual(Buffer.from(digest(value)), Buffer.from(expected));
-}
 
 export function enroll(key: string, id: ObjectId, secret: string, code: string) {
   const result = verifySync({ secret, token: code, epochTolerance: 30 });
@@ -28,11 +22,7 @@ export function enroll(key: string, id: ObjectId, secret: string, code: string) 
 }
 
 export function unseal(key: string, user: WithId<User>) {
-  const data = Buffer.from(user.mfa!.encrypted, 'base64');
-  const cipher = createDecipheriv('aes-256-gcm', Buffer.from(key, 'hex'), data.subarray(0, 12));
-  cipher.setAAD(user._id.id);
-  cipher.setAuthTag(data.subarray(12, 28));
-  return Buffer.concat([cipher.update(data.subarray(28)), cipher.final()]).toString();
+  return openFactor(key,String(user._id),user.mfa!.encrypted);
 }
 
 export async function requireInstallation(db: Db, key: string) {

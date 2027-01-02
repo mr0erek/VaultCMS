@@ -2,8 +2,10 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import { Router, type RequestHandler, type ErrorRequestHandler } from 'express';
 import type { ObjectId, WithId } from 'mongodb';
 import { z } from 'zod';
-import { generation, objectId } from './auth.js';
-import { activeOwner, digest } from './owner.js';
+import { objectId } from './auth.js';
+import { digest } from './proof.js';
+import { authorize } from './ownerAccess.js';
+import { mongoOwner } from './mongoOwner.js';
 import { isDuplicateKey } from './db.js';
 import type { Collections } from './uploads.js';
 import type { Destination, PublicationSource, Publisher, Target } from './providers.js';
@@ -77,6 +79,7 @@ async function reconcile({publications}:Collections,provider:Publisher,row:WithI
 
 export function publishing(db:Collections,source:PublicationSource,publishers:Publisher[],reserved:string[],limit:RequestHandler) {
   const router=Router({mergeParams:true});
+  const owner=mongoOwner(db);
   router.use(async(req,res,next)=>{
     const vaultId=objectId((req.params as {vaultId?:string}).vaultId);
     const projection=req.method==='POST' && req.path==='/' ?
@@ -150,9 +153,8 @@ export function publishing(db:Collections,source:PublicationSource,publishers:Pu
       try { site=source.snapshot(vault); } catch { throw expired(); }
     }
     const checkOwner=async()=>{
-      if(res.destroyed || !req.session.issuedAt || Date.now()-req.session.issuedAt>=7*86400000 ||
-        !await db.users.findOne({_id:res.locals.ownerId,...activeOwner,...generation(req.session.version),
-          'devices.id':req.session.deviceId},{projection:{_id:1}})) throw expired();
+      if(res.destroyed || req.session.userId!==String(res.locals.ownerId) ||
+        !await authorize(owner,req.session)) throw expired();
     };
     const run=async(bundle:StaticSite)=>{
       if(restore && bundle.fingerprint!==expected)

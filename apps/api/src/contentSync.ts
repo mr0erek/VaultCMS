@@ -2,8 +2,9 @@ import { randomBytes } from 'node:crypto';
 import type { RequestHandler } from 'express';
 import type { WithId } from 'mongodb';
 import { z } from 'zod';
-import { activeOwner,digest } from './owner.js';
-import { generation } from './auth.js';
+import { digest } from './proof.js';
+import { authorize } from './ownerAccess.js';
+import { mongoOwner } from './mongoOwner.js';
 import { ContentError,contentBranch,documents,selectedText,textFingerprint,type ContentRepository } from './content.js';
 import type { Collections } from './uploads.js';
 import type { Vault,Site } from './vaults.js';
@@ -17,6 +18,7 @@ const action=z.discriminatedUnion('action',[
 const stale=()=>new ContentError('The vault, session or GitHub revision changed. Review the files again.');
 
 export function contentSync(db:Collections,snapshot:(vault:Vault)=>Site,repo?:ContentRepository):RequestHandler {
+  const owner=mongoOwner(db);
   return async(req,res)=>{
     const vault:WithId<Vault>=res.locals.vault;
     if(!repo || String(vault._id)!==repo.vaultId) return res.status(404).json({error:'GitHub is not connected to this vault.'});
@@ -25,9 +27,8 @@ export function contentSync(db:Collections,snapshot:(vault:Vault)=>Site,repo?:Co
     const input=parsed.data;
     const key={_id:vault._id,workspaceId:vault.workspaceId,revision:input.revision};
     const validate=async()=>{
-      if(res.destroyed || !req.session.issuedAt || Date.now()-req.session.issuedAt>=7*86400000 ||
-        !await db.users.findOne({_id:res.locals.ownerId,...activeOwner,...generation(req.session.version),
-          'devices.id':req.session.deviceId},{projection:{_id:1}})) throw stale();
+      if(res.destroyed || req.session.userId!==String(res.locals.ownerId) ||
+        !await authorize(owner,req.session)) throw stale();
     };
     try {
       if(vault.revision!==input.revision) throw stale();

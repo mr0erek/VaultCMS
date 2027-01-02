@@ -1,12 +1,15 @@
 import express, { Router, type ErrorRequestHandler, type Request, type RequestHandler } from 'express';
 import session, { type Store } from 'express-session';
 import helmet from 'helmet';
-import type { ObjectId, WithId } from 'mongodb';
+import type { WithId } from 'mongodb';
 import { fileURLToPath } from 'node:url';
 import { readFile } from 'node:fs/promises';
 import { objectId } from './auth.js';
 import { accountSecurity, sharedLimit } from './security.js';
-import { activeOwner, matchesSlug } from './owner.js';
+import { matchesSlug } from './proof.js';
+import { activeOwner } from './owner.js';
+import { mongoOwner } from './mongoOwner.js';
+import { authorize,idleMs,sessionData } from './ownerAccess.js';
 import { randomBytes } from 'node:crypto';
 import { isDuplicateKey, type openCollections, type Release } from './db.js';
 import { appearance, releaseInput, workspaceInput } from './validation.js';
@@ -25,8 +28,7 @@ import { obsidianCanvas } from './canvas.js';
 import type { Storage } from './storage.js';
 
 export const API_PATH = '/api/v1';
-export const SESSION_LIFETIME = 24 * 60 * 60;
-const absoluteLifetimeMs = 7 * SESSION_LIFETIME * 1000;
+export const SESSION_LIFETIME = idleMs/1000;
 const cookieName = '__Host-vaultcms.sid';
 const writeMethods = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
 const historyLimit = 50;
@@ -62,9 +64,9 @@ export function createApp({
   publicOrigin, feedLoader, driver, fileLimit, vaultLimit, countLimit, accountMediaBytes, scan, publishers=[],repository,ingress,
 }: AppOptions) {
   const uploads={driver,fileLimit,vaultLimit,countLimit,accountMediaBytes,scan};
-  const { users, workspaces, releases, vaults } = collections;
+  const { workspaces, releases, vaults } = collections;
   const catalog=mongoCatalog(collections);
-  const ensureWorkspace=(ownerId:ObjectId)=>catalog.ensurePersonal(String(ownerId));
+  const store=mongoOwner(collections);
   const app = express();
   app.disable('x-powered-by');
   if (proxyHops) app.set('trust proxy', proxyHops);
@@ -134,7 +136,7 @@ export function createApp({
   const published = Router();
   published.use(async (req,res,next) => {
     if ('preview' in req.query) return res.sendStatus(404);
-    const owner = await users.findOne(activeOwner, { projection: { _id: 1 } });
+    const owner=await collections.users.findOne(activeOwner,{projection:{_id:1}});
     if (!owner) return res.sendStatus(404);
     res.locals.publicWorkspaces = await workspaces.distinct('_id', {ownerId:owner._id});
     next();
@@ -158,9 +160,9 @@ export function createApp({
     next();
   });
 
-  app.use(API_PATH+'/obsidian/canvas', sharedLimit(collections,sessionSecret,'obsidian',300,'ip'), obsidianCanvas(collections));
+  app.use(API_PATH+'/obsidian/canvas', sharedLimit(store,sessionSecret,'obsidian',300,'ip'), obsidianCanvas(collections));
   const missing: RequestHandler = (_req,res) => res.status(404).type('text').send('Not Found');
-  const invalid = sharedLimit(collections,sessionSecret,'invalid-address',30,'ip',(req,res,next)=>{
+  const invalid = sharedLimit(store,sessionSecret,'invalid-address',30,'ip',(req,res,next)=>{
     // Slow repeated bad addresses without limiting a correct one behind the same NAT.
     const timer=setTimeout(()=>missing(req,res,next),500);
     res.once('close',()=>clearTimeout(timer));
@@ -168,9 +170,9 @@ export function createApp({
   const checkSlug: RequestHandler = async (req,res,next) => {
     const slug = req.method === 'POST' ? req.body?.slug : req.originalUrl.slice(1);
     const owner = typeof slug === 'string' && /^[\w-]{43}$/.test(slug) &&
-      await users.findOne(activeOwner, {projection:{loginDigest:1}});
+      await store.address();
     if (!owner || !matchesSlug(slug,owner.loginDigest)) return invalid(req,res,()=>missing(req,res,next));
-    res.locals.ownerId = owner._id;
+    res.locals.ownerId = owner.id;
     next();
   };
   app.get(/^\/[^/]+$/,checkSlug, async (_req,res) => {
@@ -188,7 +190,7 @@ export function createApp({
     cookie: { ...cookie, maxAge: SESSION_LIFETIME * 1000 },
   });
   const smallBody = express.json({limit:'16kb',inflate:false});
-  const securityRoutes = accountSecurity({ collections, sessionSecret, mfaKey, ensureWorkspace });
+  const securityRoutes = accountSecurity({store,sessionSecret,mfaKey,ensureWorkspace:id=>catalog.ensurePersonal(id)});
   const originCheck: RequestHandler = (req,res,next) => {
     if (writeMethods.has(req.method) && req.get('origin') !== origin)
       return res.status(403).json({error:'Request origin is not allowed.'});
@@ -201,9 +203,8 @@ export function createApp({
   app.use(API_PATH,originCheck);
   app.use(browserSession);
   const logout: RequestHandler = async (request, response, next) => {
-    const _id = objectId(request.session.userId);
-    const id = request.session.deviceId;
-    if (_id && id) await users.updateOne({ _id }, { $pull: { devices: { id } } });
+    const actor=sessionData(request.session,new Date());
+    if(actor) await store.revoke(actor,actor.deviceId,new Date());
     request.session.destroy((error) => {
       if (error) return next(error);
       response.clearCookie(cookieName, cookie);
@@ -213,20 +214,7 @@ export function createApp({
 
   // Compare the account generation on every private request. Revocation works
   // across replicas even before MongoDB expires the old session documents.
-  async function currentUser(request: Request) {
-    const { userId, issuedAt, version, deviceId } = request.session;
-    const _id = objectId(userId);
-    if (!_id || !deviceId || !issuedAt || Date.now() - issuedAt >= absoluteLifetimeMs) return null;
-    const user = await users.findOne({ ...activeOwner, _id, 'devices.id': deviceId },
-      { projection: { email: 1, theme: 1, disabled: 1, sessionVersion: 1, 'devices.$': 1 } });
-    if (!user || user.disabled || (user.sessionVersion ?? 0) !== version) return null;
-    const device = user.devices?.[0];
-    if (!device || device.version !== version) return null;
-    if (Date.now() - +device.lastSeen >= 60000) {
-      await users.updateOne({ _id, 'devices.id': deviceId }, { $currentDate: { 'devices.$.lastSeen': true } });
-    }
-    return user;
-  }
+  const currentUser=(request:Request)=>authorize(store,request.session);
 
   const csrf: RequestHandler = (req,res,next) => {
     if (writeMethods.has(req.method) && (!req.session.csrf || req.get('x-csrf-token') !== req.session.csrf))
@@ -245,27 +233,28 @@ export function createApp({
   api.use(async (req,res,next) => {
     const user = await currentUser(req);
     if (!user) return res.status(401).json({error:'Session expired.'});
-    res.locals.ownerId = user._id;
-    res.locals.user = {email:user.email, theme:user.theme};
+    res.locals.actor=user.actor;
+    res.locals.ownerId=objectId(user.actor.userId)!;
+    res.locals.user=user.profile;
     next();
   },csrf);
   api.get('/auth/me', (req,res)=>res.json({user:res.locals.user, csrf:req.session.csrf, publicOrigin, storage:mediaUsage(uploads,storage)}));
   api.use('/auth', smallBody, securityRoutes.router);
   api.post('/auth/logout-all', async (_request, response, next) => {
-    await users.updateOne({ _id: response.locals.ownerId }, { $inc: { sessionVersion: 1 }, $set: { devices: [] } });
+    if(!await store.revokeAll(response.locals.actor,new Date())) return response.sendStatus(401);
     next();
   }, logout);
 
   api.patch('/auth/appearance', async (request, response) => {
     const input = appearance.safeParse(request.body);
     if (!input.success) return response.status(400).json({ error: 'Choose system, light or dark appearance.' });
-    await users.updateOne({ _id: response.locals.ownerId }, { $set: input.data });
+    if(!await store.appearance(response.locals.actor,input.data.theme,new Date())) return response.sendStatus(401);
     response.sendStatus(204);
   });
 
   const workspaceRoutes = Router();
-  const expensive = sharedLimit(collections, sessionSecret, 'creation', 250, 'account');
-  const changes = sharedLimit(collections, sessionSecret, 'changes', 1800, 'account');
+  const expensive = sharedLimit(store, sessionSecret, 'creation', 250, 'account');
+  const changes = sharedLimit(store, sessionSecret, 'changes', 1800, 'account');
   workspaceRoutes.use((req, res, next) => ['PUT','PATCH','DELETE'].includes(req.method) ? changes(req, res, next) : next());
   workspaceRoutes.use((req, res, next) => req.method === 'POST' ? expensive(req, res, next) : next());
 
@@ -299,11 +288,11 @@ export function createApp({
 
   workspaceRoutes.use('/:workspaceId/vaults/:vaultId/publishing',smallBody,
     publishing(collections,{snapshot,media:storage},publishers,[origin,publicOrigin],
-      sharedLimit(collections,sessionSecret,'publishing',60,'account')));
+      sharedLimit(store,sessionSecret,'publishing',60,'account')));
   workspaceRoutes.post('/:workspaceId/vaults/:vaultId/github',
-    sharedLimit(collections,sessionSecret,'github',30,'account'),smallBody);
+    sharedLimit(store,sessionSecret,'github',30,'account'),smallBody);
   workspaceRoutes.use('/:workspaceId/vaults', vaultRouter(collections, storage, uploads, repository));
-  workspaceRoutes.use('/:workspaceId/rss', inboxRouter(collections,sharedLimit(collections,sessionSecret,'rss',60,'account'),feedLoader));
+  workspaceRoutes.use('/:workspaceId/rss', inboxRouter(collections,sharedLimit(store,sessionSecret,'rss',60,'account'),feedLoader));
   const releaseRoutes = Router();
   releaseRoutes.use(smallBody);
   releaseRoutes.get('/', async (_request, response) => {
