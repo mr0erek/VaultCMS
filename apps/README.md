@@ -216,6 +216,7 @@ Run additional suites separately as needed:
 | Command | Requirements |
 | --- | --- |
 | `npm run test:native --prefix apps -- api` | Full API suite, including a 256 MiB stream and lease recovery. Set `TEST_CLAMD_PORT` only for a dedicated loopback test scanner configured for 256 MiB and EICAR testing. |
+| `npm run test:native --prefix apps -- access` | [Owner access and sessions](#owner-access-and-sessions) on disposable MongoDB and in-memory SQLite. Includes simultaneous MFA attempts, failed writes, session expiry and revocation. |
 | `npm run test:native --prefix apps -- storage` | Named connections and offline transfers with a disposable local S3 test service. |
 | `npm run test:native --prefix apps -- publishing` | Reviewed site packages, remote publication history and [Worker + D1](../D1.md#local-verification) using simulated provider responses and in-memory SQLite. The optional workerd rehearsal runs separately. |
 | `npm run test:native --prefix apps -- drafts` | Workspace and vault creation, editor loading, Explorer moves, imports, Markdown, Canvas, Bases, preferences and recovery on disposable MongoDB and in-memory SQLite. Includes concurrent edits and simulated write failures. See [private draft storage](#private-draft-storage). |
@@ -227,6 +228,16 @@ Run additional suites separately as needed:
 The default smoke tests require neither Chromium nor clamd. Browser and Obsidian tests use separate disposable databases. Rebuild after code changes so the checks exercise the current revision.
 
 For a focused rerun, append a test-name pattern, for example `npm run test:native --prefix apps -- browser "unified Explorer|independent Cloudflare"`. The publishing tests use local files, isolated browser requests and simulated provider responses. Never supply live publishing tokens to a test run.
+
+### Owner access and sessions
+
+Existing installations keep their owner account, sign-in address, authenticator, recovery codes and MongoDB session store. No configuration change is required. Use **Account menu → Account security** to review signed-in devices and revoke one. **Sign out everywhere** ends all sessions, including the one you are using. Save any drafts first.
+
+The [shared sign-in checks](api/src/ownerAccess.ts) verify the password and a fresh authenticator or recovery code. The [MongoDB adapter](api/src/mongoOwner.ts) records the device and consumes the code in one write. If two attempts use the same code, at most one succeeds. If the later browser session save fails, the server revokes the device. The accepted code stays spent. See [owner recovery](../SELF-HOSTING.md#recovery) if you lose your authenticator.
+
+The server checks the owner, session version, device, 24-hour inactivity limit and seven-day maximum on private requests. The account retains up to 25 devices. Account changes recheck the requesting device when writing. Uploads, reviewed static publishing and GitHub exchange recheck access during processing.
+
+The [private SQL adapter](api/src/sqlOwner.ts) is for disposable tests only. It stores a digest of each random session handle with its device. Revoking or evicting that device also removes its session. The tests use generated credentials and a separate local database. Never install private tables or grant the public reader access to this database. Browser cookies still use Express and MongoDB. Owner creation, CLI recovery, migrations and restore also require MongoDB.
 
 ### Private draft storage
 
@@ -246,7 +257,7 @@ Favorites, saved searches and bookmark collections use the same interface. A sta
 
 The [SQL catalog](api/src/sqlCatalog.ts) and [draft adapter](api/src/sqlNotes.ts) are available for compatibility tests only. They store Markdown, Canvas and Base content across rows, verify the count, ordering and checksum on read, and update the dashboard summary and draft in a single conditional batch. A generation identifier prevents a losing writer from deleting the winner's rows or favorites. Every content save or vault rename rewrites the draft and its bounded recovery data. Updating preferences skips those rows. The checksum detects inconsistent data; it provides no encryption or authorization.
 
-The SQL tests use synthetic content and a fresh schema. They cover unpublished text vaults, including Markdown, Canvas and Base imports. The SQL adapter refuses Explorer changes when it encounters external file paths that it cannot manage. Owner authentication, sessions, Obsidian device access, media, RSS, publication and backup still depend on MongoDB. There is no private SQL deployment, dual write, automatic migration or runtime database switch.
+The SQL tests use synthetic content and a fresh schema. They cover unpublished text vaults, including Markdown, Canvas and Base imports. The SQL adapter refuses Explorer changes when it encounters external file paths that it cannot manage. The running editor still uses MongoDB for [owner access](#owner-access-and-sessions), Obsidian grants, media, RSS, publication and backup. There is no private SQL deployment, dual write, automatic migration or runtime database switch.
 
 For an optional local D1 check, build the apps and use the temporary Miniflare installation described in [local verification](../D1.md#local-verification). From the repository root:
 
@@ -254,7 +265,7 @@ For an optional local D1 check, build the apps and use the temporary Miniflare i
 node apps/test/rehearseDrafts.mjs "/absolute/temp/worker-tools"
 ```
 
-The test runs the catalog and editing operations in Node against an isolated local D1 binding. Its temporary Worker returns 404 on every route. It needs no account, network database, operator token or real vault. It does not test a deployed editor, provider limits or the performance of a full vault.
+The test runs the owner, session, catalog and editing operations in Node against an isolated local D1 binding. Its temporary Worker returns 404 on every route. It needs no account, network database, operator token or real vault. It does not test the Node authentication libraries inside a Worker, a deployed editor, provider limits or the performance of a full vault.
 
 ### Complete release checks
 

@@ -13,6 +13,7 @@ Site Studio can now export a reviewed website as a static ZIP. Choose **Preview 
 - [Named storage connections](STORAGE.md) add an upload destination picker, usage and quota checks, and a reviewed offline copy command. Existing storage settings work unchanged. Transfers retain source objects. Live bucket verification is pending.
 - [Portable encrypted backups](BACKUPS.md) include active-owner content and attachments. An offline CLI verifies archives and restores to an empty installation with fresh MFA. Sites require a new publication review. Keep full installation backups for exact rollback.
 - [Browser owner setup](SELF-HOSTING.md#browser-owner-setup) is an optional, short-lived service for a fresh installation. It requires an operator token, private HTTPS and MFA. The normal editor keeps registration closed.
+- [Owner sign-in](apps/README.md#owner-access-and-sessions) now records the device and consumes its MFA code in one database write. The server rechecks device access before changing account settings and after scanning uploads. MongoDB remains the active session store. Private SQL tests use synthetic accounts only.
 - [GitHub integration](GITHUB.md) adds opt-in private document exchange and a manual Actions template for text-only sites. Both are experimental. The template requires a publicly available revision with the builder; live GitHub verification is pending.
 - [Installation choices](README.md#choose-an-installation) · [Security, limits and operator setup](SELF-HOSTING.md#independent-publishing)
 
