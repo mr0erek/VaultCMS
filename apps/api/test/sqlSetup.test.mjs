@@ -96,3 +96,29 @@ test('SQL setup: credentials and claim budgets stay pinned when handlers change'
   assert.equal((await other.post('finish',grant.input,grant.headers)).status,403);
   assert.equal(await sqlOwner(other.db).address(),null);
 });
+
+test('SQL setup: an expired grant during hashing or a lost commit response never releases codes',async t=>{
+  for(const lost of [false,true]) {
+    const f=await fixture(t),{input,headers}=await f.grant(await f.claim());
+    const {db}=f;
+    const batch=db.batch.bind(db);
+    let reached=false;
+    db.batch=async statements=>{
+      reached=true;
+      if(!lost) db.connection.exec('UPDATE private_setup SET deadline=1');
+      const results=await batch(statements);
+      if(lost) throw Error('Simulated response loss');
+      return results;
+    };
+    const finish=()=>f.post('finish',input,headers);
+    const response=await finish();
+    db.batch=batch;
+    assert.ok(reached);
+    assert.equal(response.status,lost?503:403);
+    assert.ok(!(await response.text()));
+    assert.equal(!!await sqlOwner(db).address(),lost);
+    assert.equal((await finish()).status,403);
+    assert.equal((await f.get()).status,404);
+    assert.equal((await f.claim()).status,404);
+  }
+});
