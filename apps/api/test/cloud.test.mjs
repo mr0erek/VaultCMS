@@ -89,6 +89,9 @@ test('Explorer moves preserve links, publication boundaries and Canvas history',
   assert.equal(upload.status,201);
   const vault=await (await call(path)).json();
   let revision=vault.revision;
+  const storedImage=(await collections.vaults.findOne({})).media[0];
+  assert.ok(storedImage.backend);
+  assert.equal(vault.media[0].backend,undefined);
   const patch=async(body,status=200)=>{
     const res=await call(path,'PATCH',{revision,...body});
     const data=await res.json();
@@ -117,6 +120,9 @@ test('Explorer moves preserve links, publication boundaries and Canvas history',
   assert.equal(result.notes[1].id,vault.notes[1].id);
   assert.equal(result.notes[0].text,'[[Docs/Intro|Read]]\n![Example](Docs/diagram.png)\n`[[Git/Intro]]`');
   assert.equal(result.media[0].id,vault.media[0].id);
+  assert.equal(result.media[0].backend,undefined);
+  assert.deepEqual((await collections.vaults.findOne({})).media[0],
+    {...storedImage,name:'diagram.png',path:'Docs/diagram.png'});
   assert.equal(result.settings.design.featuredCanvas,'Docs/GIT.canvas');
   assert.equal(JSON.parse(result.resources[0].text).nodes[0].file,'Docs/diagram.png');
   assert.equal(JSON.parse(result.resources[0].text).plugin,'private-extension');
@@ -151,7 +157,10 @@ test('existing vault import is atomic, private, revision checked and preserves h
   assert.equal((await patch({action:'preview',revision:1,settings})).status,200);
   assert.equal((await patch({action:'publish',revision:2})).status,200);
   assert.equal((await patch({action:'preview',revision:3,settings})).status,200);
-  await collections.vaults.updateOne({},{ $set:{canvasDevices:[{path:'Map.canvas',expires:new Date(Date.now()+3600000)}],favoriteIds:[note.id]} });
+  const link={path:'Map.canvas',expires:new Date(Date.now()+3600000),digest:'private-link-fixture'};
+  const review={digest:'review-fixture',expires:link.expires};
+  await collections.vaults.updateOne({},{ $set:{canvasDevices:[link],favoriteIds:[note.id],
+    packageReview:review,gitReview:review,draftPreviewRevision:4} });
   const incoming={action:'import',revision:4,notes:[{path:'map.md',text:'After'},{path:'New.md',text:'New'}],
     resources:[{path:'Map.canvas',text:'{"nodes":[],"custom":1}'}],replace:['Map.md','Map.canvas'],shared:['Map.canvas']};
   for(const override of [{replace:[]},{shared:[]},{notes:[{path:'session-private.md',text:'private'}]},
@@ -169,7 +178,10 @@ test('existing vault import is atomic, private, revision checked and preserves h
   assert.deepEqual(next.settings.included,[note.id]);
   assert.deepEqual(next.favoriteIds,[note.id]);
   assert.deepEqual(next.sharedPaths,['Map.canvas']);
+  assert.doesNotMatch(JSON.stringify(next),/private-link-fixture|review-fixture|Before/);
   const stored=await collections.vaults.findOne({});
+  assert.deepEqual(stored.canvasDevices,[link]);
+  for(const field of ['packageReview','gitReview','draftPreviewRevision']) assert.ok(!(field in stored));
   assert.equal(stored.history[0].text,'Before');
   assert.equal(stored.fileHistory[0].text,'{"nodes":[]}');
   assert.deepEqual(stored.live.notes,[note]);

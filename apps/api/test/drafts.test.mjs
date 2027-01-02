@@ -10,6 +10,8 @@ import { sqlCatalog } from '../dist/sqlCatalog.js';
 import { newVault } from '../dist/catalog.js';
 import { fileMutation,replaceResources } from '../dist/resourceDraft.js';
 import { exerciseCatalog } from '../../test/catalogContract.mjs';
+import { exerciseExplorer } from '../../test/explorerContract.mjs';
+import { changeTree,explorerMutation } from '../dist/explorerDraft.js';
 import { changeNote,noteMutation,remember } from '../dist/noteDraft.js';
 import { draftSchema,sqlNotes } from '../dist/sqlNotes.js';
 import { exerciseNotes,exerciseSql,key,sample,sqlKey } from '../../test/draftContract.mjs';
@@ -47,6 +49,12 @@ test('private draft storage: MongoDB catalog, Markdown, Canvas and Bases share o
       mongoExplorer(collections.vaults));
   });
 
+test('private draft storage: MongoDB Explorer imports, links, copies and conflicting writes',
+  {skip:!hasDatabase},async t=>{
+    const {collections}=await fixture(t,{empty:true});
+    await exerciseExplorer(mongoCatalog(collections),mongoNotes(collections.vaults),mongoExplorer(collections.vaults));
+  });
+
 test('private draft storage: SQL creation and rename roll back catalog and content together',async t=>{
   const db=sqlite(t);
   await db.batch(draftSchema.map(sql=>db.prepare(sql)));
@@ -69,6 +77,15 @@ test('private draft storage: SQL creation and rename roll back catalog and conte
   await assert.rejects(replaceResources(store,store,scope,{action:'create',revision:1,
     note:{path:'Card.md',text:'Text'},resources:[{path:'New.canvas',text:'{}'}]}),/test rollback/);
   assert.deepEqual((await store.read(scope)).notes,[]);
+  const original=await store.openVault(scope);
+  for(const change of [
+    {action:'organize',revision:1,command:{operation:'move',paths:['Data.base'],destination:'Docs'}},
+    {action:'import',revision:1,notes:[{path:'New.md',text:'Text'}],resources:[],replace:[],shared:[]},
+  ]) {
+    await assert.rejects(changeTree(store,scope,change),/test rollback/);
+    assert.deepEqual(await store.openVault(scope),original);
+    assert.deepEqual(await workspace.listVaults(true),before);
+  }
   const data=await store.readFiles(scope);
   assert.deepEqual(data.resources,seed.resources);
   assert.equal(data.revision,1);
@@ -81,6 +98,8 @@ test('private draft storage: vault and file commands reject path collisions, gra
     assert.equal(typeof newVault({...input,...extra}),'string');
   for(const extra of [{workspaceId:key().workspaceId},{canvasDevices:[]},{files:[{path:'../Bad.canvas',text:''}]}])
     assert.equal(fileMutation.safeParse({action:'save',files:[],revision:1,...extra}).success,false);
+  for(const extra of [{workspaceId:key().workspaceId},{live:{}},{media:[]},{settings:{}},{canvasDevices:[]}])
+    assert.equal(explorerMutation.safeParse({action:'import',revision:1,notes:[],resources:[],replace:[],shared:[],...extra}).success,false);
 });
 
 test('private draft storage: a failed SQL batch rolls back head, parts and favorites',async t=>{

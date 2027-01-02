@@ -4,6 +4,7 @@ import { changeNote,noteMutation } from '../api/dist/noteDraft.js';
 import { draftSchema,sqlNotes } from '../api/dist/sqlNotes.js';
 import { sqlCatalog } from '../api/dist/sqlCatalog.js';
 import { exerciseCatalog } from './catalogContract.mjs';
+import { exerciseExplorer } from './explorerContract.mjs';
 
 const identifier=()=>randomBytes(12).toString('hex');
 export const key=()=>({workspaceId:identifier(),vaultId:identifier()});
@@ -103,6 +104,7 @@ export async function exerciseSql(db) {
   await db.batch(draftSchema.map(sql=>db.prepare(sql)));
   const store=sqlNotes(db);
   await exerciseCatalog(sqlCatalog(db),store,store,store);
+  await exerciseExplorer(sqlCatalog(db),store,store);
   const scope=await sqlKey(db),draft=sample();
   assert.equal(await store.initialize(scope,draft,'Notes'),true);
   assert.equal(await store.initialize(scope,sample(),'Another'),false);
