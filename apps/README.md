@@ -76,7 +76,7 @@ Use **My vaults → Import files**, the upload icon beside **Explorer**, or **Ca
 
 Unchanged files are skipped. Changes default to **Skip**; use **Compare source**, then **Replace** to keep the existing path and note ID, or **Keep both** to provide a new path. References are not rewritten for copies. Unsupported Canvas or Base structures can be kept privately as source for repair. Review missing embeds and Canvas references. **Import selected** writes all documents together, preserves omitted files and records previous versions within history limits. If the vault changed, reload and compare again. Replacing a linked board requires an extra confirmation.
 
-Attachments are optional and uploaded individually after documents. Existing media names are skipped. If an upload fails, completed files remain saved. Retry missing attachments through **Media library**. New files start private, and replacements retain their previous draft selections. Review in Studio before publishing again.
+Attachments are optional and uploaded individually after documents. Existing media names are skipped. If an upload fails, completed files remain saved. Retry missing attachments through **Media library**. New files start private, and replacements retain their previous draft selections. When you replace a selected live document, Explorer immediately shows a clock for **Live path · unpublished changes**. Visitors keep seeing the last published version until you review and publish again.
 
 ### Optional GitHub exchange
 
@@ -218,7 +218,7 @@ Run additional suites separately as needed:
 | `npm run test:native --prefix apps -- api` | Full API suite, including a 256 MiB stream and lease recovery. Set `TEST_CLAMD_PORT` only for a dedicated loopback test scanner configured for 256 MiB and EICAR testing. |
 | `npm run test:native --prefix apps -- storage` | Named connections and offline transfers with a disposable local S3 test service. |
 | `npm run test:native --prefix apps -- publishing` | Reviewed site packages, remote publication history and [Worker + D1](../D1.md#local-verification) using simulated provider responses and in-memory SQLite. The optional workerd rehearsal runs separately. |
-| `npm run test:native --prefix apps -- drafts` | Workspace and vault creation, Markdown, Canvas, Bases, preferences and recovery on disposable MongoDB and in-memory SQLite. Includes concurrent edits and simulated write failures. See [private draft storage](#private-draft-storage). |
+| `npm run test:native --prefix apps -- drafts` | Workspace and vault creation, editor loading, Explorer moves, imports, Markdown, Canvas, Bases, preferences and recovery on disposable MongoDB and in-memory SQLite. Includes concurrent edits and simulated write failures. See [private draft storage](#private-draft-storage). |
 | `npm run test:native --prefix apps -- backup` | [Encrypted backup](../BACKUPS.md) and isolated restore, including failed reads, scanner rejection, storage conflicts and publication review. Uses disposable keys and loopback services. |
 | `npm run test:native --prefix apps -- setup` | [Browser owner enrollment](../SELF-HOSTING.md#browser-owner-setup), one-use claims, concurrent requests and existing data protection. The browser suite checks the HTTPS handoff. |
 | `npm run test:native --prefix apps -- browser` | Playwright Chromium and OpenSSL 3 for the managed HTTPS test (PATH or the standard Git for Windows installation) |
@@ -234,6 +234,10 @@ For a focused rerun, append a test-name pattern, for example `npm run test:nativ
 
 The [workspace catalog](api/src/catalog.ts) checks ownership before it allows vault creation, dashboard listing or renaming. A new vault starts with an empty publication selection. The dashboard can list note paths, edit dates and favorites without loading note bodies or recovery records. Renaming a vault advances its revision and leaves the website title and live snapshot alone.
 
+The [private editor view](api/src/editorView.ts) loads files, preferences, folder order and trash summaries from one consistent database snapshot. The browser receives the paths of live files and linked boards. Recovery text, Obsidian credentials and attachment storage locations stay out of this response.
+
+The [Explorer interface](api/src/explorerDraft.ts) handles folder creation, moves, copies, ordering, trash and [reviewed document imports](#update-an-existing-vault). A single revision check covers the files, rewritten links, recovery records, order and selection changes. On a conflict, reload the vault and compare the files again. The MongoDB adapter changes only the name and path of a moved attachment, preserving the stored object and its provider.
+
 The editor now uses [a shared note interface](api/src/noteDraft.ts) for ordinary Markdown creation, editing, deletion, restore, purge and history reads. The owner and workspace checks run before the editor calls this interface. The [MongoDB adapter](api/src/mongoNotes.ts) loads the draft, history, trash, settings and paths needed for conflict checks. Each successful save advances the expected revision, clears preview and external review state and leaves published content untouched. Moving a note to a private path also removes it from the draft selection. A conflicting save returns HTTP 409.
 
 [Canvas and Base edits](api/src/resourceDraft.ts) use the same vault revision as Markdown. Converting a text card to a Markdown file saves the new note and the board link together. If the path conflicts or another edit wins, neither change is applied. Deleting a linked board revokes its Obsidian link. After restoring the board, issue a fresh link if you want to reconnect it. The portable editing code sees only device paths and expiry dates.
@@ -242,7 +246,7 @@ Favorites, saved searches and bookmark collections use the same interface. A sta
 
 The [SQL catalog](api/src/sqlCatalog.ts) and [draft adapter](api/src/sqlNotes.ts) are available for compatibility tests only. They store Markdown, Canvas and Base content across rows, verify the count, ordering and checksum on read, and update the dashboard summary and draft in a single conditional batch. A generation identifier prevents a losing writer from deleting the winner's rows or favorites. Every content save or vault rename rewrites the draft and its bounded recovery data. Updating preferences skips those rows. The checksum detects inconsistent data; it provides no encryption or authorization.
 
-The SQL tests use synthetic content and a fresh schema. There is no private SQL deployment, dual write, automatic import or runtime database switch. Owner authentication, sessions, opening the full editor, Explorer moves, imports, Obsidian device access, media, publication and backup still depend on MongoDB. The SQL dashboard tests cover unpublished vaults without attachments.
+The SQL tests use synthetic content and a fresh schema. They cover unpublished text vaults, including Markdown, Canvas and Base imports. The SQL adapter refuses Explorer changes when it encounters external file paths that it cannot manage. Owner authentication, sessions, Obsidian device access, media, RSS, publication and backup still depend on MongoDB. There is no private SQL deployment, dual write, automatic migration or runtime database switch.
 
 For an optional local D1 check, build the apps and use the temporary Miniflare installation described in [local verification](../D1.md#local-verification). From the repository root:
 
