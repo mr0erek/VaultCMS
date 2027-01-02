@@ -2,6 +2,7 @@
 import { createRequire } from 'node:module';
 import { resolve } from 'node:path';
 import { exerciseSql } from './draftContract.mjs';
+import { exerciseSqlAccess } from './accessContract.mjs';
 
 const {Miniflare,convertV4MiniflareOptions}=createRequire(resolve(process.argv[2]??'.','package.json'))('miniflare');
 const worker=new Miniflare(convertV4MiniflareOptions({
@@ -10,7 +11,10 @@ const worker=new Miniflare(convertV4MiniflareOptions({
   d1Databases:['PRIVATE_TEST'],outboundService:()=>new Response(null,{status:403}),
 }));
 try {
-  await exerciseSql(await worker.getD1Database('PRIVATE_TEST'));
+  const db=await worker.getD1Database('PRIVATE_TEST');
+  await exerciseSqlAccess(db);
+  console.log('Owner access, MFA, revocation and session contracts passed using disposable local D1.');
+  await exerciseSql(db);
   console.log('Private catalog, editor, Explorer, imports, Markdown, Canvas and Base contracts passed using disposable local D1.');
 } finally {
   await worker.dispose();

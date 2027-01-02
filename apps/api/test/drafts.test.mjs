@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { DatabaseSync } from 'node:sqlite';
+import { sqlite } from './sqlite.mjs';
 import { ObjectId } from 'mongodb';
 import { fixture,hasDatabase } from './fixture.mjs';
 import { mongoNotes,mongoResources } from '../dist/mongoNotes.js';
@@ -15,28 +15,6 @@ import { changeTree,explorerMutation } from '../dist/explorerDraft.js';
 import { changeNote,noteMutation,remember } from '../dist/noteDraft.js';
 import { draftSchema,sqlNotes } from '../dist/sqlNotes.js';
 import { exerciseNotes,exerciseSql,key,sample,sqlKey } from '../../test/draftContract.mjs';
-
-function sqlite(t) {
-  const connection=new DatabaseSync(':memory:');
-  t.after(()=>connection.close());
-  const prepare=sql=>{
-    const query=connection.prepare(sql);
-    const bind=(...values)=>({bind,all:()=>({success:true,results:query.all(...values)})});
-    return bind();
-  };
-  return {prepare,connection,async batch(statements) {
-    connection.exec('BEGIN');
-    try {
-      const results=[];
-      for(const statement of statements) results.push(statement.all());
-      connection.exec('COMMIT');
-      return results;
-    } catch(error) {
-      connection.exec('ROLLBACK');
-      throw error;
-    }
-  }};
-}
 
 test('private draft storage: SQLite catalog, Markdown, Canvas, Bases and multi-row history',async t=>{
   await exerciseSql(sqlite(t));

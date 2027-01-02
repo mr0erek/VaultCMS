@@ -10,6 +10,7 @@ import { fileURLToPath } from 'node:url';
 
 const suites = new Map([
   ['smoke', 'api/test/security.test.mjs'],
+  ['access', 'api/test/access.test.mjs'],
   ['api', 'api/test/*.test.mjs'],
   ['storage', 'api/test/connections.test.mjs'],
   ['backup', 'api/test/backup.test.mjs'],

@@ -85,7 +85,9 @@ export function sqlOwner(db:Database) {
       const {email,theme,seen}=profile.parse(row);
       if(+now-seen>=seenIntervalMs) {
         const path=`(${device})||'.lastSeen'`;
-        if(!await update(`devices=json_set(devices,${path},max(json_extract(devices,${path}),?))`,
+        // SQLite can bind a JS number as REAL. Keep the millisecond value an
+        // integer in JSON so the next authorization accepts the refreshed device.
+        if(!await update(`devices=json_set(devices,${path},max(json_extract(devices,${path}),CAST(? AS INTEGER)))`,
           actor,now,...bounds(actor,now),...bounds(actor,now),+now)) return null;
       }
       return {email,theme:theme??undefined};
