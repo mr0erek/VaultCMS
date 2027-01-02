@@ -9,9 +9,14 @@ import { digest,openFactor } from '../api/dist/proof.js';
 import { initializeSetup } from '../api/dist/sqlSetup.js';
 import { exerciseEditor,secret } from './editorContract.mjs';
 import { configuration,exerciseEnrollment } from './enrollmentContract.mjs';
+import { exerciseRecovery } from './recoveryContract.mjs';
 
 const {Miniflare,convertV4MiniflareOptions}=createRequire(resolve(process.argv[2]??'.','package.json'))('miniflare');
 const config=configuration(),ingress=secret(),token=secret(),expires=Date.now()+1200000;
+const isolated={
+  host:'127.0.0.1',port:0,cf:false,compatibilityDate:'2026-06-01',compatibilityFlags:['nodejs_compat'],
+  modules:true,d1Databases:['EDITOR'],outboundService:()=>new Response(null,{status:403}),
+};
 async function options(setup) {
   const handler=setup?`
     import { sqlSetup } from '../api/dist/sqlSetup.js';
@@ -38,11 +43,9 @@ async function options(setup) {
   if(Object.keys(result.metafile.inputs).some(path=>path.endsWith(forbidden) || path.endsWith('sqlRecovery.js')))
     throw Error('Maintenance and editor handlers must stay separate.');
   return convertV4MiniflareOptions({
-    host:'127.0.0.1',port:0,cf:false,compatibilityDate:'2026-06-01',compatibilityFlags:['nodejs_compat'],
-    modules:true,script:result.outputFiles[0].text,d1Databases:['EDITOR'],
+    ...isolated,script:result.outputFiles[0].text,
     bindings:{INGRESS:ingress,CONFIG:setup?{...config,proof:digest(token),expires}:config,
       FORM:await readFile(new URL(setup?'../api/setup.html':'../api/login.html',import.meta.url),'utf8')},
-    outboundService:()=>new Response(null,{status:403}),
     serviceBindings:setup?{}:{STATIC:asset},
   });
 }
@@ -76,6 +79,16 @@ try {
     throw Error('Worker enrollment is incompatible with offline recovery.');
   await exerciseEditor(db,{...account,id:owner.id},send);
   console.log('Private setup, sign-in, editing, review and revocation passed in workerd with disposable local D1.');
+  // Replace the editor with a closed service while the local driver tests
+  // offline recovery. No credential changes are exposed through HTTP.
+  await worker.setOptions(convertV4MiniflareOptions({...isolated,
+    script:'export default {fetch(){return new Response(null,{status:404})}}'}));
+  const recovered=await exerciseRecovery(await worker.getD1Database('EDITOR'),config,account);
+  await handoff();
+  const response=await send(config.origin+'/api/v1/auth/login',{method:'POST',
+    headers:{Origin:config.origin,'Content-Type':'application/json'},body:JSON.stringify(recovered)});
+  if(response.status!==204) throw Error('Editor rejected recovered owner.');
+  console.log('Offline address, password and MFA replacement and subsequent Worker sign-in passed.');
 } finally {
   await worker.dispose();
 }

@@ -6,6 +6,8 @@ import { sqlite } from './sqlite.mjs';
 import { initializeSetup,sqlSetup } from '../dist/sqlSetup.js';
 import { sqlOwner } from '../dist/sqlOwner.js';
 import { signIn } from '../dist/ownerAccess.js';
+import { prepareRecovery } from '../dist/sqlRecovery.js';
+import { exerciseRecovery } from '../../test/recoveryContract.mjs';
 import { configuration,exerciseEnrollment,setupRequests } from '../../test/enrollmentContract.mjs';
 import { secret } from '../../test/editorContract.mjs';
 
@@ -28,6 +30,34 @@ test('SQL setup: one claim and one MFA enrollment across handler restarts',async
   assert.ok(await login(codes[0]));
   assert.ok(!await login(codes[0]));
   await assert.rejects(initializeSetup(db,config,secret(),Date.now()+100000));
+});
+
+test('SQL recovery: replacing any credential revokes sessions and keeps the original vault',async t=>{
+  const {db,config,token,send}=await fixture(t);
+  await exerciseRecovery(db,config,await exerciseEnrollment(db,send,token));
+});
+
+test('SQL recovery: a failed credential write rolls back its event; locked accounts stay locked',async t=>{
+  const {db,config,token,send}=await fixture(t);
+  const prepare=()=>prepareRecovery(db,config);
+  await assert.rejects(prepare());
+  await exerciseEnrollment(db,send,token);
+  const before=await sqlOwner(db).address(),pending=await prepare();
+  db.connection.exec(`CREATE TRIGGER stop_rotation BEFORE UPDATE OF login_digest ON private_owner
+    BEGIN SELECT RAISE(ABORT,'failure'); END;`);
+  await assert.rejects(pending.rotateAddress(),/recovery unavailable/);
+  assert.deepEqual(await sqlOwner(db).address(),before);
+  db.connection.exec('DROP TRIGGER stop_rotation');
+  for(const state of ['migrating','restoring','disabled']) {
+    db.connection.prepare('UPDATE private_owner SET state=?').run(state);
+    await assert.rejects(prepare());
+    await assert.rejects(pending.rotateAddress());
+  }
+  assert.equal(db.connection.prepare('SELECT count(*) AS n FROM private_events').get().n,0);
+  db.connection.exec("UPDATE private_owner SET state='active'; CREATE TABLE vaultcms_site(id INTEGER)");
+  await assert.rejects(prepare());
+  await assert.rejects(pending.rotateAddress());
+  assert.deepEqual(await sqlOwner(db).address(),before);
 });
 
 test('SQL setup: rejects mixed databases and refuses new content after a claim',async t=>{
