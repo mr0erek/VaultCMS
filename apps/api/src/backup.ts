@@ -3,7 +3,7 @@ import { isAbsolute } from 'node:path';
 import { createInterface } from 'node:readline/promises';
 import { generateIdentity, identityToRecipient } from 'age-encryption';
 import { MongoClient } from 'mongodb';
-import { BackupError, createBackup } from './backupArchive.js';
+import { BackupError, createBackup,readBackup } from './backupArchive.js';
 import { readConfig } from './config.js';
 import { requireInstallation } from './owner.js';
 import { restoreBackup, withVerifiedBackup } from './restoreBackup.js';
@@ -13,6 +13,7 @@ const usage=`Use absolute paths:
   backup.js keygen IDENTITY.key RECIPIENT.pub
   backup.js create ARCHIVE.age RECIPIENT.pub
   backup.js verify ARCHIVE.age IDENTITY.key SHA256
+  backup.js rehearse-sql ARCHIVE.age IDENTITY.key SHA256
   backup.js restore ARCHIVE.age IDENTITY.key SHA256 [--confirm PLAN]`;
 const fingerprint=/^[a-f0-9]{64}$/;
 
@@ -28,13 +29,42 @@ async function main() {
     return {created:true};
   }
   if(command==='create' ? (sha256!==undefined || !key.endsWith('.pub')) :
-    (!['verify','restore'].includes(command) || !key.endsWith('.key') || !fingerprint.test(sha256??'') ||
+    (!['verify','restore','rehearse-sql'].includes(command) || !key.endsWith('.key') || !fingerprint.test(sha256??'') ||
       (flag!==undefined && (command!=='restore' || flag!=='--confirm' || !fingerprint.test(plan??'')))))
     throw new BackupError(usage);
   const info=await stat(key);
   if(!info.isFile() || info.size>16384) throw new BackupError('Check the key file.');
   const material=(await readFile(key,'utf8')).trim();
   if(command==='verify') return withVerifiedBackup(path,material,sha256,async report=>({...report,verified:true}));
+  if(command==='rehearse-sql') return withVerifiedBackup(path,material,sha256,async(report,copy)=>{
+    const {memorySqlite}=await import('./memorySqlite.js');
+    const {rehearseContent}=await import('./sqlRehearsal.js');
+    const db=memorySqlite();
+    let stage='schema';
+    try {
+      return await rehearseContent(db,async receiver=>{
+        // Only print fixed collection names from the archive allowlist.
+        // Driver and schema errors can include private text or identifiers.
+        stage='inventory';
+        const checked=await readBackup(copy,material,{
+          async document(type,row) {
+            stage=type;
+            await receiver.document(type,row);
+            stage='inventory';
+          },
+          async attachment(vault,file,stream) {
+            stage='attachments';
+            await receiver.attachment(vault,file,stream);
+            stage='inventory';
+          },
+        });
+        if(JSON.stringify(checked)!==JSON.stringify(report)) throw new BackupError('Backup inventory changed.');
+        return checked;
+      });
+    } catch {
+      throw new BackupError(`SQL rehearsal failed during ${stage}. Check archive compatibility and available memory. No changes were saved.`);
+    } finally {db.connection.close();}
+  });
   const config=readConfig(process.env);
   const client=new MongoClient(config.mongoUri,{serverSelectionTimeoutMS:5000});
   try {

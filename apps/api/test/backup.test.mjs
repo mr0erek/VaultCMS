@@ -18,6 +18,31 @@ import { requireInstallation } from '../dist/owner.js';
 import { restoreBackup } from '../dist/restoreBackup.js';
 import { localStore } from '../dist/storage.js';
 import { fixture,hasDatabase } from './fixture.mjs';
+import { sqlite } from './sqlite.mjs';
+import { exerciseMigration } from '../../test/migrationContract.mjs';
+import { rehearseContent } from '../dist/sqlRehearsal.js';
+
+test('SQL rehearsal preserves private content and leaves every publication offline',async t=>{
+  await exerciseMigration(sqlite(t));
+});
+
+test('SQL rehearsal refuses existing databases and never verifies an interrupted import',async t=>{
+  const db=sqlite(t);
+  db.connection.exec('CREATE TABLE vaultcms_site(id INTEGER PRIMARY KEY); INSERT INTO vaultcms_site VALUES(1)');
+  let opened=false;
+  await assert.rejects(rehearseContent(db,async()=>{opened=true;}));
+  assert.equal(opened,false);
+  assert.equal(db.connection.prepare('SELECT id FROM vaultcms_site').get().id,1);
+  assert.equal(db.connection.prepare("SELECT count(*) AS n FROM sqlite_schema WHERE name LIKE 'private_%'").get().n,0);
+  const interrupted=sqlite(t);
+  await assert.rejects(rehearseContent(interrupted,async receiver=>{
+    await receiver.document('workspaces',{_id:new ObjectId(),name:'Private',nameKey:'private'});
+    throw Error('Interrupted');
+  }),/Interrupted/);
+  assert.equal(interrupted.connection.prepare('SELECT state FROM private_rehearsal').get().state,'loading');
+  await assert.rejects(rehearseContent(interrupted,async()=>{opened=true;}));
+  assert.equal(opened,false);
+});
 
 const database={skip:!hasDatabase};
 const sha=data=>createHash('sha256').update(data).digest('hex');
@@ -57,6 +82,63 @@ async function setup(t) {
   await publications.insertOne({workspaceId,vaultId:id,active:false,projectId:token});
   return {source,dir,key,pub,path,workspaceId,id,media,file,bytes,note,token,other,vault};
 }
+
+test('SQL rehearsal CLI checks an encrypted MongoDB archive offline and emits only counts',database,async t=>{
+  const {source,dir,key,path,workspaceId,id,media,file,bytes,note,token,other,vault}=await setup(t);
+  const {vaults,releases,studioPresets,rssInboxes}=source.collections;
+  const now=new Date(),feedSecret=secret();
+  await vaults.updateOne({_id:id},{$set:{
+    'trash.0.savedAt':now,'trash.0.revision':4,favoriteIds:[note.id],library:{version:6,entries:[]},
+    editedAt:{[note.id]:now},listedSince:{[note.id]:now},folders:['Folder'],order:[note.path],
+    history:Array.from({length:4},(_,i)=>({...note,text:'x'.repeat(160000)+'🧭',savedAt:now,revision:i+1})),
+  }});
+  await releases.updateOne({workspaceId},{$set:{counts:{notes:1,canvases:1,bases:1,attachments:1}}});
+  await studioPresets.updateOne({_id:id},{$set:{version:5,entries:[{id:randomUUID(),name:'Private layout',
+    savedAt:now,settings:vault.settings}]}});
+  await rssInboxes.updateOne({_id:workspaceId},{$set:{version:8,feeds:[{
+    title:'Research',id:randomUUID(),url:`https://example.org/feed?key=${feedSecret}`,folder:'My subscriptions',
+    refreshed:now.toISOString(),entries:[{id:secret(),url:'https://example.org/article',title:'Example',
+      summary:'Private summary',date:'',received:now.toISOString(),starred:true,read:false}],
+  }]}});
+  const identity=await generateIdentity();
+  await writeFile(key,identity,{flag:'wx',mode:0o600});
+  const report=await createBackup(source.db,source.ownerId,{local:localStore(source.mediaRoot)},path,
+    await identityToRecipient(identity));
+  const before=await vaults.findOne({_id:id});
+  const run=async(hash,archive=path,...extra)=>{
+    const child=spawn(process.execPath,[fileURLToPath(new URL('../dist/backup.js',import.meta.url)),
+      'rehearse-sql',archive,key,hash,...extra],{
+      env:{SystemRoot:process.env.SystemRoot,TEMP:dir,TMP:dir,TMPDIR:dir,MONGODB_URI:'disabled'}});
+    const [out,err,[status]]=await Promise.all([buffer(child.stdout),buffer(child.stderr),once(child,'close')]);
+    const output=out.toString()+err.toString();
+    for(const value of [dir,source.mfaKey,source.db.databaseName,String(id),String(workspaceId),note.text,token,other,
+      file.name,file.id,feedSecret,identity,'Private layout','My subscriptions',hash])
+      assert.ok(!output.includes(value),'Sensitive SQL rehearsal output');
+    return {status,out:out.toString(),err:err.toString()};
+  };
+  const wrong=await run(secret());
+  assert.equal(wrong.status,1);
+  assert.match(wrong.err,/trusted SHA-256/);
+  assert.equal((await run(report.sha256,path,'--confirm',secret())).status,1);
+  const result=await run(report.sha256);
+  assert.equal(result.status,0,result.err);
+  const {sha256,...counts}=report;
+  assert.deepEqual(JSON.parse(result.out),{...counts,schema:1,candidates:2,duplicates:0,sqlVerified:true});
+  assert.deepEqual(await vaults.findOne({_id:id}),before);
+  assert.deepEqual(await readFile(join(source.mediaRoot,media)),bytes);
+  assert.equal(sha(await readFile(path)),sha256);
+  assert.deepEqual((await readdir(dir)).sort(),['copy.age','identity.key']);
+  // A valid encrypted archive can still contain incompatible private
+  // records. Report the affected collection without printing its values.
+  await vaults.updateOne({_id:id},{$set:{'notes.0.path':note.text}});
+  const invalid=join(dir,'incompatible.age');
+  const another=await createBackup(source.db,source.ownerId,{local:localStore(source.mediaRoot)},invalid,
+    await identityToRecipient(identity));
+  const {out,err,status}=await run(another.sha256,invalid);
+  assert.equal(status,1);
+  assert.equal(out.length,0);
+  assert.match(err,/failed during vaults/);
+});
 
 test('portable backup CLI isolates authentication, verifies content and requires a new publication review',database,async t=>{
   const {source,dir,key,pub,path,workspaceId,id,media,file,bytes,note,token,other,vault}=await setup(t);
