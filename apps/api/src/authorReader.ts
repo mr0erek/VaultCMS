@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import type { Inbox } from './feedInbox.js';
-import { feedUrl } from './feedSource.js';
+import { feedUrl } from './feedUrl.js';
 
 // External subscriptions may be private even when they use HTTPS. Exclude
 // query strings, credentials and token-like path segments from public URLs.

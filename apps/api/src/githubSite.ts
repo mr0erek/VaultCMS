@@ -5,7 +5,8 @@ import { z } from 'zod';
 import { documents, type DocumentFile } from './content.js';
 import { githubReader } from './github.js';
 import { textSite } from './staticSite.js';
-import { siteTheme, snapshot } from './vaults.js';
+import { siteTheme } from './vaultSchema.js';
+import { snapshot } from './siteSnapshot.js';
 
 const manifest=z.strictObject({
   title:z.string().trim().min(1).max(80),

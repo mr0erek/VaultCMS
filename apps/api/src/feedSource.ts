@@ -1,21 +1,13 @@
 import { createHash } from 'node:crypto';
 import { lookup } from 'node:dns/promises';
 import { get } from 'node:https';
-import { isIP } from 'node:net';
+import { feedUrl } from './feedUrl.js';
+export { feedUrl };
 import { Parser } from 'htmlparser2';
 import ipaddr from 'ipaddr.js';
 import { SaxesParser } from 'saxes';
 
 const maxBytes = 1024 * 1024;
-export function feedUrl(value:string, base?:URL) {
-  const url = new URL(value,base);
-  if (url.protocol !== 'https:' || url.username || url.password || url.port ||
-      url.href.length > 2048 || isIP(url.hostname.replace(/^\[|\]$/g,'')) ||
-      !url.hostname.includes('.') || /(?:^|\.)(?:localhost|local|internal|home|onion)\.?$/i.test(url.hostname))
-    throw Error('Use a public HTTPS feed.');
-  url.hash = '';
-  return url;
-}
 
 export function publicAddress(value:string) {
   const address = ipaddr.parse(value);

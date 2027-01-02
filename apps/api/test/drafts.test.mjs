@@ -9,7 +9,9 @@ import { mongoExplorer } from '../dist/mongoExplorer.js';
 import { mongoMedia } from '../dist/mongoMedia.js';
 import { mongoStudio } from '../dist/mongoStudio.js';
 import { exerciseStudio,largeSite } from '../../test/studioContract.mjs';
-import { exerciseMedia } from '../../test/mediaContract.mjs';
+import { exerciseMedia,mediaWorkspace,limits } from '../../test/mediaContract.mjs';
+import { planAttachment } from '../dist/mediaDraft.js';
+import { reconcile,trackObject } from '../dist/uploadStore.js';
 import { sqlCatalog } from '../dist/sqlCatalog.js';
 import { newVault } from '../dist/catalog.js';
 import { fileMutation,replaceResources } from '../dist/resourceDraft.js';
@@ -40,6 +42,28 @@ test('private draft storage: MongoDB publishes reviewed snapshots, rolls back an
     await exerciseStudio(mongoCatalog(collections),mongoStudio(collections),mongoMedia(collections),
       mongoExplorer(vaults),mongoNotes(vaults));
   });
+
+test('private draft storage: SQL attachment failure rolls back usage and leaves cleanup retryable',async t=>{
+  const db=sqlite(t);
+  await db.batch(draftSchema.map(sql=>db.prepare(sql)));
+  const store=sqlNotes(db);
+  const {key,owner}=await mediaWorkspace(sqlCatalog(db));
+  const uploads=store.uploads(owner),lease=await uploads.acquire();
+  const before=await store.readMedia(key);
+  const {file}=planAttachment(before,{revision:1,name:'diagram.png'},80,'store-private',limits);
+  await trackObject(uploads,key,file.id,file.backend);
+  db.connection.exec(`CREATE TRIGGER stop_attachment BEFORE INSERT ON private_note_parts
+    BEGIN SELECT RAISE(ABORT,'test rollback'); END;`);
+  await assert.rejects(store.attach(key,1,file,lease),/test rollback/);
+  assert.deepEqual(await store.readMedia(key),before);
+  assert.deepEqual(await uploads.totals(),{bytes:0,byStore:new Map()});
+  await uploads.release(lease.token);
+  db.connection.exec('UPDATE private_removals SET retry_at=0');
+  const removed=[];
+  await reconcile(uploads,async(backend,path)=>removed.push({backend,path}));
+  assert.deepEqual(removed,[{backend:file.backend,path:`vaultcms/${key.vaultId}/${file.id}`}]);
+  assert.equal(db.connection.prepare('SELECT count(*) AS jobs FROM private_removals').get().jobs,0);
+});
 
 test('private draft storage: SQL rolls back failed publication and rejects damaged snapshot parts',async t=>{
   const db=sqlite(t);

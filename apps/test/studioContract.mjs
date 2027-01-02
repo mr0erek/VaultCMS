@@ -7,13 +7,12 @@ import { parseFeed } from '../api/dist/feedSource.js';
 import { planAttachment } from '../api/dist/mediaDraft.js';
 import { changeNote } from '../api/dist/noteDraft.js';
 import { studio } from '../api/dist/studioDraft.js';
-import { snapshot } from '../api/dist/vaults.js';
 import { limits,mediaWorkspace } from './mediaContract.mjs';
 
 export async function exerciseStudio(catalog,sites,media,editor,notes) {
   const {workspace,key,seed,owner}=await mediaWorkspace(catalog);
   const {vaultId}=key;
-  const review=studio(sites,snapshot);
+  const review=studio(sites);
   const act=(revision,action,fields={})=>review.change(workspace,vaultId,{revision,action,...fields},200);
   const check=async(status,...args)=>{
     const result=await act(...args);
@@ -103,6 +102,26 @@ export async function exerciseStudio(catalog,sites,media,editor,notes) {
   const attempt=await review.change(workspace,second,{revision:1,action:'preview',
     settings:{...contender.settings,included:[contender.notes[0].id],slug}},200);
   assert.equal(attempt.status,409);
+
+  // Both previews may use the same unclaimed address. Only the first
+  // successful publication may reserve it, including across workspaces.
+  const otherVault=await mediaWorkspace(catalog);
+  const candidates=[{workspace,key:{...key,vaultId:second},seed:contender},otherVault];
+  const address=slug+'-race';
+  for(const {workspace,key,seed} of candidates) {
+    const settings={...seed.settings,included:[seed.notes[0].id],slug:address};
+    const result=await review.change(workspace,key.vaultId,{revision:1,action:'preview',settings},200);
+    assert.equal(result.status,200,result.body.error);
+  }
+  const attempts=await Promise.all(candidates.map(({workspace,key})=>review.change(workspace,key.vaultId,
+    {revision:2,action:'publish'},200)));
+  assert.deepEqual(attempts.map(a=>a.status).sort(),[200,409]);
+  for(const [index,{key,seed}] of candidates.entries()) {
+    const won=attempts[index].status===200;
+    assert.equal((await sites.readStudio(key)).revision,won?3:2);
+    assert.equal((await sites.live(key))?.notes[0].id,won?seed.notes[0].id:undefined);
+    assert.deepEqual(await sites.history(key),[]);
+  }
 }
 
 export async function largeSite(catalog,store) {
@@ -113,7 +132,7 @@ export async function largeSite(catalog,store) {
     path:`Part ${i}.md`,text:'a'.repeat(200000)+'🧭'})),{path:'Private.md',text:'unreviewed'}]});
   const vaultId=await workspace.createVault(seed);
   const key={workspaceId:id,vaultId};
-  const review=studio(store,snapshot);
+  const review=studio(store);
   const settings={...seed.settings,included:seed.notes.slice(0,3).map(n=>n.id)};
   const change=(revision,action,extra={})=>review.change(workspace,vaultId,{revision,action,...extra},200);
   assert.equal((await change(1,'preview',{settings})).status,200);

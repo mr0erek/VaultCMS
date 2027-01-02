@@ -1,5 +1,6 @@
 import { z } from 'zod';
-import { feedUrl,type loadFeed } from './feedSource.js';
+import type { loadFeed } from './feedSource.js';
+import { feedUrl } from './feedUrl.js';
 
 type Source = Awaited<ReturnType<typeof loadFeed>>;
 type Article = Source['entries'][number] & { read:boolean; starred:boolean; received:string };

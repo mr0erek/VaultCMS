@@ -5,6 +5,7 @@ import type { WorkspaceStore } from './catalog.js';
 import type { Media } from './media.js';
 import type { DraftKey } from './noteDraft.js';
 import { CanvasReferenceError } from './publication.js';
+import { snapshot } from './siteSnapshot.js';
 import { settings,title } from './vaultSchema.js';
 import type { Site,Vault } from './vaults.js';
 
@@ -39,7 +40,7 @@ const paths=(site:Site|null)=>site?[...site.notes.map(n=>n.path),...(site.media?
   ...(site.resources??[]).map(f=>f.path)]:[];
 
 // The snapshot builder is also used by GitHub and static destinations.
-export function studio(store:StudioStore,snapshot:(vault:StudioSource)=>Site) {
+export function studio(store:StudioStore) {
   async function deployment(key:DraftKey,vault:StudioDraft,revision:number) {
     const site=await store.archived(key,revision);
     if(!site || site.media?.some(file=>!vault.media?.some(current=>current.id===file.id))) return;
