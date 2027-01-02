@@ -217,6 +217,7 @@ Run additional suites separately as needed:
 | `npm run test:native --prefix apps -- api` | Full API suite, including a 256 MiB stream and lease recovery. Set `TEST_CLAMD_PORT` only for a dedicated loopback test scanner configured for 256 MiB and EICAR testing. |
 | `npm run test:native --prefix apps -- storage` | Named connections and offline transfers with a disposable local S3 test service. |
 | `npm run test:native --prefix apps -- publishing` | Reviewed site packages, remote publication history and [Worker + D1](../D1.md#local-verification) using simulated provider responses and in-memory SQLite. The optional workerd rehearsal runs separately. |
+| `npm run test:native --prefix apps -- drafts` | The same Markdown edits against disposable MongoDB and in-memory SQLite, including concurrent saves, private paths, history, trash and failed transactions. See [private draft storage](#private-draft-storage). |
 | `npm run test:native --prefix apps -- backup` | [Encrypted backup](../BACKUPS.md) and isolated restore, including failed reads, scanner rejection, storage conflicts and publication review. Uses disposable keys and loopback services. |
 | `npm run test:native --prefix apps -- setup` | [Browser owner enrollment](../SELF-HOSTING.md#browser-owner-setup), one-use claims, concurrent requests and existing data protection. The browser suite checks the HTTPS handoff. |
 | `npm run test:native --prefix apps -- browser` | Playwright Chromium and OpenSSL 3 for the managed HTTPS test (PATH or the standard Git for Windows installation) |
@@ -225,6 +226,24 @@ Run additional suites separately as needed:
 The default smoke tests require neither Chromium nor clamd. Browser and Obsidian tests use separate disposable databases. Rebuild after code changes so the checks exercise the current revision.
 
 For a focused rerun, append a test-name pattern, for example `npm run test:native --prefix apps -- browser "unified Explorer|independent Cloudflare"`. The publishing tests use local files, isolated browser requests and simulated provider responses. Never supply live publishing tokens to a test run.
+
+### Private draft storage
+
+**MongoDB remains the only active editor database.** No installation changes or migration are needed. The [public D1 reader](../D1.md) still receives only separately approved snapshots. Never give that Worker access to private data.
+
+The editor now uses [a shared note interface](api/src/noteDraft.ts) for ordinary Markdown creation, editing, deletion, restore, purge and history reads. The owner and workspace checks run before the editor calls this interface. The [MongoDB adapter](api/src/mongoNotes.ts) loads the draft, history, trash, settings and paths needed for conflict checks. Each successful save advances the expected revision, clears preview and external review state and leaves published content untouched. Moving a note to a private path also removes it from the draft selection. A conflicting save returns HTTP 409.
+
+The [SQL adapter](api/src/sqlNotes.ts) is available for compatibility tests only. It splits the private Markdown state across rows, verifies the count, ordering and checksum on read, and replaces the rows in a single conditional batch. The generation identifier prevents a losing writer from deleting the winner's rows or favorites. Every save rewrites the draft and its bounded recovery data. The checksum detects inconsistent data; it provides no encryption or authorization.
+
+The SQL tests use synthetic content. There is no private SQL deployment, dual write, automatic import or runtime database switch. Owner authentication, sessions, vault creation, Canvas and Base changes, media, publication and backup still depend on MongoDB. Creating a note from a Canvas changes both files and stays in one MongoDB operation.
+
+For an optional local D1 check, build the apps and use the temporary Miniflare installation described in [local verification](../D1.md#local-verification). From the repository root:
+
+```sh
+node apps/test/rehearseDrafts.mjs "/absolute/temp/worker-tools"
+```
+
+The test runs the note operations in Node against an isolated local D1 binding. Its temporary Worker returns 404 on every route. It needs no account, network database, operator token or real vault. It does not test a deployed editor, provider limits or the performance of a full vault.
 
 ### Complete release checks
 
