@@ -19,14 +19,15 @@ export function mongoResources(vaults:Collection<Vault>):ResourceStore {
       const {notes,media,canvasDevices,...draft}=row;
       return {...draft,otherPaths:[...notes.map(n=>n.path),...(media??[]).map(mediaPath)],devices:canvasDevices??[]};
     },
-    async saveFiles(key,before,fields) {
+    async saveFiles(key,before,fields,creation) {
       const {resources,settings,fileHistory,fileTrash}=fields;
       const now=new Date();
       const previous=new Set(before.resources?.map(f=>f.path));
       const retained=resources?.map(f=>f.path).filter(path=>previous.has(path));
       const result=await vaults.updateOne({...scope(key),revision:before.revision},{
         $set:{...(resources && {resources}),...(settings && {settings}),...(fileHistory && {fileHistory}),
-          ...(fileTrash && {fileTrash}),updatedAt:now,previewed:false,previewDeployment:null},
+          ...(fileTrash && {fileTrash}),...(creation && {notes:creation.notes,editedAt:creation.editedAt}),
+          updatedAt:creation?.updatedAt??now,previewed:false,previewDeployment:null},
         $inc:{revision:1},$unset:{draftPreviewRevision:'',packageReview:'',gitReview:''},
         // Revoke links in the same write as a deletion. No token digests
         // or owner session fields enter the portable editing code.

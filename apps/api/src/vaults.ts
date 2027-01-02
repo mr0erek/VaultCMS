@@ -10,7 +10,8 @@ import { describe, mediaRouter, mediaUsage, type Media, type StoredMedia } from 
 import type { Storage } from './storage.js';
 import { design, publicProperties, publicResources, publicSteps, resources, type Resource } from './publication.js';
 import { changeNote, file, isPrivate, noteMutation, remember, trashList, validateNotes } from './noteDraft.js';
-import { mongoNotes } from './mongoNotes.js';
+import { mongoNotes,mongoResources } from './mongoNotes.js';
+import { replaceResources,resourceMutation } from './resourceDraft.js';
 import { newVault, type WorkspaceStore } from './catalog.js';
 import { ownerCanvas, resourceChanges, type CanvasFields } from './canvas.js';
 import { presetRouter } from './studioPresets.js';
@@ -54,10 +55,8 @@ const mutation = z.discriminatedUnion('action', [
   z.strictObject({revision,action:z.literal('organize'),command:organization}),
   z.strictObject({ revision, action:z.literal('import'), notes:z.array(file).max(300), resources,
     replace:z.array(z.string().max(240)).max(350), shared:z.array(z.string().max(240)).max(50) }),
-  z.strictObject({ revision, action: z.literal('resources'), resources }),
   z.strictObject({ revision, action: z.literal('rename'), name: title }),
   z.strictObject({ revision, action: z.literal('reviewDeployment'), deployment: revision }),
-  z.strictObject({ revision, action: z.literal('create'), note: file, resources }),
   z.strictObject({ revision, action: z.literal('preview'), settings }),
   z.strictObject({ revision, action: z.literal('saveStudio'), settings }),
   z.strictObject({ revision, action: z.literal('publish'), deployment: revision.optional() }),
@@ -319,6 +318,7 @@ export function vaultRouter(collections: Awaited<ReturnType<typeof openCollectio
   repository?:ContentRepository) {
   const { vaults, deployments } = collections;
   const drafts=mongoNotes(vaults);
+  const boards=mongoResources(vaults);
   const draftKey=(workspaceId:ObjectId,value:string)=>{
     const id=objectId(value);
     return id && {workspaceId:String(workspaceId),vaultId:String(id)};
@@ -395,13 +395,15 @@ export function vaultRouter(collections: Awaited<ReturnType<typeof openCollectio
   });
 
   // The parent workspace router has already authorized this owner. Handle
-  // Markdown-only changes without loading live content or device grants.
+  // private file changes without loading live content or device grants.
   router.patch('/:id',express.json({limit:'3mb'}),async (req,res,next)=>{
-    const parsed=noteMutation.safeParse(req.body);
+    const parsed=(req.body?.resources!==undefined?resourceMutation:noteMutation).safeParse(req.body);
     if(!parsed.success) return next();
     const key=draftKey(res.locals.workspaceId,req.params.id);
     if(!key) return res.status(404).json({error:'Vault not found.'});
-    const result=await changeNote(drafts,key,parsed.data);
+    const result='resources' in parsed.data
+      ?await replaceResources(boards,drafts,key,parsed.data)
+      :await changeNote(drafts,key,parsed.data);
     return res.status(result.status).json('error' in result?{error:result.error}:result.body);
   });
   router.get('/:id/history/:noteId',async (req,res)=>{
@@ -492,7 +494,6 @@ export function vaultRouter(collections: Awaited<ReturnType<typeof openCollectio
 
     const update: Partial<Vault> = { updatedAt: new Date(), previewed: false, previewDeployment: null };
     let preview: Site | undefined;
-    let noteId: string | undefined;
     if(change.action==='organize') {
       const result=organize(vault,change.command,update.updatedAt!);
       if(typeof result==='string')return response.status(400).json({error:result});
@@ -510,10 +511,6 @@ export function vaultRouter(collections: Awaited<ReturnType<typeof openCollectio
       if (!preview) return response.status(409).json({ error: 'This deployment has expired or a referenced attachment was deleted.' });
       update.previewDeployment = change.deployment;
       update.previewed = true;
-    } else if (change.action === 'resources') {
-      const files = resourceChanges(vault, change.resources);
-      if (!files) return response.status(409).json({ error: 'File trash is full. Remove or restore files first.' });
-      Object.assign(update, files);
     } else if (change.action === 'rename') {
       const workspace:WorkspaceStore=response.locals.workspaceStore;
       const result=await workspace.renameVault(String(vault._id),change.revision,change.name);
@@ -571,17 +568,6 @@ export function vaultRouter(collections: Awaited<ReturnType<typeof openCollectio
       update.live = null;
       update.listedSince = {};
       update.publishedAt = null;
-    } else {
-      // Creating a note from a Canvas also changes the board and its history.
-      // Preserve that compound operation as one MongoDB write.
-      const files=resourceChanges(vault,change.resources);
-      if(!files) return response.status(409).json({error:'File trash is full.'});
-      Object.assign(update,files);
-      noteId=randomUUID();
-      update.notes=[...vault.notes,{...change.note,id:noteId}];
-      const problem=validateNotes(update.notes);
-      if(problem) return response.status(400).json({error:problem});
-      update.editedAt={...vault.editedAt,[noteId]:update.updatedAt!};
     }
 
     if((update.notes||update.resources) && pathsConflict([
@@ -598,7 +584,7 @@ export function vaultRouter(collections: Awaited<ReturnType<typeof openCollectio
     if (!result) return response.status(409).json({error:'That address was just claimed. Choose another under Address.'});
     if (!result.matchedCount) return conflict();
     return response.json({
-      revision: change.revision + 1, noteId, preview, publishedAt: update.publishedAt, publicSlug:update.publicSlug,
+      revision: change.revision + 1, preview, publishedAt: update.publishedAt, publicSlug:update.publicSlug,
       ...(change.action==='import' && {notes:update.notes,resources:update.resources,settings:update.settings}),
       ...(change.action==='organize'&&{notes:update.notes,resources:update.resources,settings:update.settings,
         media:update.media?.map(describe),folders:update.folders,order:update.order}),

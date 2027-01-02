@@ -167,4 +167,16 @@ test('retired collaboration endpoints and actions cannot grant access', { skip: 
   const restored=await call(owner, route, 200, {action:'restore',id:deleted.trash[0].id,revision:2});
   assert.deepEqual(restored.files,[other,file]);
   assert.equal('editors' in restored,false);
+  const linked={...file,text:'{"nodes":[{"id":"card","type":"file","file":"Card.md"}]}'};
+  const convert={action:'create',revision:3,note:{path:'Card.md',text:'Private card'},resources:[other,linked]};
+  await call(owner,draft,400,{...convert,canvasDevices:[]},'PATCH');
+  await call(owner,draft,400,{...convert,note:{path:'Secret.md',text:'Duplicate'}},'PATCH');
+  assert.deepEqual((await call(owner,route,200)).files,restored.files);
+  const saved=await call(owner,draft,200,convert,'PATCH');
+  await call(owner,draft,409,convert,'PATCH');
+  const current=await call(owner,draft,200);
+  assert.equal(current.revision,4);
+  assert.deepEqual(current.notes.at(-1),{...convert.note,id:saved.noteId});
+  assert.deepEqual(current.resources,convert.resources);
+  assert.deepEqual(current.settings.included,[]);
 });

@@ -1,18 +1,23 @@
 import { z } from 'zod';
 import { pathsConflict } from '../../vault-paths.mjs';
 import { pruneEvidence, resources, type Resource } from './publication.js';
-import type { DraftKey } from './noteDraft.js';
+import { file,validateNotes,type DraftKey,type NoteStore,type NoteWrite } from './noteDraft.js';
 import type { Vault } from './vaults.js';
 
 type Fields=Pick<Vault,'resources'|'fileTrash'|'fileHistory'|'settings'>;
 type Snapshot=NonNullable<Fields['fileTrash']>[number];
+type Creation=Pick<NoteWrite,'notes'|'editedAt'|'updatedAt'>;
 export type ResourceDraft=Fields & {revision:number;otherPaths:string[];folders?:string[];
   devices:{path:string;expires:Date}[]};
 export interface ResourceStore {
   readFiles(key:DraftKey):Promise<ResourceDraft|null>;
-  saveFiles(key:DraftKey,before:ResourceDraft,fields:Partial<Fields>):Promise<boolean>;
+  saveFiles(key:DraftKey,before:ResourceDraft,fields:Partial<Fields>,creation?:Creation):Promise<boolean>;
 }
 const version=z.number().int().positive();
+export const resourceMutation=z.discriminatedUnion('action',[
+  z.strictObject({action:z.literal('resources'),revision:version,resources}),
+  z.strictObject({action:z.literal('create'),revision:version,note:file,resources}),
+]);
 export const fileMutation=z.discriminatedUnion('action',[
   z.strictObject({action:z.literal('save'),revision:version,files:resources}),
   z.strictObject({action:z.literal('delete'),revision:version,path:z.string().max(240)}),
@@ -65,6 +70,34 @@ export function fileState(vault:ResourceDraft) {
   return {revision:vault.revision,files,
     devices:vault.devices.filter(d=>d.expires>new Date() && files.some(f=>f.path===d.path)).map(({path,expires})=>({path,expires})),
     trash:(vault.fileTrash??[]).map(({id,at,path})=>({id,at,path}))};
+}
+
+// The Canvas editor can create a Markdown file and link it in one request.
+// Both projections must match the requested revision before the single write.
+export async function replaceResources(store:ResourceStore,notes:NoteStore,key:DraftKey,change:z.infer<typeof resourceMutation>) {
+  const stale={status:409,error:'This vault changed elsewhere. Export your edits before reloading.'};
+  const vault=await store.readFiles(key);
+  if(!vault) return {status:404,error:'Vault not found.'};
+  if(vault.revision!==change.revision) return stale;
+  const fields=fileChanges(vault,change.resources);
+  if(!fields) return {status:409,error:'File trash is full. Remove or restore files first.'};
+  const paths=[...vault.otherPaths,...fields.resources.map(f=>f.path)];
+  let creation:Creation|undefined;
+  let noteId:string|undefined;
+  if(change.action==='create') {
+    const current=await notes.read(key);
+    if(!current || current.revision!==vault.revision) return stale;
+    noteId=crypto.randomUUID();
+    const next=[...current.notes,{...change.note,id:noteId}];
+    const problem=validateNotes(next);
+    if(problem) return {status:400,error:problem};
+    paths.push(change.note.path);
+    const updatedAt=new Date();
+    creation={notes:next,updatedAt,editedAt:{...current.editedAt,[noteId]:updatedAt}};
+  }
+  if(pathsConflict(paths,vault.folders)) return {status:400,error:'A file and folder cannot share a path.'};
+  if(!await store.saveFiles(key,vault,fields,creation)) return stale;
+  return {status:200,body:{revision:vault.revision+1,noteId}};
 }
 
 export async function changeFiles(store:ResourceStore,key:DraftKey,vault:ResourceDraft,action:z.infer<typeof fileMutation>) {
