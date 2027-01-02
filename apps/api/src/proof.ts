@@ -4,7 +4,6 @@ import { verifySync } from 'otplib';
 
 const derive=promisify(scrypt);
 const keyLength=64;
-const placeholderSalt=randomBytes(16).toString('hex');
 
 export async function hashPassword(password:string) {
   const salt=randomBytes(16).toString('hex');
@@ -13,7 +12,7 @@ export async function hashPassword(password:string) {
 }
 
 export async function validPassword(password:string,hash?:string) {
-  const [salt,encoded]=hash?hash.split(':'):[placeholderSalt,''];
+  const [salt,encoded]=hash?hash.split(':'):[randomBytes(16).toString('hex'),''];
   const candidate=await derive(password,salt,keyLength) as Buffer;
   const expected=Buffer.from(encoded,'hex');
   return expected.length===candidate.length && timingSafeEqual(expected,candidate);

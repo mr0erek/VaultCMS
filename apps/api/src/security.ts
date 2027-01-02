@@ -1,4 +1,4 @@
-import { createHmac } from 'node:crypto';
+import { retryAfter } from './requestLimit.js';
 import { Router, type RequestHandler } from 'express';
 import { ipKeyGenerator } from 'express-rate-limit';
 import { z } from 'zod';
@@ -6,7 +6,6 @@ import { establishSession } from './auth.js';
 import { audit,securityInfo,sessionData,signIn,type OwnerStore } from './ownerAccess.js';
 
 const invalidProof = { error: 'Check your password and authentication code. Use a fresh code for each request.' };
-const windowMs = 15 * 60000;
 
 // Fixed windows keyed by a pseudonymous IP subnet or the owner. The
 // bucket number enforces expiration even before MongoDB's TTL sweep runs.
@@ -14,14 +13,10 @@ export function sharedLimit(store:OwnerStore, secret: string, scope: string, max
   by: 'ip' | 'account' = 'ip', blocked?: RequestHandler): RequestHandler {
   return async (req, res, next) => {
     const identity = by === 'account' ? String(res.locals.ownerId) : ipKeyGenerator(req.ip ?? 'unknown');
-    const now = Date.now();
-    const bucket = Math.floor(now / windowMs);
-    const expires = new Date((bucket + 1) * windowMs);
-    const _id = createHmac('sha256', secret).update(`${scope}:${by}:${bucket}:${identity}`).digest('hex');
-    const count=await store.count(_id,expires);
-    if (!Number.isSafeInteger(count) || count<1 || count>max) {
+    const wait=await retryAfter(store,secret,scope,max,by,identity);
+    if (wait) {
       if (blocked) return blocked(req,res,next);
-      res.set('Retry-After', String(Math.ceil((+expires - now) / 1000)));
+      res.set('Retry-After', String(wait));
       return res.status(429).json({ error: 'Too many requests. Please try again later.' });
     }
     next();
