@@ -282,7 +282,13 @@ The test runs owner access, vault editing, RSS, attachment metadata and publicat
 
 ### Private Worker editor rehearsal
 
-The [Fetch handler](api/src/sqlEditor.ts) runs the existing browser editor against a disposable private database. To check request handling on Node 24 with in-memory SQLite, build the apps and run `node --test apps/api/test/editor.test.mjs` from the repository root. This includes a delayed request whose session is revoked before the write, a failed session binding after MFA and rate limits across handler instances.
+The [Fetch handler](api/src/sqlEditor.ts) runs the existing browser editor against a disposable private database. To check enrollment, editing and recovery on Node 24 with in-memory SQLite, build the apps and run this from the repository root:
+
+```sh
+node --test --test-concurrency=1 apps/api/test/sqlSetup.test.mjs apps/api/test/editor.test.mjs
+```
+
+These tests include competing setup requests, expiry during owner creation, a lost enrollment response, a failed session binding after MFA, rate limits across handler instances and a delayed request whose session is revoked before the write.
 
 To run authentication and editing inside local workerd, use the same [temporary Miniflare installation](../D1.md#local-verification) as above. Choose one command:
 
@@ -291,11 +297,15 @@ node apps/test/rehearseEditor.mjs "/absolute/temp/worker-tools"
 node apps/test/rehearseEditor.mjs "/absolute/temp/worker-tools" --browser
 ```
 
-The [runner](test/rehearseEditor.mjs) bundles the handler in memory, provisions a synthetic owner, blocks outbound requests and discards local D1 on exit. Requests go through a loopback test service with a random ingress credential. `--browser` also runs [Playwright](test/editorBrowser.mjs) with Chromium or the executable in `TEST_BROWSER_PATH`. It intercepts the test HTTPS origin, signs in, creates and reloads a Markdown note, opens the private Studio preview and signs out. Remove the temporary tools directory when finished.
+The [runner](test/rehearseEditor.mjs) builds separate setup and editor Workers in memory, blocks outbound requests and discards local D1 on exit. Requests go through a loopback test service with a random ingress credential. It generates all credentials for this run. `--browser` also runs [Playwright](test/editorBrowser.mjs) with Chromium or the executable in `TEST_BROWSER_PATH`. It intercepts the test HTTPS origin, enrolls the owner, clears the setup screen, signs in, creates and reloads a Markdown note, opens the private Studio preview and signs out. Remove the temporary tools directory when finished.
+
+The [temporary setup service](api/src/sqlSetup.ts) starts with a new private schema and checks that it is still empty before creating the owner. The setup token must be independent and expire within 30 minutes. A successful claim binds a secure cookie and CSRF token for at most ten minutes. The database enforces 20 claim attempts and five MFA attempts across handler restarts. The setup grant is removed in the transaction that creates the owner. The private login address and eight recovery codes are returned once. Setup creates no editor session. The runner replaces the entire setup Worker and its temporary configuration before sign-in.
 
 The editor requires a private login address, password and MFA. It checks the HTTPS origin and CSRF token before accepting changes. A database check in the same transaction as each workspace write verifies the owner, workspace, device, session handle and expiry. A failed check rolls back the batch. Only the same-origin editor may frame the private reader preview. Tests of publication and withdrawal change snapshot rows inside the disposable database; no public site is served.
 
-**Local tests only.** The runner supplies test assets, a fixed client bucket and a generated account. It has no installation or recovery flow, upload service, feed downloader, Obsidian grants or external publishing. The RSS inbox is read-only. Some controls in the shared UI still require the installed editor. These checks do not establish production ingress security, live CPU or database limits, or free-tier suitability. Keep the [public D1 Worker](../D1.md) entirely separate.
+For [offline recovery](api/src/sqlRecovery.ts), the runner closes the editor routes and uses a local Node process. Rotating the login address, resetting the password or replacing MFA increments the account version, revokes all devices and records a security event in one transaction. A competing recovery using an older version fails. The test checks the original vault and starts the editor again to sign in with the new credentials. Neither Worker includes the recovery module.
+
+**Local tests only.** There is no supported SQL installation, persistent recovery command or production migration. Use the [installed editor's setup instructions](../SELF-HOSTING.md#browser-owner-setup) for a real owner. The runner supplies test assets and a fixed client bucket. Uploads, feed downloads, Obsidian grants and external publishing remain unavailable in the Worker. The RSS inbox is read-only. Some controls in the shared UI still require the installed editor. These checks do not establish production ingress security, live CPU or database limits, or free-tier suitability. Keep the [public D1 Worker](../D1.md) entirely separate.
 
 ### Complete release checks
 
