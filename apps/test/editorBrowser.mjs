@@ -3,12 +3,13 @@ import { chromium } from 'playwright';
 import { generateSync } from 'otplib';
 import { origin,publicOrigin } from './editorContract.mjs';
 import { ownerInput } from './enrollmentContract.mjs';
+import { pixel } from './scanFixture.mjs';
 
 export async function exerciseBrowser(token,send,handoff) {
   const browser=await chromium.launch({executablePath:process.env.TEST_BROWSER_PATH||undefined});
   try {
-    const context=await browser.newContext({serviceWorkers:'block'});
-    context.setDefaultTimeout(20000);
+    const context=await browser.newContext({serviceWorkers:'block',reducedMotion:'reduce'});
+    context.setDefaultTimeout(45000);
     const page=await context.newPage();
     let errors=0;
     page.on('pageerror',()=>errors++);
@@ -18,7 +19,7 @@ export async function exerciseBrowser(token,send,handoff) {
       const req=route.request(),url=new URL(req.url());
       if(url.origin!==origin) return route.abort();
       const headers=Object.fromEntries(Object.entries(await req.allHeaders()).filter(([k])=>
-        ['cookie','origin','user-agent','x-csrf-token','content-type'].includes(k)));
+        ['cookie','origin','user-agent','x-csrf-token','content-type','range'].includes(k)));
       const response=await send(url.href,{method:req.method(),headers,body:req.postDataBuffer()??undefined});
       await route.fulfill({status:response.status,headers:Object.fromEntries(response.headers),
         body:Buffer.from(await response.arrayBuffer())});
@@ -70,6 +71,13 @@ export async function exerciseBrowser(token,send,handoff) {
     await page.getByText('Saved',{exact:true}).waitFor();
     await page.reload();
     assert.equal(await editor.innerText(),'# Field observations');
+    await click('Media library');
+    await page.getByLabel('Upload media').setInputFiles({name:'Field.png',mimeType:'image/png',buffer:pixel});
+    await page.getByText('Uploaded 1 of 1 files.').waitFor();
+    await page.waitForFunction(()=>document.querySelector('.media-detail img')?.naturalWidth===1);
+    const image=await page.locator('.media-detail img').getAttribute('src');
+    assert.ok(image.includes('/media/'));
+    await page.keyboard.press('Escape');
     await click('Site Studio');
     await page.getByLabel('Research.md',{exact:true}).check();
     await click('Preview website');
@@ -81,8 +89,9 @@ export async function exerciseBrowser(token,send,handoff) {
     await click('Sign out');
     await page.getByText(/Session closed/).waitFor();
     assert.equal((await context.cookies(origin)).length,0);
+    assert.equal((await page.goto(new URL(image,origin).href)).status(),401);
     assert.equal((await page.goto(origin+'/reader/index.html')).status(),404);
     assert.equal(errors,0);
-    return {credentials,codes,enrollmentCode,secret};
+    return {credentials,codes,enrollmentCode,secret,image:new URL(image,origin).href};
   } finally {await browser.close();}
 }

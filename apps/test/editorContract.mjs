@@ -16,7 +16,7 @@ export async function prepareEditor(db,fixture) {
 
 // Run the same requests through Node Fetch + SQLite and workerd + local D1.
 // Never include response bodies, login addresses or cookies in diagnostics.
-export async function exerciseEditor(db,account,send) {
+export async function exerciseEditor(db,account,send,attachments) {
   const {credentials,codes}=account;
   let cookie='',csrf='';
   const call=async(status,method,path,body,headers={},host=origin)=>{
@@ -38,7 +38,7 @@ export async function exerciseEditor(db,account,send) {
     assert.ok(/^__Host-vaultcms\.sid=[\w-]{43}; Path=\/; HttpOnly; Secure; SameSite=Strict; Max-Age=86400$/.test(value));
     cookie=value.split(';')[0];
     const me=await get('/auth/me');
-    assert.equal(me.storage.backend,'disabled');
+    assert.equal(me.storage.backend,attachments?'r2':'disabled');
     assert.equal(me.publicOrigin,publicOrigin);
     assert.ok(me.user.email===credentials.email && /^[\w-]{43}$/.test(me.csrf));
     csrf=me.csrf;
@@ -78,6 +78,7 @@ export async function exerciseEditor(db,account,send) {
   await api(404,'GET',other);
   const note={path:'First.md',text:'Original'},seed={name:'Archive',notes:[note,{path:'Hidden.md',text:'Unselected'}]};
   await api(404,'POST',other,seed);
+  if(attachments) await attachments({send,cookie,csrf,api,get,vaults,other});
   const {id:vaultId}=await (await api(201,'POST',vaults,seed)).json();
   const vault=vaults+'/'+vaultId,key={workspaceId,vaultId};
   const initial=await get(vault),id=initial.notes[0].id;
