@@ -9,6 +9,8 @@ import type { ObjectId } from 'mongodb';
 import { isDuplicateKey, type openCollections } from './db.js';
 import type { Storage } from './storage.js';
 import { activeOwner } from './owner.js';
+import { authorize } from './ownerAccess.js';
+import { mongoOwner } from './mongoOwner.js';
 
 export type Collections = Awaited<ReturnType<typeof openCollections>>;
 export type Scan = (path: string) => Promise<boolean>;
@@ -81,10 +83,8 @@ export async function stageUpload(db: Collections, options: UploadOptions, reque
       { signal: AbortSignal.any([AbortSignal.timeout(900000),abort.signal]) });
     if ((await stat(source)).size !== size) return { status: 400, body: { error: 'Incomplete upload.' } };
     return await commit(source, async () => {
-      if(abort.signal.aborted || !request.session.issuedAt || Date.now()-request.session.issuedAt>=7*86400000) return;
-      const user = await db.users.findOne({ _id: ownerId, ...activeOwner, 'devices.id': request.session.deviceId },
-        { projection: { sessionVersion: 1 } });
-      if(!user || user.sessionVersion!==request.session.version) return;
+      if(abort.signal.aborted || request.session.userId!==String(ownerId) ||
+        !await authorize(mongoOwner(db),request.session)) return;
       const slot=await db.uploads.findOneAndUpdate(live,[{$set:{expires:newExpiry}}],{returnDocument:'after'});
       return slot?.expires;
     });

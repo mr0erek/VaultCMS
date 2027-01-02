@@ -1,7 +1,5 @@
-import { createCipheriv, randomBytes } from 'node:crypto';
 import { ObjectId, type Db, type WithId } from 'mongodb';
-import { verifySync } from 'otplib';
-import { digest,hashPassword,newSlug,openFactor } from './proof.js';
+import { digest,enrollFactor,hashPassword,newSlug,openFactor } from './proof.js';
 import { ensureOwnerIndex, openCollections, type User } from './db.js';
 import { credentials } from './validation.js';
 
@@ -10,15 +8,7 @@ export const activeOwner = { owner: true, migrating: { $exists: false }, restori
   'mfa.encrypted': { $exists: true }, loginDigest: { $exists: true } } as const;
 
 export function enroll(key: string, id: ObjectId, secret: string, code: string) {
-  const result = verifySync({ secret, token: code, epochTolerance: 30 });
-  if (!result.valid || !('timeStep' in result)) throw Error('Invalid enrollment code.');
-  const iv = randomBytes(12);
-  const cipher = createCipheriv('aes-256-gcm', Buffer.from(key, 'hex'), iv);
-  cipher.setAAD(id.id);
-  const data = Buffer.concat([cipher.update(secret), cipher.final()]);
-  const encrypted = Buffer.concat([iv, cipher.getAuthTag(), data]).toString('base64');
-  const codes = Array.from({ length: 8 }, () => randomBytes(16).toString('hex'));
-  return { codes, mfa: { encrypted, step: result.timeStep, backup: codes.map(digest) } };
+  return enrollFactor(key,String(id),secret,code);
 }
 
 export function unseal(key: string, user: WithId<User>) {

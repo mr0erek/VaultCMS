@@ -98,6 +98,18 @@ async function uploader(f){
   return (body=png,revision=1)=>fetch(`${base}/${id}/media?revision=${revision}&name=${randomUUID()}.png`,
     {method:'POST',headers:{...headers,'Content-Type':'application/octet-stream'},body});
 }
+test('device revocation during scanning stops the upload before storing bytes',{skip:!hasDatabase},async t=>{
+  const f=await fixture(t,{scan:async()=>{
+    await f.collections.users.updateOne({},{$set:{devices:[]}});
+    return true;
+  }});
+  const upload=await uploader(f);
+  assert.equal((await upload()).status,401);
+  assert.equal((await f.collections.vaults.findOne({})).revision,1);
+  assert.equal(await f.collections.removals.countDocuments(),0);
+  assert.equal(await f.collections.uploads.countDocuments(),0);
+});
+
 test('configured limits, stale worker, recorded storage and pending cleanup checks',{skip:!hasDatabase},async t=>{
   let steal=true;
   const f=await fixture(t,{countLimit:1,vaultLimit:png.length,fileLimit:png.length,scan:async()=>{
