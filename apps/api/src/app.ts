@@ -292,7 +292,7 @@ export function createApp({
   workspaceRoutes.post('/:workspaceId/vaults/:vaultId/github',
     sharedLimit(store,sessionSecret,'github',30,'account'),smallBody);
   workspaceRoutes.use('/:workspaceId/vaults', vaultRouter(collections, storage, uploads, repository));
-  workspaceRoutes.use('/:workspaceId/rss', inboxRouter(collections,sharedLimit(store,sessionSecret,'rss',60,'account'),feedLoader));
+  workspaceRoutes.use('/:workspaceId/rss', inboxRouter(sharedLimit(store,sessionSecret,'rss',60,'account'),feedLoader));
   const releaseRoutes = Router();
   releaseRoutes.use(smallBody);
   releaseRoutes.get('/', async (_request, response) => {

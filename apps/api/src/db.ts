@@ -2,7 +2,7 @@ import { MongoServerError, type Db, type ObjectId } from 'mongodb';
 import type { ReleaseManifest } from '../../release-manifest.mjs';
 import type { Site, Vault } from './vaults.js';
 import type { StoredMedia } from './media.js';
-import type { Inbox } from './inbox.js';
+import type { Inbox } from './feedInbox.js';
 import type { Publication } from './publishing.js';
 
 export interface User {
@@ -41,7 +41,7 @@ export async function openCollections(db: Db) {
   const releases = db.collection<Release>('releases');
   const vaults = db.collection<Vault>('vaults');
   const publications=db.collection<Publication>('staticPublications');
-  const rssInboxes = db.collection<Inbox>('rssInboxes');
+  const rssInboxes = db.collection<Inbox & {_id:ObjectId}>('rssInboxes');
   // Keep the private Studio library outside the vault's bounded content and
   // release document. Its _id is the vault id, with one version per library.
   const studioPresets = db.collection<{

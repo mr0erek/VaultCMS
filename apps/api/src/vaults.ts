@@ -347,9 +347,10 @@ export function vaultRouter(collections: Awaited<ReturnType<typeof openCollectio
   });
   router.post('/:id/github',contentSync(collections,snapshot,repository));
   router.get('/:id/feed-choices', async (_request,response)=>{
-    const inbox=await collections.rssInboxes.findOne({_id:response.locals.workspaceId});
+    const workspace:WorkspaceStore=response.locals.workspaceStore;
+    const inbox=await workspace.inbox.read();
     const sources=publicChoices(inbox);
-    response.json({sources,excluded:(inbox?.feeds.length??0)-sources.length});
+    response.json({sources,excluded:inbox.feeds.length-sources.length});
   });
   router.get('/:id/deployments', async (_request, response) => {
     const vault: WithId<Vault> = response.locals.vault;
@@ -386,7 +387,8 @@ export function vaultRouter(collections: Awaited<ReturnType<typeof openCollectio
       const saved=new Set(vault.settings.authorReader?.sources.map(s=>JSON.stringify(s)));
       const incoming=change.settings.authorReader.sources.filter(s=>!saved.has(JSON.stringify(s)));
       if(incoming.length) {
-        const choices=publicChoices(await collections.rssInboxes.findOne({_id:vault.workspaceId}));
+        const workspace:WorkspaceStore=response.locals.workspaceStore;
+        const choices=publicChoices(await workspace.inbox.read());
         const available=new Set(choices.map(s=>JSON.stringify(s)));
         if(incoming.some(s=>!available.has(JSON.stringify(s)))) return response.status(409).json({
           error:'Feed choices changed. Reload sources in RSS & Feeds and review the latest articles.',

@@ -3,7 +3,7 @@ import { isDuplicateKey, type openCollections } from './db.js';
 import type { Catalog,VaultItem } from './catalog.js';
 
 const oid=(value:string)=>ObjectId.createFromHexString(value);
-export function mongoCatalog({workspaces,vaults}:Pick<Awaited<ReturnType<typeof openCollections>>,'workspaces'|'vaults'>):Catalog {
+export function mongoCatalog({workspaces,vaults,rssInboxes}:Pick<Awaited<ReturnType<typeof openCollections>>,'workspaces'|'vaults'|'rssInboxes'>):Catalog {
   return {
     async ensurePersonal(owner) {
       const ownerId=oid(owner);
@@ -32,6 +32,23 @@ export function mongoCatalog({workspaces,vaults}:Pick<Awaited<ReturnType<typeof 
       if(!await workspaces.findOne({_id:workspaceId,ownerId:oid(owner)},{projection:{_id:1}})) return null;
       return {
         id,
+        inbox:{
+          async read() {
+            const row=await rssInboxes.findOne({_id:workspaceId},{projection:{version:1,feeds:1}});
+            return {version:row?.version??0,feeds:row?.feeds??[]};
+          },
+          async save(previous,feeds) {
+            const next={version:previous+1,feeds};
+            if(previous) return !!(await rssInboxes.updateOne({_id:workspaceId,version:previous},{$set:next})).matchedCount;
+            try {
+              await rssInboxes.insertOne({_id:workspaceId,...next});
+              return true;
+            } catch(error) {
+              if(isDuplicateKey(error)) return false;
+              throw error;
+            }
+          },
+        },
         async listVaults(overview) {
           const detail=overview?{
             'notes.id':1,'notes.path':1,editedAt:1,favoriteIds:1,

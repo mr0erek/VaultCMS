@@ -3,6 +3,7 @@ import { pathsConflict } from '../../vault-paths.mjs';
 import { file, validateNotes } from './noteDraft.js';
 import { resources } from './publication.js';
 import type { Vault } from './vaults.js';
+import type { InboxStore } from './feedInbox.js';
 
 export type WorkspaceItem={id:string;name:string};
 export type VaultItem=Pick<Vault,'name'|'revision'|'updatedAt'|'publishedAt'|'publicSlug'|'favoriteIds'|'editedAt'> & {
@@ -12,6 +13,7 @@ export type VaultItem=Pick<Vault,'name'|'revision'|'updatedAt'|'publishedAt'|'pu
 export type VaultSeed=Pick<Vault,'name'|'nameKey'|'notes'|'settings'|'revision'|'updatedAt'|'editedAt'|'resources'>;
 export interface WorkspaceStore {
   id:string;
+  inbox:InboxStore;
   listVaults(overview:boolean):Promise<VaultItem[]>;
   createVault(seed:VaultSeed):Promise<string|null>;
   renameVault(id:string,revision:number,name:string):Promise<'saved'|'conflict'|'duplicate'>;

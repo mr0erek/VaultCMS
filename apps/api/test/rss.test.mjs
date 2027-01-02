@@ -4,6 +4,12 @@ import { test } from 'node:test';
 import { discover, feedUrl, parseFeed, publicAddress } from '../dist/feedSource.js';
 import { fixture, hasDatabase } from './fixture.mjs';
 import {authorReader,publicChoices} from '../dist/authorReader.js';
+import { mongoCatalog } from '../dist/mongoCatalog.js';
+import { sqlCatalog } from '../dist/sqlCatalog.js';
+import { draftSchema } from '../dist/sqlNotes.js';
+import { sqlite } from './sqlite.mjs';
+import { exerciseInbox } from '../../test/inboxContract.mjs';
+import { changeInbox } from '../dist/feedInbox.js';
 
 test('author reader strips inbox fields and omits personalized URLs',()=>{
   const feed={title:'Updates',url:'https://example.org/feed',folder:'private',id:'internal',entries:[
@@ -45,6 +51,30 @@ test('RSS and Atom parsing, advertised links and public HTTPS restrictions',()=>
   assert.equal(atom.entries[0].date,'2026-01-01T00:00:00.000Z');
   for(const bad of ['<!DOCTYPE rss>'+xml,'<html/>',xml.slice(0,-2),'a'.repeat(1048577),'<rss>'+'<x>'.repeat(50)])
     assert.throws(()=>parseFeed(bad,base));
+});
+
+test('RSS MongoDB inbox isolates workspaces and protects article changes during refresh',db,async t=>{
+  const {collections}=await fixture(t,{empty:true});
+  await exerciseInbox(mongoCatalog(collections));
+});
+
+test('RSS SQLite inbox protects concurrent changes and rolls back failed feed writes',async t=>{
+  const store=sqlite(t);
+  await store.batch(draftSchema.map(sql=>store.prepare(sql)));
+  const catalog=sqlCatalog(store);
+  await exerciseInbox(catalog);
+  const owner='a'.repeat(24),{id}=await catalog.create(owner,'News');
+  const {inbox}=await catalog.open(owner,id);
+  const load=async url=>({url:url.href,...parseFeed(xml,url)});
+  const add={action:'add',version:0,url:base.href,folder:''};
+  assert.equal((await changeInbox(inbox,add,load)).status,200);
+  const before=await inbox.read();
+  store.connection.exec(`CREATE TRIGGER stop_feed BEFORE INSERT ON private_feeds
+    BEGIN SELECT RAISE(ABORT,'test rollback'); END;`);
+  await assert.rejects(changeInbox(inbox,{...add,version:1,url:base.href+'2'},load),/test rollback/);
+  assert.deepEqual(await inbox.read(),before);
+  store.connection.exec('DELETE FROM private_feeds');
+  await assert.rejects(inbox.read(),/Private inbox unavailable/);
 });
 
 async function account(t,options) {

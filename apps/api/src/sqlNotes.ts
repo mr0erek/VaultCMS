@@ -22,7 +22,14 @@ export interface Database {
 export const draftSchema=[
   `CREATE TABLE private_workspaces (
     id TEXT PRIMARY KEY, owner TEXT NOT NULL, name TEXT NOT NULL, name_key TEXT NOT NULL,
+    inbox_version INTEGER NOT NULL DEFAULT 0, inbox_generation TEXT,
+    feed_count INTEGER NOT NULL DEFAULT 0 CHECK(feed_count BETWEEN 0 AND 20),
     UNIQUE(owner,name_key)
+  ) STRICT`,
+  `CREATE TABLE private_feeds (
+    workspace TEXT NOT NULL REFERENCES private_workspaces(id), generation TEXT NOT NULL,
+    position INTEGER NOT NULL CHECK(position BETWEEN 0 AND 19), body TEXT NOT NULL,
+    PRIMARY KEY(workspace,position)
   ) STRICT`,
   `CREATE TABLE private_note_heads (
     workspace TEXT NOT NULL, vault TEXT NOT NULL, revision INTEGER NOT NULL CHECK(revision>0),
