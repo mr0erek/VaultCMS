@@ -3,6 +3,10 @@ import type { ReleaseManifest } from '../../release-manifest.mjs';
 import type { Vault } from './vaults.js';
 
 export type ReleaseEntry=ReleaseManifest & {id:string;label:string;createdAt:Date};
+export const releaseHistoryLimit=50;
+export function serializeRelease({id,label,fingerprint,counts,createdAt}:ReleaseEntry) {
+  return {id,label,fingerprint,counts,createdAt:createdAt.toISOString()};
+}
 export interface ReleaseStore {
   list(limit:number):Promise<ReleaseEntry[]>;
   record(label:string,manifest:ReleaseManifest):Promise<ReleaseEntry>;

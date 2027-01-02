@@ -2,7 +2,7 @@ import express, { Router, type ErrorRequestHandler, type Request, type RequestHa
 import session, { type Store } from 'express-session';
 import helmet from 'helmet';
 import type { WorkspaceStore } from './catalog.js';
-import type { ReleaseEntry } from './workspaceRecords.js';
+import { releaseHistoryLimit as historyLimit,serializeRelease } from './workspaceRecords.js';
 import { fileURLToPath } from 'node:url';
 import { readFile } from 'node:fs/promises';
 import { objectId } from './auth.js';
@@ -32,7 +32,6 @@ export const API_PATH = '/api/v1';
 export const SESSION_LIFETIME = idleMs/1000;
 const cookieName = '__Host-vaultcms.sid';
 const writeMethods = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
-const historyLimit = 50;
 
 interface AppOptions extends UploadOptions {
   ingress?:IngressKeys;
@@ -48,16 +47,6 @@ interface AppOptions extends UploadOptions {
   mfaKey: string;
   feedLoader?: typeof loadFeed;
   proxyHops: number;
-}
-
-function serializeRelease(release: ReleaseEntry) {
-  return {
-    id: release.id,
-    label: release.label,
-    fingerprint: release.fingerprint,
-    counts: release.counts,
-    createdAt: release.createdAt.toISOString(),
-  };
 }
 
 export function createApp({

@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { releaseManifest } from '../../release-manifest.mjs';
 import { settings } from './vaultSchema.js';
 import type { Database } from './sqlNotes.js';
-import type { PresetStore,ReleaseStore } from './workspaceRecords.js';
+import { releaseHistoryLimit,type PresetStore,type ReleaseStore } from './workspaceRecords.js';
 import type { StudioStore } from './studioDraft.js';
 
 export const recordSchema=[
@@ -32,7 +32,7 @@ export function sqlReleases(db:Database,workspace:string,newId:()=>string):Relea
   return {
     async list(limit) {
       const result=await db.prepare(`SELECT * FROM private_releases WHERE workspace=?
-        ORDER BY created_at DESC,id DESC LIMIT ?`).bind(workspace,z.int().positive().max(50).parse(limit)).all();
+        ORDER BY created_at DESC,id DESC LIMIT ?`).bind(workspace,z.int().positive().max(releaseHistoryLimit).parse(limit)).all();
       if(!result.success) throw invalid();
       return result.results.map(releaseEntry);
     },

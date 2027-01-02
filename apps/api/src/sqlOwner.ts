@@ -22,6 +22,9 @@ export const ownerSchema=[
   `CREATE INDEX private_event_time ON private_events(at)`,
   `CREATE TABLE private_limits (key TEXT PRIMARY KEY, count INTEGER NOT NULL, expires INTEGER NOT NULL) STRICT`,
   `CREATE INDEX private_limit_expiry ON private_limits(expires)`,
+  // A denied write must abort its entire D1 batch. This table stays empty:
+  // the guard selects no rows on success and violates the check on denial.
+  `CREATE TABLE private_write_guard (denied INTEGER NOT NULL CHECK(denied=0)) STRICT`,
 ];
 
 const version=z.int().nonnegative();
@@ -44,6 +47,61 @@ const allowed=`${active} AND id=? AND version=? AND EXISTS(${device})`;
 const bounds=(actor:Actor,now:Date)=>[actor.deviceId,+now-lifetimeMs,+now-idleMs] as const;
 const scope=(actor:Actor,now:Date)=>[actor.userId,actor.version,...bounds(actor,now)] as const;
 type Value=string|number;
+
+export class AccessChanged extends Error {}
+
+// Bind every statement in one private request to the same authenticated
+// owner and device. The transport checks Origin and CSRF before enabling
+// writes. Recheck membership, session lifetime and revocation in the same
+// transaction as the content change, including after slow request bodies.
+export function sessionDatabase(db:Database,actor:OwnerSession,handle:string,writable:boolean,workspace?:string):Database {
+  const now=`CAST(unixepoch('subsec')*1000 AS INTEGER)`;
+  const valid=`EXISTS(SELECT 1 FROM private_owner o,json_each(o.devices) d
+    WHERE ${active} AND o.id=? AND o.version=? AND d.value->>'version'=o.version
+    AND json_type(d.value,'$.started')='integer' AND json_type(d.value,'$.lastSeen')='integer'
+    AND d.value->>'id'=? AND d.value->>'started'=? AND d.value->>'started'>${now}-${lifetimeMs}
+    AND d.value->>'lastSeen'>${now}-${idleMs} AND d.value->>'$.session.hash'=? AND d.value->>'$.session.csrf'=?
+    ${workspace?'AND EXISTS(SELECT 1 FROM private_workspaces w WHERE w.id=? AND w.owner=o.id)':''})`;
+  const args=[actor.userId,actor.version,actor.deviceId,actor.issuedAt,digest(handle),actor.csrf,...(workspace?[workspace]:[])];
+  const check=()=>db.prepare(`SELECT ${valid} AS allowed`).bind(...args);
+  type Statement=ReturnType<Database['prepare']>;
+  const originals=new WeakMap<Statement,{raw:Statement;write:boolean}>();
+  function wrap(raw:Statement,write:boolean):Statement {
+    const statement:Statement={
+      bind:(...params)=>wrap(raw.bind(...params),write),
+      async all(){return (await scoped.batch([statement]))[0];},
+    };
+    originals.set(statement,{raw,write});
+    return statement;
+  }
+  const scoped:Database={
+    prepare(sql) {
+      const write=!/^\s*SELECT\b/i.test(sql);
+      if(write && !writable) throw new AccessChanged();
+      return wrap(db.prepare(sql),write);
+    },
+    async batch(statements) {
+      let writes=false;
+      const raw=statements.map(statement=>{
+        const item=originals.get(statement);
+        if(!item) throw new AccessChanged();
+        writes||=item.write;
+        return item.raw;
+      });
+      const guard=writes?db.prepare(`INSERT INTO private_write_guard(denied) SELECT 1 WHERE NOT ${valid}`).bind(...args):check();
+      try {
+        const [access,...results]=await db.batch([guard,...raw]);
+        if(!access.success || (!writes && access.results[0]?.allowed!==1)) throw new AccessChanged();
+        if(results.length!==raw.length || results.some(r=>!r.success)) throw Error('Private database unavailable.');
+        return results;
+      } catch(error) {
+        if(writes && (await check().all()).results[0]?.allowed!==1) throw new AccessChanged();
+        throw error;
+      }
+    },
+  };
+  return scoped;
+}
 
 export function sqlOwner(db:Database) {
   async function one(sql:string,...args:Value[]) {
