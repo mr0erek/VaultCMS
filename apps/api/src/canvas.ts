@@ -1,13 +1,14 @@
 import { activeOwner } from './owner.js';
-import { createHash, randomBytes, randomUUID } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import express, { Router, type Response } from 'express';
 import type { ObjectId, WithId } from 'mongodb';
 import { z } from 'zod';
 import { objectId } from './auth.js';
 import type { openCollections } from './db.js';
-import { pruneEvidence, resources, type Resource } from './publication.js';
+import { resources, type Resource } from './publication.js';
 import type { Vault } from './vaults.js';
-import {mediaPath,pathsConflict} from '../../vault-paths.mjs';
+import { changeFiles,fileChanges,fileMutation,fileState,type ResourceDraft } from './resourceDraft.js';
+import { mongoResources } from './mongoNotes.js';
 
 type Collections = Awaited<ReturnType<typeof openCollections>>;
 type Snapshot = Resource & { id: string; at: Date; revision: number };
@@ -16,70 +17,19 @@ export interface CanvasFields {
   fileHistory?: Snapshot[];
   fileTrash?: Snapshot[];
 }
-const bytes = (value: unknown) => Buffer.byteLength(JSON.stringify(value));
 const conflict = (res: Response) => res.status(409).json({ error: 'This board changed. Refresh changes before saving.' });
 const missing = (res: Response) => res.status(404).json({ error: 'Canvas unavailable or access revoked.' });
 const invalid = (res: Response) => res.status(400).json({ error: 'Check paths and sizes. Use up to 50 files, 256 KiB each and 512 KiB combined.' });
 const version = z.number().int().positive();
-const schema = z.discriminatedUnion('action', [
-  z.strictObject({ action: z.literal('save'), revision: version, files: resources }),
-  z.strictObject({ action: z.literal('delete'), revision: version, path: z.string().max(240) }),
-  z.strictObject({ action: z.literal('restore'), revision: version, id: z.uuid() }),
-  z.strictObject({ action: z.literal('purge'), revision: version, id: z.uuid() }),
-]);
 const projection = { workspaceId: 1, revision: 1, resources: 1, fileHistory: 1, fileTrash: 1, canvasDevices:1, settings: 1 };
 
 // Keep file edits, recovery records, grants and preview invalidation in a single
 // revision-checked document write. Never include recovery data in a site snapshot.
 export function resourceChanges(vault: Vault, files: Resource[]) {
-  const paths = new Map(files.map(file => [file.path, file.text]));
-  const deleted: Snapshot[] = [], modified: Snapshot[] = [];
-  for (const file of vault.resources ?? []) {
-    if (paths.get(file.path) === file.text) continue;
-    (paths.has(file.path) ? modified : deleted).push({ ...file, id: randomUUID(), at: new Date(), revision: vault.revision });
-  }
-  const fileTrash = [...deleted, ...(vault.fileTrash ?? [])];
-  if (fileTrash.length > 50 || bytes(fileTrash) > 600 * 1024) return;
-  let remaining = 1024 * 1024;
-  const fileHistory = [...modified, ...(vault.fileHistory ?? [])].slice(0, 100).filter(item => {
-    remaining -= bytes(item) + 1;
-    return remaining >= 0;
-  });
-  const settings={...vault.settings,resourcePaths:vault.settings.resourcePaths?.filter(path=>paths.has(path)) ?? []};
-  if (settings.unlistedResources) settings.unlistedResources=settings.unlistedResources.filter(path=>paths.has(path));
-  if(settings.design?.boards) settings.design={...settings.design,boards:pruneEvidence(
-    settings.design.boards.filter(b=>paths.has(b.path)),source=>/\.base$/i.test(source) && !paths.has(source))};
-  if(settings.design?.shortcuts) settings.design={...settings.design,shortcuts:settings.design.shortcuts.filter(s=>
-    !('kind' in s) || s.kind!=='resource' || paths.has(s.target))};
-  if (settings.design?.homeCanvas && !paths.has(settings.design.homeCanvas)) {
-    settings.design={...settings.design};
-    delete settings.design.homeCanvas;
-  }
-  if (settings.design?.featuredCanvas && !paths.has(settings.design.featuredCanvas)) {
-    settings.design={...settings.design};
-    delete settings.design.featuredCanvas;
-  }
-  if (settings.design?.projects) {
-    settings.design={...settings.design,projects:settings.design.projects.map(project=>{
-      if(!project.board || paths.has(project.board)) return project;
-      const copy={...project};
-      delete copy.board;
-      return copy;
-    })};
-  }
-  return {
-    resources: files, fileHistory, fileTrash,
-    canvasDevices: (vault.canvasDevices??[]).filter(item=>paths.has(item.path)&&item.expires>new Date()),
-    settings,
-  };
-}
-
-function state(vault: Vault) {
-  return {
-    revision: vault.revision, files: vault.resources ?? [],
-    devices:(vault.canvasDevices??[]).filter(d=>d.expires>new Date()).map(({path,expires})=>({path,expires})),
-    trash: (vault.fileTrash ?? []).map(({ id, at, path }) => ({ id, at, path })),
-  };
+  const fields=fileChanges(vault,files);
+  if(!fields) return;
+  const paths=new Set(files.map(f=>f.path));
+  return {...fields,canvasDevices:(vault.canvasDevices??[]).filter(d=>paths.has(d.path) && d.expires>new Date())};
 }
 
 async function commit(db: Collections, vault: WithId<Vault>, fields: Partial<Vault>) {
@@ -91,6 +41,7 @@ async function commit(db: Collections, vault: WithId<Vault>, fields: Partial<Vau
 
 export function ownerCanvas(db: Collections) {
   const router = Router({ mergeParams: true });
+  const store=mongoResources(db.vaults);
   router.use(async (req, res, next) => {
     const _id = objectId(String(req.params.id));
     const filter = { _id: _id!, workspaceId: res.locals.workspaceId };
@@ -99,12 +50,16 @@ export function ownerCanvas(db: Collections) {
       const current = await db.vaults.findOne(filter, { projection: { revision: 1 } });
       if (current && String(current.revision) === req.query.since) return res.sendStatus(204);
     }
-    const vault = await db.vaults.findOne(filter, { projection:{...projection,'notes.path':1,'media.path':1,'media.name':1,folders:1} });
+    const key={workspaceId:String(filter.workspaceId),vaultId:String(_id)};
+    res.locals.fileKey=key;
+    const vault=req.method==='POST'
+      ?await db.vaults.findOne(filter,{projection})
+      :await store.readFiles(key);
     if (!vault) return missing(res);
     res.locals.boardVault = vault;
     next();
   });
-  router.get('/', (_req, res) => res.json(state(res.locals.boardVault)));
+  router.get('/', (_req, res) => res.json(fileState(res.locals.boardVault)));
   router.post('/obsidian',express.json({limit:'2kb'}),async(req,res)=>{
     const vault:WithId<Vault>=res.locals.boardVault;
     const input=z.strictObject({revision:version,path:z.string().max(240).regex(/\.canvas$/i),enable:z.boolean()}).safeParse(req.body);
@@ -122,39 +77,14 @@ export function ownerCanvas(db: Collections) {
     res.json(enable?{token}:{});
   });
   router.get('/history', (req, res) => {
-    const vault: Vault = res.locals.boardVault;
+    const vault:ResourceDraft=res.locals.boardVault;
     res.json({ entries: (vault.fileHistory ?? []).filter(item => item.path === req.query.path) });
   });
   router.put('/', express.json({ limit: '600kb' }), async (req, res) => {
-    const vault: WithId<Vault> = res.locals.boardVault;
-    const parsed = schema.safeParse(req.body);
+    const parsed = fileMutation.safeParse(req.body);
     if (!parsed.success) return invalid(res);
-    const action = parsed.data;
-    if (action.revision !== vault.revision) return conflict(res);
-    let fields: Partial<Vault>;
-    if (action.action === 'save' || action.action === 'delete') {
-      const files = action.action === 'save' ? action.files : (vault.resources ?? []).filter(file => file.path !== action.path);
-      if (action.action === 'delete' && files.length === vault.resources?.length) return missing(res);
-      const changes = resourceChanges(vault, files);
-      if (!changes) return res.status(400).json({ error: 'File trash is full. Restore or permanently delete a file first.' });
-      fields = changes;
-    } else {
-      const item = vault.fileTrash?.find(entry => entry.id === action.id);
-      if (!item) return missing(res);
-      fields = { fileTrash: vault.fileTrash!.filter(entry => entry.id !== action.id) };
-      if (action.action === 'restore') {
-        const restored = resources.safeParse([...(vault.resources ?? []), { path: item.path, text: item.text }]);
-        if (!restored.success) return res.status(400).json({ error: 'Free space or resolve the duplicate file path before restoring.' });
-        fields.resources = restored.data;
-      } else {
-        fields.fileHistory = vault.fileHistory?.filter(entry => entry.path !== item.path || entry.revision > item.revision) ?? [];
-      }
-    }
-    if(fields.resources&&pathsConflict([...vault.notes.map(n=>n.path),...fields.resources.map(f=>f.path),
-      ...(vault.media??[]).map(mediaPath)],vault.folders))return res.status(400).json({error:'A file and folder cannot share a path.'});
-    const saved = await commit(db, vault, fields);
-    if (!saved) return conflict(res);
-    res.json(state(saved));
+    const result=await changeFiles(store,res.locals.fileKey,res.locals.boardVault,parsed.data);
+    res.status(result.status).json('error' in result?{error:result.error}:result.body);
   });
   return router;
 }

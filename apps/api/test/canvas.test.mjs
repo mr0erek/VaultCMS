@@ -116,8 +116,26 @@ test('Obsidian access is scoped to one board, expires, and is revoked on device 
   assert.equal((await plugin(third,'DELETE')).status,200);
   assert.equal((await plugin(third)).status,404);
   const fourth=await issue(6);
-  assert.equal((await call('/auth/logout',{})).status,204);
+  const change=async body=>fetch(origin+'/api/v1'+route,{method:'PUT',headers,body:JSON.stringify(body)});
+  const review={digest:'fixture',expires:new Date(Date.now()+10000)};
+  const live={title:'Already published',resources:[file]};
+  await collections.vaults.updateOne({},{$set:{live,previewed:true,draftPreviewRevision:7,gitReview:review,packageReview:review}});
+  const deleted=await (await change({action:'delete',revision:7,path:file.path})).json();
+  assert.deepEqual(deleted.devices,[]);
   assert.equal((await plugin(fourth)).status,404);
+  const restored=await (await change({action:'restore',revision:8,id:deleted.trash[0].id})).json();
+  assert.deepEqual(restored.devices,[]);
+  assert.equal(restored.files.at(-1).text,text);
+  assert.equal((await plugin(fourth)).status,404);
+  const saved=await collections.vaults.findOne({});
+  assert.deepEqual(saved.canvasDevices,[]);
+  assert.deepEqual(saved.live,live);
+  assert.equal(saved.previewed,false);
+  for(const name of ['gitReview','packageReview','draftPreviewRevision']) assert.ok(!(name in saved));
+  const fifth=await issue(9);
+  assert.equal((await plugin(fifth)).status,200);
+  assert.equal((await call('/auth/logout',{})).status,204);
+  assert.equal((await plugin(fifth)).status,404);
 });
 
 test('retired collaboration endpoints and actions cannot grant access', { skip: !hasDatabase }, async t => {
