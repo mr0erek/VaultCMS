@@ -1,9 +1,9 @@
 import express, { Router, type RequestHandler } from 'express';
-import type { Collection, ObjectId, WithId } from 'mongodb';
+import type { Collection, ObjectId } from 'mongodb';
 import { parse } from 'yaml';
 import { z } from 'zod';
 import { objectId } from './auth.js';
-import { isDuplicateKey, type openCollections } from './db.js';
+import type { openCollections } from './db.js';
 import type { UploadOptions } from './uploads.js';
 import { describe, mediaRouter, mediaUsage, type Media, type StoredMedia } from './media.js';
 import type { Storage } from './storage.js';
@@ -17,23 +17,14 @@ import { ownerCanvas, type CanvasFields } from './canvas.js';
 import { presetRouter } from './studioPresets.js';
 import { readerTags } from '../../reader-tags.mjs';
 import { publicChoices } from './authorReader.js';
-import { library,settings,title } from './vaultSchema.js';
+import { library,settings } from './vaultSchema.js';
 export { siteSlug,siteTheme } from './vaultSchema.js';
 import { mediaPath,treeIndex } from '../../vault-paths.mjs';
 import { changeTree,explorerMutation } from './explorerDraft.js';
-import { CanvasReferenceError } from './publication.js';
+import { studio,type StudioSource } from './studioDraft.js';
+import { mongoStudio } from './mongoStudio.js';
 import { contentSync } from './contentSync.js';
 import type { ContentRepository } from './content.js';
-
-const revision = z.number().int().positive();
-const mutation = z.discriminatedUnion('action', [
-  z.strictObject({ revision, action: z.literal('rename'), name: title }),
-  z.strictObject({ revision, action: z.literal('reviewDeployment'), deployment: revision }),
-  z.strictObject({ revision, action: z.literal('preview'), settings }),
-  z.strictObject({ revision, action: z.literal('saveStudio'), settings }),
-  z.strictObject({ revision, action: z.literal('publish'), deployment: revision.optional() }),
-  z.strictObject({ revision, action: z.literal('unpublish') }),
-]);
 
 type Note = z.infer<typeof file> & { id: string };
 type SavedNote = Note & { savedAt: Date; revision: number };
@@ -98,7 +89,7 @@ function publicNote(note: Note, metadata: boolean, approved: Set<string>) {
     ...(metadata && data && { properties: publicProperties(data, approved) }) };
 }
 
-export function snapshot(vault: Pick<Vault,'notes'|'settings'|'resources'|'media'|'publicSlug'|'listedSince'|'order'>): Site {
+export function snapshot(vault:StudioSource): Site {
   const { title, theme, included } = vault.settings;
   const selected = new Set(included);
   const notes = vault.notes.filter((note) => selected.has(note.id));
@@ -229,7 +220,9 @@ export function publicSite(vaults: Collection<Vault>): RequestHandler {
 
 export function vaultRouter(collections: Awaited<ReturnType<typeof openCollections>>, storage: Storage, options: UploadOptions,
   repository?:ContentRepository) {
-  const { vaults, deployments } = collections;
+  const { vaults } = collections;
+  const sites=mongoStudio(collections);
+  const review=studio(sites,snapshot);
   const drafts=mongoNotes(vaults);
   const boards=mongoResources(vaults);
   const explorer=mongoExplorer(vaults);
@@ -237,33 +230,6 @@ export function vaultRouter(collections: Awaited<ReturnType<typeof openCollectio
     const id=objectId(value);
     return id && {workspaceId:String(workspaceId),vaultId:String(id)};
   };
-  const historyKey = (vault: WithId<Vault>) => ({ workspaceId: vault.workspaceId, vaultId: vault._id });
-  const recent = (vault: WithId<Vault>) => ({ ...historyKey(vault), archivedAt: { $gt: new Date(Date.now() - 30 * 86400000) } });
-  async function deployment(vault: WithId<Vault>, revision: number) {
-    const saved = await deployments.findOne({ ...recent(vault), revision });
-    if (!saved || saved.site.media?.some(file => !vault.media?.some(current => current.id === file.id))) return;
-    return saved.site;
-  }
-  // Archive only an already public snapshot. Capture it before replacing it
-  // so a failed archive cannot destroy the previous release. Concurrent
-  // attempts at the same revision share the same immutable archive.
-  async function archive(vault: WithId<Vault>) {
-    if (!vault.publishedAt) return;
-    const current = await vaults.findOne({ _id: vault._id, workspaceId: vault.workspaceId, revision: vault.revision },
-      { projection: { live: 1 } });
-    if (!current?.live) return;
-    const key = { ...historyKey(vault), revision: vault.revision };
-    try {
-      await deployments.updateOne(key, { $setOnInsert: {
-        site: current.live, publishedAt: vault.publishedAt, archivedAt: new Date(),
-      } }, { upsert: true });
-    } catch (error) {
-      if (!isDuplicateKey(error)) throw error;
-    }
-    const cutoff = await deployments.find(historyKey(vault), { projection: { revision: 1 } })
-      .sort({ revision: -1 }).skip(5).limit(1).next();
-    if (cutoff) await deployments.deleteMany({ ...historyKey(vault), revision: { $lte: cutoff.revision } });
-  }
   const router = Router();
   router.use('/:id/canvas', ownerCanvas(collections));
   router.use('/:id/presets', presetRouter(collections));
@@ -336,146 +302,40 @@ export function vaultRouter(collections: Awaited<ReturnType<typeof openCollectio
     res.json({...view,storage:mediaUsage(options,storage),
       ...(repository?.vaultId===view.id && {github:repository.name})});
   });
-  router.use('/:id', async (request, response, next) => {
-    const _id = objectId(request.params.id);
+  router.post('/:id/github', async (request, response, next) => {
+    const _id = objectId(String(request.params.id));
     const vault = _id && await vaults.findOne({ _id, workspaceId: response.locals.workspaceId }, {
       projection:{live:0,history:0,trash:0,fileHistory:0,fileTrash:0,canvasDevices:0},
     });
     if (!vault) return response.status(404).json({ error: 'Vault not found.' });
     response.locals.vault = vault;
     next();
+  },contentSync(collections,snapshot,repository));
+  router.use('/:id',async(req,res,next)=>{
+    const key=draftKey(res.locals.workspaceId,req.params.id);
+    if(!key) return res.status(404).json({error:'Vault not found.'});
+    res.locals.key=key;
+    next();
   });
-  router.post('/:id/github',contentSync(collections,snapshot,repository));
   router.get('/:id/feed-choices', async (_request,response)=>{
+    if(!await sites.readStudio(response.locals.key)) return response.status(404).json({error:'Vault not found.'});
     const workspace:WorkspaceStore=response.locals.workspaceStore;
     const inbox=await workspace.inbox.read();
     const sources=publicChoices(inbox);
     response.json({sources,excluded:inbox.feeds.length-sources.length});
   });
   router.get('/:id/deployments', async (_request, response) => {
-    const vault: WithId<Vault> = response.locals.vault;
-    const items = await deployments.find(recent(vault), { projection: { _id: 0, revision: 1, publishedAt: 1,
-      title: '$site.title', notes: { $size: '$site.notes' }, media: { $size: { $ifNull: ['$site.media', []] } } } })
-      .sort({ revision: -1 }).limit(5).toArray();
-    response.json({ items });
+    const key=response.locals.key;
+    if(!await sites.readStudio(key)) return response.status(404).json({error:'Vault not found.'});
+    response.json({items:await sites.history(key)});
   });
   router.get('/:id/preview/:revision', async (request, response) => {
-    const vault: WithId<Vault> = response.locals.vault;
-    if ((!vault.previewed && vault.draftPreviewRevision!==vault.revision) || request.params.revision !== String(vault.revision)) {
-      return response.status(409).json({ error: 'Preview expired. Build a new preview in Site Studio.' });
-    }
-    if (vault.previewDeployment) {
-      const site = await deployment(vault, vault.previewDeployment);
-      return site ? response.json(site) : response.status(409).json({ error: 'This deployment is no longer available.' });
-    }
-    try { return response.json(snapshot(vault)); }
-    catch { return response.status(400).json({ error: 'Review your selection in Site Studio.' }); }
+    const result=await review.preview(response.locals.key,request.params.revision);
+    response.status(result.status).json(result.body);
   });
   router.patch('/:id', async (request, response) => {
-    const vault: WithId<Vault> = response.locals.vault;
-    const parsed = mutation.safeParse(request.body);
-    if (!parsed.success) return response.status(400).json({ error: 'Check the note path, size (256K characters), or Studio settings.' });
-    const change = parsed.data;
-    if ('settings' in change && (change.settings.mediaIds.length>options.countLimit ||
-      (change.settings.unlistedMedia?.length??0)>options.countLimit))
-      return response.status(400).json({error:`Select at most ${options.countLimit} media files.`});
-    const conflict = () => response.status(409).json({ error: 'This vault changed elsewhere. Export your edits before reloading.' });
-    if (change.revision !== vault.revision) return conflict();
-    if((change.action==='preview'||change.action==='saveStudio') && change.settings.authorReader) {
-      // Existing snapshots stay frozen across inbox refreshes. Only newly
-      // selected versions need to match the workspace's current projection.
-      const saved=new Set(vault.settings.authorReader?.sources.map(s=>JSON.stringify(s)));
-      const incoming=change.settings.authorReader.sources.filter(s=>!saved.has(JSON.stringify(s)));
-      if(incoming.length) {
-        const workspace:WorkspaceStore=response.locals.workspaceStore;
-        const choices=publicChoices(await workspace.inbox.read());
-        const available=new Set(choices.map(s=>JSON.stringify(s)));
-        if(incoming.some(s=>!available.has(JSON.stringify(s)))) return response.status(409).json({
-          error:'Feed choices changed. Reload sources in RSS & Feeds and review the latest articles.',
-        });
-      }
-    }
-
-    const update: Partial<Vault> = { updatedAt: new Date(), previewed: false, previewDeployment: null };
-    let preview: Site | undefined;
-    if (change.action === 'reviewDeployment') {
-      preview = await deployment(vault, change.deployment);
-      if (!preview) return response.status(409).json({ error: 'This deployment has expired or a referenced attachment was deleted.' });
-      update.previewDeployment = change.deployment;
-      update.previewed = true;
-    } else if (change.action === 'rename') {
-      const workspace:WorkspaceStore=response.locals.workspaceStore;
-      const result=await workspace.renameVault(String(vault._id),change.revision,change.name);
-      if(result==='conflict') return conflict();
-      if(result==='duplicate') return response.status(409).json({error:'A vault with this name already exists.'});
-      return response.json({revision:change.revision+1});
-    } else if (change.action === 'saveStudio') {
-      // Incomplete selections are valid private drafts. Never authorize publication
-      // from an autosave, even if every reference already resolves.
-      update.settings = change.settings;
-      try {
-        preview = snapshot({ ...vault, settings:change.settings });
-        update.draftPreviewRevision=change.revision+1;
-      } catch { /* Explicit review reports incomplete selections. */ }
-    } else if (change.action === 'preview' || change.action === 'publish') {
-      if (change.action === 'publish' && !vault.previewed) {
-        return response.status(400).json({ error: 'Review the current selection in Site Studio first.' });
-      }
-      if (change.action === 'publish' && change.deployment !== (vault.previewDeployment ?? undefined)) {
-        return response.status(409).json({ error: 'Review and confirm this deployment before publishing.' });
-      }
-      if (change.action === 'preview') vault.settings = change.settings;
-      const slug = vault.settings.slug;
-      if (slug && (change.action==='preview' || !vault.previewDeployment) && vault.publicSlug!==slug) {
-        if (vault.publicSlug) return response.status(409).json({error:'This website already has a permanent address.'});
-        if (await vaults.findOne({publicSlug:slug},{projection:{_id:1}})) {
-          return response.status(409).json({error:'That address is taken. Choose another under Address.'});
-        }
-      }
-      let site: Site | undefined;
-      try {
-        site = change.action === 'publish' && vault.previewDeployment
-          ? await deployment(vault, vault.previewDeployment) : snapshot(vault);
-      } catch(cause) {
-        if(cause instanceof CanvasReferenceError)return response.status(400).json({error:`Include every file referenced by a Canvas. ${cause.message}`});
-        return response.status(400).json({ error: 'Check private paths, draft: true, publish: false, YAML, Canvas cards and Base views. Include every file referenced by a Canvas and any homepage note. Lessons need paired questions and answers, 1–60 steps and unique, non-nested branch destinations after step one. Review custom step order after changing cards.' });
-      }
-      if (!site) return response.status(409).json({ error: 'This deployment is no longer available.' });
-      if (change.action === 'preview') {
-        update.settings = vault.settings;
-        update.previewed = true;
-        preview = site;
-      } else {
-        await archive(vault);
-        if (slug && !vault.previewDeployment) update.publicSlug=slug;
-        if (!vault.previewDeployment) update.draftPreviewRevision=change.revision+1;
-        update.live = site;
-        // Keep dates stable through edits, including when restoring an older snapshot.
-        update.listedSince = Object.fromEntries(site.notes.filter(n=>!n.unlisted)
-          .map(n=>[n.id,vault.listedSince?.[n.id] ?? update.updatedAt!]));
-        update.publishedAt = update.updatedAt;
-      }
-    } else if (change.action === 'unpublish') {
-      await archive(vault).catch(() => console.error('Deployment history unavailable during unpublish.'));
-      update.live = null;
-      update.listedSince = {};
-      update.publishedAt = null;
-    }
-
-    const result = await vaults.updateOne(
-      { _id: vault._id, workspaceId: vault.workspaceId, revision: change.revision },
-      { $set: update, $inc: { revision: 1 } },
-    ).catch(error=>{
-      if (isDuplicateKey(error) && update.publicSlug) return null;
-      throw error;
-    });
-    if (!result) return response.status(409).json({error:'That address was just claimed. Choose another under Address.'});
-    if (!result.matchedCount) return conflict();
-    return response.json({
-      revision: change.revision + 1, preview, publishedAt: update.publishedAt, publicSlug:update.publicSlug,
-      ...(update.live!==undefined && {livePaths:update.live?[...update.live.notes.map(n=>n.path),
-        ...(update.live.media??[]).map(mediaPath),...(update.live.resources??[]).map(f=>f.path)]:[]}),
-    });
+    const result=await review.change(response.locals.workspaceStore,response.locals.key.vaultId,request.body,options.countLimit);
+    response.status(result.status).json(result.body);
   });
   return router;
 }
