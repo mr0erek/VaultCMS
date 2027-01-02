@@ -1,4 +1,4 @@
-import { randomBytes, timingSafeEqual } from 'node:crypto';
+import { randomBytes } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { isIP } from 'node:net';
 import express, { type ErrorRequestHandler } from 'express';
@@ -9,23 +9,19 @@ import { z } from 'zod';
 import { readConfig } from './config.js';
 import { privateIngress } from './ingress.js';
 import { createAdmin, digest, enroll, matchesSlug, newSlug } from './owner.js';
-import { credentials } from './validation.js';
+import { claimLifetime,claimLimit,complete,factorLimit,setupCookie as cookieName,setupProof,validClaim } from './enrollment.js';
+import { uniqueCookie } from './editorHttp.js';
 
-const cookieName='__Host-vaultcms.setup';
 const cookie={secure:true,httpOnly:true,sameSite:'strict' as const,path:'/'};
-const token=z.string().regex(/^[a-f0-9]{64}$/);
-const claim=z.strictObject({token});
-const complete=credentials.extend({code:z.string().regex(/^\d{6}$/)});
 const collection='ownerSetupAttempts';
 
 export function setupConfig(env:NodeJS.ProcessEnv) {
   const config=readConfig(env);
-  const key=token.parse(env.OWNER_SETUP_TOKEN);
   const expires=Date.parse(z.iso.datetime().parse(env.OWNER_SETUP_EXPIRES));
-  if(env.NODE_ENV!=='production' || config.proxyHops!==1 || !Number.isFinite(expires) || expires<=Date.now() || expires>Date.now()+30*60000 ||
-    [config.sessionSecret,config.mfaKey,config.ingress?.admin,config.ingress?.reader].some(value=>value?.toLowerCase()===key))
-    throw Error('Invalid setup configuration.');
-  return {config,expires,proof:digest(key)};
+  if(env.NODE_ENV!=='production' || config.proxyHops!==1) throw Error('Invalid setup configuration.');
+  const proof=setupProof(env.OWNER_SETUP_TOKEN,expires,
+    [config.sessionSecret,config.mfaKey,config.ingress?.admin,config.ingress?.reader]);
+  return {config,expires,proof};
 }
 
 async function requireFresh(db:Db) {
@@ -44,7 +40,7 @@ export async function ownerSetup(db:Db,{config,expires,proof}:ReturnType<typeof 
   const attempts=db.collection<{_id:string;expires:Date;claims:number;spent?:boolean}>(collection);
   const state=await attempts.findOneAndUpdate({_id:proof},
     {$setOnInsert:{expires:new Date(expires),claims:0}},{upsert:true,returnDocument:'after'});
-  if(!state || state.spent || +state.expires!==expires || expires<=Date.now() || state.claims>=20)
+  if(!state || state.spent || +state.expires!==expires || expires<=Date.now() || state.claims>=claimLimit)
     throw Error('Setup authorization unavailable.');
 
   let pending:{session:string;csrf:string;secret:string;until:number;remaining:number}|undefined;
@@ -77,27 +73,25 @@ export async function ownerSetup(db:Db,{config,expires,proof}:ReturnType<typeof 
   const body=express.json({limit:'4kb',inflate:false});
   app.post('/setup/claim',body,async(req,res)=>{
     if(pending) return res.status(404).end();
-    const input=claim.safeParse(req.body);
-    const valid=input.success && timingSafeEqual(Buffer.from(proof),Buffer.from(digest(input.data.token)));
+    const valid=validClaim(req.body,proof);
     // The global budget and one-time claim survive restarts and competing processes.
-    const result=await attempts.updateOne({_id:proof,spent:{$ne:true},claims:{$lt:20},$expr:{$gt:['$expires','$$NOW']}},
+    const result=await attempts.updateOne({_id:proof,spent:{$ne:true},claims:{$lt:claimLimit},$expr:{$gt:['$expires','$$NOW']}},
       {$inc:{claims:1},...(valid && {$set:{spent:true}})});
     if(!result.matchedCount) return res.status(429).end();
     if(!valid) return res.status(403).end();
     await requireFresh(db);
     const session=newSlug(),csrf=newSlug();
-    const until=Math.min(expires,Date.now()+10*60000);
+    const until=Math.min(expires,Date.now()+claimLifetime);
     if(until<=Date.now()) return res.status(403).end();
-    pending={session:digest(session),csrf:digest(csrf),secret:generateSecret(),until,remaining:5};
+    pending={session:digest(session),csrf:digest(csrf),secret:generateSecret(),until,remaining:factorLimit};
     setTimeout(()=>{pending=undefined;closed=true;},until-Date.now()).unref();
     res.cookie(cookieName,session,{...cookie,maxAge:until-Date.now()});
     res.json({secret:pending.secret,csrf,until,profile:config.profile,uploads:config.driver!=='disabled'});
   });
   app.post('/setup/finish',body,async(req,res)=>{
     const current=pending;
-    const cookies=req.get('cookie')?.split(';').map(value=>value.trim()).filter(value=>value.startsWith(cookieName+'='))??[];
-    if(!current || Date.now()>=current.until || cookies.length!==1 ||
-      !matchesSlug(cookies[0].slice(cookieName.length+1),current.session) ||
+    const session=uniqueCookie(req.get('cookie'),cookieName);
+    if(!current || Date.now()>=current.until || !matchesSlug(session,current.session) ||
       !matchesSlug(req.get('x-csrf-token'),current.csrf)) return res.status(403).end();
     const parsed=complete.safeParse(req.body);
     if(!parsed.success) return res.status(400).end();

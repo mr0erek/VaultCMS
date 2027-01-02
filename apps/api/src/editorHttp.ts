@@ -1,4 +1,36 @@
-// Fetch transport helpers for the isolated editor rehearsal.
+import { randomBytes } from 'node:crypto';
+
+export function uniqueCookie(header:string|null|undefined,name:string) {
+  const values=header?.split(';').map(s=>s.trim()).filter(s=>s.startsWith(name+'='));
+  return values?.length===1?values[0].slice(name.length+1):'';
+}
+
+export function privateForm(html:string) {
+  const nonce=randomBytes(24).toString('base64');
+  return new Response(html.replaceAll('NONCE',nonce),{headers:{
+    'Content-Type':'text/html; charset=utf-8',
+    'Content-Security-Policy':`default-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'; connect-src 'self'; script-src 'nonce-${nonce}'; style-src 'nonce-${nonce}'`,
+  }});
+}
+
+export function privateHeaders(response:Response,preview=false) {
+  const h=response.headers;
+  h.set('Cache-Control','private, no-store');
+  h.set('Referrer-Policy','no-referrer');
+  h.set('X-Robots-Tag','noindex');
+  h.set('X-Content-Type-Options','nosniff');
+  h.set('Cross-Origin-Resource-Policy','same-origin');
+  h.set('X-Frame-Options',preview?'SAMEORIGIN':'DENY');
+  return response;
+}
+
+export type EditorConfig={origin:string;publicOrigin:string;mfaKey:string;sessionSecret:string};
+export function validateEditor({origin,publicOrigin,mfaKey,sessionSecret}:EditorConfig) {
+  if(origin===publicOrigin || ![origin,publicOrigin].every(value=>value.startsWith('https://') && new URL(value).origin===value)
+    || !/^[a-f0-9]{64}$/.test(mfaKey) || sessionSecret.length<32 || sessionSecret.toLowerCase()===mfaKey)
+    throw Error('Invalid private editor configuration.');
+}
+
 export function json(body:unknown,status=200) {
   return Response.json(body,{status});
 }

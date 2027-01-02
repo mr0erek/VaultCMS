@@ -1,6 +1,6 @@
-import { randomBytes } from 'node:crypto';
 import { z } from 'zod';
-import { empty,fail,input,json,missing,RequestFailure } from './editorHttp.js';
+import { empty,fail,input,json,missing,privateForm,privateHeaders,RequestFailure,uniqueCookie,validateEditor,
+  type EditorConfig } from './editorHttp.js';
 import { audit,idleMs,securityInfo,signIn } from './ownerAccess.js';
 import { matchesSlug } from './proof.js';
 import { retryAfter } from './requestLimit.js';
@@ -12,23 +12,17 @@ import { appearance } from './validation.js';
 
 // Disposable private bindings only. No public route, installer, remote
 // publishing credentials or access to the public reader database.
-type Options={
-  db:Database; origin:string; publicOrigin:string; mfaKey:string; sessionSecret:string;
+type Options=EditorConfig & {
+  db:Database;
   loginHtml:string; asset:(path:string)=>Promise<Response>;
 };
 const name='__Host-vaultcms.sid';
 const cookie=(handle:string)=>`${name}=${handle}; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=${handle?idleMs/1000:0}`;
 const expired=()=>fail(401,'Session expired.');
 const hidden=()=>new Response('Not Found',{status:404});
-function sessionCookie(request:Request) {
-  const values=request.headers.get('Cookie')?.split(';').map(s=>s.trim()).filter(s=>s.startsWith(name+'='));
-  return values?.length===1?values[0].slice(name.length+1):'';
-}
 
 export function sqlEditor({db,origin,publicOrigin,mfaKey,sessionSecret,loginHtml,asset}:Options) {
-  if(origin===publicOrigin || ![origin,publicOrigin].every(value=>value.startsWith('https://') && new URL(value).origin===value)
-    || !/^[a-f0-9]{64}$/.test(mfaKey) || sessionSecret.length<32 || sessionSecret===mfaKey)
-    throw Error('Invalid private editor configuration.');
+  validateEditor({origin,publicOrigin,mfaKey,sessionSecret});
   const store=sqlOwner(db);
   // The caller supplies a trusted client bucket, never a forwarded header
   // from the request. The local Worker uses one fixed loopback bucket.
@@ -36,7 +30,7 @@ export function sqlEditor({db,origin,publicOrigin,mfaKey,sessionSecret,loginHtml
     const url=new URL(request.url),{pathname:path}=url;
     const {method,headers}=request;
     const write=method!=='GET';
-    const previous=sessionCookie(request);
+    const previous=uniqueCookie(headers.get('Cookie'),name);
     let setCookie:string|undefined;
     async function limited(scope:string,max:number,owner?:string) {
       const wait=await retryAfter(store,sessionSecret,scope,max,owner?'account':'ip',owner??client);
@@ -68,13 +62,7 @@ export function sqlEditor({db,origin,publicOrigin,mfaKey,sessionSecret,loginHtml
           await limited('invalid-address',30);
           return hidden();
         }
-        if(!login) {
-          const nonce=randomBytes(24).toString('base64');
-          return new Response(loginHtml.replaceAll('NONCE',nonce),{headers:{
-            'Content-Type':'text/html; charset=utf-8',
-            'Content-Security-Policy':`default-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'; connect-src 'self'; script-src 'nonce-${nonce}'; style-src 'nonce-${nonce}'`,
-          }});
-        }
+        if(!login) return privateForm(loginHtml);
         await limited('auth',20);
         await limited('auth',12,address.id);
         const session=await signIn(store,mfaKey,body,headers.get('User-Agent')??'');
@@ -152,14 +140,7 @@ export function sqlEditor({db,origin,publicOrigin,mfaKey,sessionSecret,loginHtml
       // Never expose statement text, driver errors, private URLs or request bodies.
       response=error instanceof RequestFailure?error.response:error instanceof AccessChanged?expired():fail(500,'Private editor unavailable.');
     }
-    const h=response.headers;
-    h.set('Cache-Control','private, no-store');
-    h.set('Referrer-Policy','no-referrer');
-    h.set('X-Robots-Tag','noindex');
-    h.set('X-Content-Type-Options','nosniff');
-    h.set('Cross-Origin-Resource-Policy','same-origin');
-    h.set('X-Frame-Options',path==='/reader/index.html'?'SAMEORIGIN':'DENY');
-    if(setCookie) h.set('Set-Cookie',setCookie);
-    return response;
+    if(setCookie) response.headers.set('Set-Cookie',setCookie);
+    return privateHeaders(response,path==='/reader/index.html');
   };
 }
