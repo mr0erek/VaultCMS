@@ -7,6 +7,8 @@ import { withoutAttachment,type MediaStore } from './mediaDraft.js';
 import type { StoredMedia } from './media.js';
 import { checksum,split } from './sqlChunks.js';
 import { siteSchema,siteWrites,sqlSites } from './sqlStudio.js';
+import { activeUpload,sqlUploads,uploadSchema } from './sqlUploads.js';
+import type { Lease } from './uploadStore.js';
 import type { StudioDraft,StudioStore,StudioWrite } from './studioDraft.js';
 import type { ExplorerDraft,ExplorerStore } from './explorerDraft.js';
 import { library } from './vaultSchema.js';
@@ -40,13 +42,14 @@ export const draftSchema=[
   `CREATE TABLE private_note_heads (
     workspace TEXT NOT NULL, vault TEXT NOT NULL, revision INTEGER NOT NULL CHECK(revision>0),
     public_slug TEXT UNIQUE, published_at TEXT,
+    media_usage TEXT NOT NULL DEFAULT '{}' CHECK(json_type(media_usage)='object'),
     name TEXT NOT NULL, name_key TEXT NOT NULL, updated_at TEXT NOT NULL,
     overview TEXT NOT NULL CHECK(json_type(overview,'$.notes') IS 'array'),
     generation TEXT NOT NULL, parts INTEGER NOT NULL CHECK(parts BETWEEN 1 AND 33),
     checksum TEXT NOT NULL,
     library_version INTEGER NOT NULL DEFAULT 0 CHECK(library_version>=0),
     entries TEXT NOT NULL DEFAULT '[]' CHECK(json_type(entries)='array'),
-    PRIMARY KEY(workspace,vault), UNIQUE(workspace,name_key),
+    PRIMARY KEY(workspace,vault), UNIQUE(workspace,name_key), UNIQUE(vault),
     FOREIGN KEY(workspace) REFERENCES private_workspaces(id)
   ) STRICT`,
   `CREATE TABLE private_note_parts (
@@ -61,6 +64,7 @@ export const draftSchema=[
     FOREIGN KEY(workspace,vault) REFERENCES private_note_heads(workspace,vault)
   ) STRICT`,
   siteSchema,
+  ...uploadSchema,
 ];
 
 const invalid=()=>new Error('Incomplete or invalid private note draft.');
@@ -120,8 +124,8 @@ export function sqlNotes(db:Database):NoteStore & ResourceStore & ExplorerStore 
   const prepare=(sql:string,...args:Value[])=>db.prepare(sql).bind(...args);
   const match='workspace=? AND vault=?';
   const owns=`EXISTS(SELECT 1 FROM private_note_heads WHERE ${match} AND generation=?)`;
-  async function commit(key:DraftKey,draft:Stored,options:{previous?:string;purge?:string;name?:string;expires?:Date;studio?:StudioWrite}) {
-    const {previous,purge,name,studio}=options;
+  async function commit(key:DraftKey,draft:Stored,options:{previous?:string;purge?:string;name?:string;lease?:Lease;studio?:StudioWrite}) {
+    const {previous,purge,name,studio,lease}=options;
     const ids=scope(key);
     const generation=crypto.randomUUID();
     // Every content write expires approval. Only a fresh Studio review can
@@ -144,23 +148,26 @@ export function sqlNotes(db:Database):NoteStore & ResourceStore & ExplorerStore 
     const digest=await checksum(body);
     const parts=split(body);
     // Update dashboard paths and favorite membership checks in the same write.
+    const usage:Record<string,number>=Object.create(null);
+    for(const {backend,size} of draft.media??[]) usage[backend]=(usage[backend]??0)+size;
     const overview=JSON.stringify({notes:draft.notes.map(({id,path})=>({id,path})),editedAt:draft.editedAt,
       siteTitle:live?.title??draft.settings.title,publishedIds:live?.notes.map(n=>n.id)??[],
       trashCount:draft.trash?.length??0,mediaCount:draft.media?.length??0,
-      mediaBytes:(draft.media??[]).reduce((sum,f)=>sum+f.size,0)});
+      mediaBytes:Object.values(usage).reduce((sum,size)=>sum+size,0)});
     const nameKey=name?.normalize().toLowerCase()??null;
     const params=[generation,parts.length,digest,draft.updatedAt.toISOString(),overview,name??null,nameKey];
     // A losing compare-and-set must also skip every following statement.
     // Gate them on a fresh generation known only to this batch.
     const head=previous
       ?prepare(`UPDATE private_note_heads SET generation=?,parts=?,checksum=?,updated_at=?,overview=?,
-        name=coalesce(?,name),name_key=coalesce(?,name_key),revision=revision+1,public_slug=?,published_at=?
+        name=coalesce(?,name),name_key=coalesce(?,name_key),revision=revision+1,public_slug=?,published_at=?,media_usage=?
         WHERE ${match} AND revision=?-1 AND generation=?
         AND NOT EXISTS(SELECT 1 FROM private_note_heads WHERE workspace=? AND vault<>? AND name_key=?)
         AND NOT EXISTS(SELECT 1 FROM private_note_heads WHERE public_slug=? AND NOT (${match}))
-        ${options.expires?"AND unixepoch('subsec')*1000<?":''} RETURNING generation`,
-        ...params,slug,draft.publication?.publishedAt?.toISOString()??null,...ids,draft.revision,previous,...ids,nameKey,slug,...ids,
-        ...(options.expires?[options.expires.getTime()]:[]))
+        ${lease?activeUpload:''} RETURNING generation`,
+        ...params,slug,draft.publication?.publishedAt?.toISOString()??null,JSON.stringify(usage),
+        ...ids,draft.revision,previous,...ids,nameKey,slug,...ids,
+        ...(lease?[+lease.expires,lease.owner,lease.token,+lease.expires]:[]))
       :prepare(`INSERT INTO private_note_heads(generation,parts,checksum,updated_at,overview,name,name_key,workspace,vault,revision)
         VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT DO NOTHING RETURNING generation`,...params,...ids,draft.revision);
     const statements=[head,
@@ -214,6 +221,9 @@ export function sqlNotes(db:Database):NoteStore & ResourceStore & ExplorerStore 
   }
   return {
     ...sites,
+    uploads(owner) {
+      return sqlUploads(db,owner,this.readMedia);
+    },
     async readStudio(key) {
       const record=await load(key);
       if(!record) return null;
@@ -241,12 +251,12 @@ export function sqlNotes(db:Database):NoteStore & ResourceStore & ExplorerStore 
       return {revision,folders,settings,media,live:record.draft.publication?.live,notes:notes.map(({path})=>({path})),
         resources:resources?.map(({path})=>({path}))};
     },
-    async attach(key,revision,file,expires) {
+    async attach(key,revision,file,lease) {
       const record=await load(key);
       if(!record || record.draft.revision!==revision || record.draft.otherPaths.length ||
         record.draft.media?.some(f=>f.id===file.id)) return false;
       return commit(key,{...record.draft,media:[...record.draft.media??[],file],updatedAt:new Date(),revision:revision+1},
-        {previous:record.generation,expires});
+        {previous:record.generation,lease});
     },
     async detach(key,before,file) {
       const record=await load(key);

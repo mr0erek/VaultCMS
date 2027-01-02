@@ -2,6 +2,7 @@ import { mediaPath,pathsConflict } from '../../vault-paths.mjs';
 import type { StoredMedia } from './media.js';
 import type { DraftKey } from './noteDraft.js';
 import type { Vault } from './vaults.js';
+import type { Lease,UploadStore } from './uploadStore.js';
 import { pruneEvidence } from './publication.js';
 
 export type MediaDraft=Pick<Vault,'revision'|'folders'|'settings'|'media'> & {
@@ -10,8 +11,9 @@ export type MediaDraft=Pick<Vault,'revision'|'folders'|'settings'|'media'> & {
 // The caller owns scanning, quota leases, the object write and cleanup.
 // The store only commits server-created metadata for a verified object.
 export interface MediaStore {
+  uploads(owner:string):UploadStore;
   readMedia(key:DraftKey):Promise<MediaDraft|null>;
-  attach(key:DraftKey,revision:number,file:StoredMedia,expires:Date):Promise<boolean>;
+  attach(key:DraftKey,revision:number,file:StoredMedia,lease:Lease):Promise<boolean>;
   detach(key:DraftKey,before:MediaDraft,file:StoredMedia):Promise<boolean>;
 }
 

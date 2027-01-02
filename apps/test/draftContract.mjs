@@ -108,7 +108,10 @@ export async function exerciseSql(db) {
   const store=sqlNotes(db);
   await exerciseCatalog(sqlCatalog(db),store,store,store);
   await exerciseInbox(sqlCatalog(db));
-  await exerciseMedia(sqlCatalog(db),store,store,store);
+  await exerciseMedia(sqlCatalog(db),store,store,store,(kind,owner)=>db.prepare(kind==='lease'
+    ?'UPDATE private_uploads SET expires=0 WHERE owner=?'
+    :'UPDATE private_removals SET retry_at=0 WHERE workspace IN (SELECT id FROM private_workspaces WHERE owner=?)')
+    .bind(owner).all());
   await exerciseStudio(sqlCatalog(db),store,store,store,store);
   await largeSite(sqlCatalog(db),store);
   await exerciseExplorer(sqlCatalog(db),store,store);

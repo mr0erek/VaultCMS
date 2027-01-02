@@ -5,7 +5,10 @@ import { samsungArchive } from './samsungArchive.js';
 import { pipeline } from 'node:stream/promises';
 import { Router, type Request, type RequestHandler, type Response } from 'express';
 import { fileTypeFromFile } from 'file-type';
-import { mediaTotals, stageUpload, trackObject, type Collections, type UploadOptions } from './uploads.js';
+import { stageUpload, type Collections, type UploadOptions } from './uploads.js';
+import { trackObject,type UploadStore } from './uploadStore.js';
+import { authorize } from './ownerAccess.js';
+import { mongoOwner } from './mongoOwner.js';
 import { describe } from './editorView.js';
 export { describe };
 import type { Collection, WithId } from 'mongodb';
@@ -37,10 +40,11 @@ function targets(storage:Storage,driver:UploadOptions['driver']) {
   });
 }
 
-function storageOverview(db:Collections,storage:Storage,options:UploadOptions):RequestHandler {
+function storageOverview(storage:Storage,options:UploadOptions):RequestHandler {
   return async (_req,res)=>{
     const vault:MediaDraft=res.locals.vault;
-    const {bytes,byStore}=await mediaTotals(db,res.locals.ownerId);
+    const uploads:UploadStore=res.locals.uploads;
+    const {bytes,byStore}=await uploads.totals();
     const connections=targets(storage,options.driver).map(({backend,...details})=>({...details,used:byStore.get(backend)??0}));
     const locations=Object.fromEntries((vault.media??[]).map(file=>[file.id,storage[file.backend]?.connection?.name??file.backend]));
     res.json({used:bytes,connections,locations});
@@ -101,7 +105,8 @@ export function publishedMedia(vaults: Collection<Vault>, storage: Storage): Req
 }
 
 export function mediaRouter(db: Collections, storage: Storage, options: UploadOptions) {
-  const metadata=mongoMedia(db.vaults);
+  const metadata=mongoMedia(db);
+  const owner=mongoOwner(db);
   const {fileLimit,driver}=options;
   const destinations=targets(storage,driver).filter(target=>target.writable);
   const router = Router({ mergeParams: true });
@@ -112,9 +117,10 @@ export function mediaRouter(db: Collections, storage: Storage, options: UploadOp
     if (!vault) return response.status(404).json({ error: 'Vault not found.' });
     response.locals.vault={...vault,_id};
     response.locals.mediaKey=key;
+    response.locals.uploads=metadata.uploads(String(response.locals.ownerId));
     next();
   });
-  router.get('/',storageOverview(db,storage,options));
+  router.get('/',storageOverview(storage,options));
   router.get('/:fileId', (request, response) => sendFile(request, response, response.locals.vault, storage));
 
   router.post('/', async (request, response) => {
@@ -137,7 +143,9 @@ export function mediaRouter(db: Collections, storage: Storage, options: UploadOp
     const store = storage[backend];
     if (!store) return response.status(503).json({ error: unavailable });
     const key = keyFor(vault, file.id);
-    const outcome = await stageUpload(db, {...options,driver:backend,connectionLimit}, request, response.locals.ownerId, size, async (source, stillActive) => {
+    const uploads:UploadStore=response.locals.uploads;
+    const reauthorize=async()=>request.session.userId===String(response.locals.ownerId) && !!await authorize(owner,request.session);
+    const outcome = await stageUpload(uploads, {...options,driver:backend,connectionLimit}, request, reauthorize, size, async (source, stillActive) => {
       const detected = mime===samsung ? undefined : await fileTypeFromFile(source).catch(() => undefined);
       if (mime!==samsung && (!detected || (detected.ext === 'm4a' ? 'audio/mp4' : detected.mime) !== mime)) {
         return { status: 415, body: { error: 'Unsupported media or file contents do not match the extension.' } };
@@ -150,13 +158,13 @@ export function mediaRouter(db: Collections, storage: Storage, options: UploadOp
         catch { return { status:415, body:{ error:'Choose an unencrypted Samsung Notes archive with 1–200 pages and at most 48 MiB expanded.' } }; }
       }
       if (!await stillActive()) return { status: 401, body: { error: 'Upload session expired.' } };
-      const done = await trackObject(db, vault._id, file.id, backend);
+      const done = await trackObject(uploads,response.locals.mediaKey,file.id,backend);
       const started=Date.now();
       try { await store.put(key, source, mime, size); }
       catch { return { status: 503, body: { error: unavailable } }; }
-      const expires=await stillActive();
-      if (!expires || Date.now()-started>600000) return { status: 401, body: { error: 'Upload session expired.' } };
-      if (!await metadata.attach(response.locals.mediaKey,revision,file,expires)) {
+      const lease=await stillActive();
+      if (!lease || Date.now()-started>600000) return { status: 401, body: { error: 'Upload session expired.' } };
+      if (!await metadata.attach(response.locals.mediaKey,revision,file,lease)) {
         await store.remove(key).then(done).catch(() => console.error('Media cleanup queued.'));
         return { status: 409, body: { error: conflict } };
       }
@@ -179,7 +187,7 @@ export function mediaRouter(db: Collections, storage: Storage, options: UploadOp
     if (!store) return response.status(503).json({ error: unavailable });
     const revision = Number(request.query.revision);
     if (revision !== vault.revision) return response.status(409).json({ error: conflict });
-    const done = await trackObject(db, vault._id, id, file.backend);
+    const done = await trackObject(response.locals.uploads,response.locals.mediaKey,id,file.backend);
     if(!await metadata.detach(response.locals.mediaKey,vault,file)) return response.status(409).json({error:conflict});
     try {
       await store.remove(keyFor(vault, id));

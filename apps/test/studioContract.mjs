@@ -8,10 +8,10 @@ import { planAttachment } from '../api/dist/mediaDraft.js';
 import { changeNote } from '../api/dist/noteDraft.js';
 import { studio } from '../api/dist/studioDraft.js';
 import { snapshot } from '../api/dist/vaults.js';
-import { expiry,limits,mediaWorkspace } from './mediaContract.mjs';
+import { limits,mediaWorkspace } from './mediaContract.mjs';
 
 export async function exerciseStudio(catalog,sites,media,editor,notes) {
-  const {workspace,key,seed}=await mediaWorkspace(catalog);
+  const {workspace,key,seed,owner}=await mediaWorkspace(catalog);
   const {vaultId}=key;
   const review=studio(sites,snapshot);
   const act=(revision,action,fields={})=>review.change(workspace,vaultId,{revision,action,...fields},200);
@@ -38,7 +38,9 @@ export async function exerciseStudio(catalog,sites,media,editor,notes) {
   assert.equal(await sites.addressTaken(slug),false);
   assert.equal(await sites.live(key),null);
   const {file}=planAttachment(await media.readMedia(key),{name:'diagram.png',revision:3},50,'store-private',limits);
-  assert.ok(await media.attach(key,3,file,expiry()));
+  const uploads=media.uploads(owner),lease=await uploads.acquire();
+  assert.ok(await media.attach(key,3,file,lease));
+  await uploads.release(lease.token);
   assert.equal((await review.preview(key,'3')).status,409);
   await check(400,4,'publish');
   const settings={...initial,mediaIds:[file.id],design:{rss:true,coverId:file.id}};

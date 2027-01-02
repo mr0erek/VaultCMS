@@ -3,19 +3,18 @@ import { randomBytes } from 'node:crypto';
 import { newVault } from '../api/dist/catalog.js';
 import { planAttachment,withoutAttachment } from '../api/dist/mediaDraft.js';
 import { changeTree } from '../api/dist/explorerDraft.js';
+import { quotaError,reconcile,trackObject } from '../api/dist/uploadStore.js';
 
 export const limits={fileLimit:100,vaultLimit:150,countLimit:2};
-export const expiry=()=>new Date(Date.now()+60000);
-export async function mediaWorkspace(catalog) {
-  const owner=randomBytes(12).toString('hex');
-  const {id}=await catalog.create(owner,'Attachments');
+export async function mediaWorkspace(catalog,owner=randomBytes(12).toString('hex'),name='Attachments') {
+  const {id}=await catalog.create(owner,name);
   const workspace=await catalog.open(owner,id);
   const seed=newVault({name:'Research',notes:[{path:'Article.md',text:'![[Media/diagram.png]]'}]});
   const vaultId=await workspace.createVault(seed);
-  return {workspace,key:{workspaceId:id,vaultId},seed};
+  return {workspace,key:{workspaceId:id,vaultId},seed,owner};
 }
-export async function exerciseMedia(catalog,store,editor,notes) {
-  const {workspace,key}=await mediaWorkspace(catalog);
+export async function exerciseMedia(catalog,store,editor,notes,expire) {
+  const {workspace,key,owner}=await mediaWorkspace(catalog);
   const before=await store.readMedia(key);
   assert.equal(before.notes[0].text,undefined);
   const input={name:'diagram.png',revision:1};
@@ -28,10 +27,58 @@ export async function exerciseMedia(catalog,store,editor,notes) {
   const {file}=plan();
   const foreign={...key,workspaceId:randomBytes(12).toString('hex')};
   assert.equal(await store.readMedia(foreign),null);
-  assert.equal(await store.attach(foreign,1,file,expiry()),false);
-  assert.equal(await store.attach(key,1,file,new Date(0)),false);
-  assert.equal(await store.attach(key,1,file,expiry()),true);
-  assert.equal(await store.attach(key,1,plan().file,expiry()),false);
+  const uploads=store.uploads(owner);
+  const stranger=store.uploads(randomBytes(12).toString('hex'));
+  const writers=await Promise.all([uploads.acquire(),store.uploads(owner).acquire()]);
+  assert.equal(writers.filter(Boolean).length,1);
+  const first=writers.find(Boolean);
+  assert.ok(first.expires instanceof Date);
+  assert.ok((await uploads.renew(first.token)).expires>=first.expires);
+  await expire('lease',owner);
+  assert.equal(await uploads.renew(first.token),undefined);
+  const lease=await uploads.acquire();
+  assert.notEqual(lease.token,first.token);
+  await uploads.release(first.token);
+  assert.equal(await uploads.acquire(),undefined);
+  assert.equal(await store.attach(key,1,file,first),false);
+  assert.equal(await store.attach(foreign,1,file,lease),false);
+  assert.equal(await store.attach(key,1,file,{...lease,expires:new Date(0)}),false);
+  assert.equal(await store.attach(key,1,file,await stranger.acquire()),false);
+  assert.equal(await store.attach(key,1,file,lease),true);
+  assert.equal(await store.attach(key,1,plan().file,lease),false);
+  await uploads.release(lease.token);
+  const second=await mediaWorkspace(catalog,owner,'Second');
+  const other={...file,id:crypto.randomUUID(),size:25,backend:'r2'};
+  const next=await uploads.acquire();
+  assert.equal(await store.attach(second.key,1,other,next),true);
+  await uploads.release(next.token);
+  const totals=await uploads.totals();
+  assert.deepEqual(totals,{bytes:125,byStore:new Map([['store-private',100],['r2',25]])});
+  assert.equal((await stranger.totals()).bytes,0);
+  const quota={accountMediaBytes:150,connectionLimit:110,driver:file.backend};
+  assert.equal(quotaError(totals,10,quota),undefined);
+  assert.match(quotaError(totals,11,quota),/connection quota/);
+  assert.match(quotaError(totals,26,quota),/Total media quota/);
+  await assert.rejects(stranger.track(key,file.id,file.backend),/Unknown attachment vault/);
+  const linked=await uploads.track(key,file.id,file.backend);
+  const unlinked=crypto.randomUUID();
+  const pending=await uploads.track(key,unlinked,file.backend);
+  await stranger.acknowledge(pending);
+  const done=await trackObject(uploads,key,crypto.randomUUID(),file.backend);
+  await done();
+  assert.equal(await uploads.claim(),null);
+  await expire('removals',owner);
+  assert.equal(await stranger.claim(),null);
+  const attempted=[];
+  await reconcile(uploads,async(backend,path)=>{attempted.push([backend,path]);throw Error('Offline');});
+  assert.deepEqual(attempted,[[file.backend,`vaultcms/${key.vaultId}/${unlinked}`]]);
+  assert.equal(await uploads.claim(),null);
+  await expire('removals',owner);
+  const retry=await uploads.claim();
+  assert.equal(retry.id,pending);
+  assert.notEqual(retry.id,linked);
+  await uploads.acknowledge(retry.id);
+  assert.equal(await uploads.claim(),null);
   const saved=await store.readMedia(key);
   assert.deepEqual(saved.media,[file]);
   assert.equal(planAttachment(saved,{name:'diagram.PNG',revision:2},5,'s3',limits).status,409);
@@ -54,6 +101,7 @@ export async function exerciseMedia(catalog,store,editor,notes) {
   assert.equal(await store.detach(key,moved,file),true);
   assert.deepEqual((await editor.openVault(key)).media,[]);
   assert.equal((await workspace.listVaults(false))[0].mediaBytes,0);
+  assert.deepEqual(await uploads.totals(),{bytes:25,byStore:new Map([['r2',25]])});
   const id=file.id;
   const settings={mediaIds:[id],unlistedMedia:[id],design:{coverId:id,logoId:id,faviconId:id,
     projects:[{imageId:id}],shortcuts:[{kind:'media',target:id}],homeBlocks:[{kind:'pdf',target:id}],

@@ -27,15 +27,17 @@ test('private draft storage: SQLite catalog, feeds, media, Markdown, Canvas, Bas
 test('private draft storage: MongoDB attachment metadata stays bound through Explorer changes',
   {skip:!hasDatabase},async t=>{
     const {collections}=await fixture(t,{empty:true});
-    await exerciseMedia(mongoCatalog(collections),mongoMedia(collections.vaults),
-      mongoExplorer(collections.vaults),mongoNotes(collections.vaults));
+    await exerciseMedia(mongoCatalog(collections),mongoMedia(collections),
+      mongoExplorer(collections.vaults),mongoNotes(collections.vaults),(kind,owner)=>kind==='lease'
+        ?collections.uploads.updateOne({_id:new ObjectId(owner)},{$set:{expires:new Date(0)}})
+        :collections.removals.updateMany({},{$set:{retryAt:new Date(0)}}));
   });
 
 test('private draft storage: MongoDB publishes reviewed snapshots, rolls back and withdraws',
   {skip:!hasDatabase},async t=>{
     const {collections}=await fixture(t,{empty:true});
     const {vaults}=collections;
-    await exerciseStudio(mongoCatalog(collections),mongoStudio(collections),mongoMedia(vaults),
+    await exerciseStudio(mongoCatalog(collections),mongoStudio(collections),mongoMedia(collections),
       mongoExplorer(vaults),mongoNotes(vaults));
   });
 

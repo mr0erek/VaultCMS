@@ -12,7 +12,7 @@ import { keyFor } from './media.js';
 import type { Workspace } from './db.js';
 import type { Vault } from './vaults.js';
 import type { ObjectStore, Storage } from './storage.js';
-import { mediaTotals } from './uploads.js';
+import { mediaTotals } from './mongoUploads.js';
 
 export class MigrationError extends Error {}
 
