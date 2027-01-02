@@ -4,8 +4,17 @@ import type { DraftKey, NoteStore } from './noteDraft.js';
 import type { Vault } from './vaults.js';
 import type { ResourceStore } from './resourceDraft.js';
 
-function scope(key:DraftKey) {
+export function scope(key:DraftKey) {
   return {_id:ObjectId.createFromHexString(key.vaultId),workspaceId:ObjectId.createFromHexString(key.workspaceId)};
+}
+
+// Only a board present at the same path on both sides of the edit keeps
+// its active device link. A restored file cannot inherit a stale grant.
+export function pruneDevices(before:Vault['resources'],after:Vault['resources'],now:Date) {
+  if(!after) return {};
+  const previous=new Set(before?.map(f=>f.path));
+  const retained=after.map(f=>f.path).filter(path=>previous.has(path));
+  return {$pull:{canvasDevices:{$or:[{path:{$nin:retained}},{expires:{$lte:now}}]}}};
 }
 
 export function mongoResources(vaults:Collection<Vault>):ResourceStore {
@@ -22,8 +31,6 @@ export function mongoResources(vaults:Collection<Vault>):ResourceStore {
     async saveFiles(key,before,fields,creation) {
       const {resources,settings,fileHistory,fileTrash}=fields;
       const now=new Date();
-      const previous=new Set(before.resources?.map(f=>f.path));
-      const retained=resources?.map(f=>f.path).filter(path=>previous.has(path));
       const result=await vaults.updateOne({...scope(key),revision:before.revision},{
         $set:{...(resources && {resources}),...(settings && {settings}),...(fileHistory && {fileHistory}),
           ...(fileTrash && {fileTrash}),...(creation && {notes:creation.notes,editedAt:creation.editedAt}),
@@ -31,9 +38,7 @@ export function mongoResources(vaults:Collection<Vault>):ResourceStore {
         $inc:{revision:1},$unset:{draftPreviewRevision:'',packageReview:'',gitReview:''},
         // Revoke links in the same write as a deletion. No token digests
         // or owner session fields enter the portable editing code.
-        ...(retained && {$pull:{canvasDevices:{$or:[
-          {path:{$nin:retained}},{expires:{$lte:now}},
-        ]}}}),
+        ...pruneDevices(before.resources,resources,now),
       });
       return result.matchedCount===1;
     },

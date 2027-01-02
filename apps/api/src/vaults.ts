@@ -1,5 +1,4 @@
 import express, { Router, type RequestHandler } from 'express';
-import { randomUUID } from 'node:crypto';
 import type { Collection, ObjectId, WithId } from 'mongodb';
 import { parse } from 'yaml';
 import { z } from 'zod';
@@ -8,29 +7,26 @@ import { isDuplicateKey, type openCollections } from './db.js';
 import type { UploadOptions } from './uploads.js';
 import { describe, mediaRouter, mediaUsage, type Media, type StoredMedia } from './media.js';
 import type { Storage } from './storage.js';
-import { publicProperties, publicResources, publicSteps, resources, type Resource } from './publication.js';
-import { changeNote, file, isPrivate, noteMutation, remember, trashList, validateNotes } from './noteDraft.js';
+import { publicProperties, publicResources, publicSteps, type Resource } from './publication.js';
+import { changeNote, file, isPrivate, noteMutation } from './noteDraft.js';
 import { mongoNotes,mongoResources } from './mongoNotes.js';
 import { mongoExplorer } from './mongoExplorer.js';
 import { replaceResources,resourceMutation } from './resourceDraft.js';
 import { newVault, type WorkspaceStore } from './catalog.js';
-import { ownerCanvas, resourceChanges, type CanvasFields } from './canvas.js';
+import { ownerCanvas, type CanvasFields } from './canvas.js';
 import { presetRouter } from './studioPresets.js';
 import { readerTags } from '../../reader-tags.mjs';
 import { publicChoices } from './authorReader.js';
 import { library,settings,title } from './vaultSchema.js';
 export { siteSlug,siteTheme } from './vaultSchema.js';
-import { mediaPath,pathsConflict,treeIndex } from '../../vault-paths.mjs';
-import { organization,organize } from './organize.js';
+import { mediaPath,treeIndex } from '../../vault-paths.mjs';
+import { changeTree,explorerMutation } from './explorerDraft.js';
 import { CanvasReferenceError } from './publication.js';
 import { contentSync } from './contentSync.js';
 import type { ContentRepository } from './content.js';
 
 const revision = z.number().int().positive();
 const mutation = z.discriminatedUnion('action', [
-  z.strictObject({revision,action:z.literal('organize'),command:organization}),
-  z.strictObject({ revision, action:z.literal('import'), notes:z.array(file).max(300), resources,
-    replace:z.array(z.string().max(240)).max(350), shared:z.array(z.string().max(240)).max(50) }),
   z.strictObject({ revision, action: z.literal('rename'), name: title }),
   z.strictObject({ revision, action: z.literal('reviewDeployment'), deployment: revision }),
   z.strictObject({ revision, action: z.literal('preview'), settings }),
@@ -82,61 +78,6 @@ export interface Vault extends CanvasFields {
   previewDeployment?: number | null;
   live: Site | null;
   publishedAt: Date | null;
-}
-
-function sharedPaths(vault:Vault) {
-  return new Set((vault.canvasDevices??[]).filter(d=>d.expires>new Date()).map(d=>d.path));
-}
-
-// Import is a patch over existing paths. Never interpret an omitted file as a deletion.
-function mergeImport(vault: Vault, change: Extract<z.infer<typeof mutation>,{action:'import'}>, now: Date) {
-  const key=(path:string)=>path.normalize().toLowerCase();
-  const notes=new Map(vault.notes.map(n=>[key(n.path),n]));
-  const files=new Map((vault.resources ?? []).map(f=>[key(f.path),f]));
-  const seen=new Set<string>(), replace=new Set(change.replace), shared=new Set(change.shared);
-  const editedAt={...vault.editedAt};
-  const previous:Note[]=[];
-  const accessible=sharedPaths(vault);
-  let changed=0;
-  for(const item of [...change.notes,...change.resources]) {
-    const name=key(item.path);
-    if(isPrivate(item.path) || seen.has(name)) return 'Choose unique, non-private file paths.';
-    seen.add(name);
-    const old=notes.get(name) ?? files.get(name);
-    if(old?.text===item.text) continue;
-    if(old && !replace.has(old.path)) return `Review replacement of ${old.path}.`;
-    const path=old?.path ?? item.path;
-    if(accessible.has(path) && !shared.has(path)) return `Confirm replacement of Obsidian-linked board ${path}.`;
-    if(/\.(md|markdown)$/i.test(path)) {
-      const prior=notes.get(name);
-      if(prior) previous.push(prior);
-      const id=prior?.id ?? randomUUID();
-      notes.set(name,{id,path,text:item.text});
-      editedAt[id]=now;
-    } else files.set(name,{path,text:item.text});
-    changed++;
-  }
-  if(!changed) return 'No changed files to import.';
-  const combined=[...notes.values()];
-  const problem=validateNotes(combined);
-  if(problem) return problem;
-  const validated=resources.safeParse([...files.values()]);
-  if(!validated.success) return 'The merged vault exceeds 50 Canvas/Base files, 256 KiB each or 512 KiB combined.';
-  for(const name of [...notes.keys(),...files.keys()]) {
-    const parts=name.split('/');
-    while(parts.length>1) {
-      parts.pop();
-      const parent=parts.join('/');
-      if(notes.has(parent)||files.has(parent)) return 'A file and folder cannot share a path.';
-    }
-  }
-  const fields=resourceChanges(vault,validated.data);
-  if(!fields) return 'File trash is full. Restore or remove files first.';
-  // A stale Studio draft may contain a path that did not exist before import.
-  const existing=new Set(vault.resources?.map(f=>f.path));
-  fields.settings.resourcePaths=fields.settings.resourcePaths.filter(p=>existing.has(p));
-  if(fields.settings.unlistedResources) fields.settings.unlistedResources=fields.settings.unlistedResources.filter(p=>existing.has(p));
-  return {...fields, notes:combined, editedAt, history:remember(vault,...previous)};
 }
 
 function publicNote(note: Note, metadata: boolean, approved: Set<string>) {
@@ -370,13 +311,15 @@ export function vaultRouter(collections: Awaited<ReturnType<typeof openCollectio
   // The parent workspace router has already authorized this owner. Handle
   // private file changes without loading live content or device grants.
   router.patch('/:id',express.json({limit:'3mb'}),async (req,res,next)=>{
-    const parsed=(req.body?.resources!==undefined?resourceMutation:noteMutation).safeParse(req.body);
+    const schema=req.body?.action==='organize' || req.body?.action==='import'?explorerMutation:
+      req.body?.resources!==undefined?resourceMutation:noteMutation;
+    const parsed=schema.safeParse(req.body);
     if(!parsed.success) return next();
     const key=draftKey(res.locals.workspaceId,req.params.id);
     if(!key) return res.status(404).json({error:'Vault not found.'});
-    const result='resources' in parsed.data
-      ?await replaceResources(boards,drafts,key,parsed.data)
-      :await changeNote(drafts,key,parsed.data);
+    const change=parsed.data;
+    const result=change.action==='organize' || change.action==='import'?await changeTree(explorer,key,change):
+      'resources' in change?await replaceResources(boards,drafts,key,change):await changeNote(drafts,key,change);
     return res.status(result.status).json('error' in result?{error:result.error}:result.body);
   });
   router.get('/:id/history/:noteId',async (req,res)=>{
@@ -396,8 +339,7 @@ export function vaultRouter(collections: Awaited<ReturnType<typeof openCollectio
   router.use('/:id', async (request, response, next) => {
     const _id = objectId(request.params.id);
     const vault = _id && await vaults.findOne({ _id, workspaceId: response.locals.workspaceId }, {
-      projection: { live:0, ...(request.method !== 'PATCH' && {history:0,fileHistory:0,fileTrash:0}),
-        ...(request.path==='/github' && {history:0,trash:0,canvasDevices:0}) },
+      projection:{live:0,history:0,trash:0,fileHistory:0,fileTrash:0,canvasDevices:0},
     });
     if (!vault) return response.status(404).json({ error: 'Vault not found.' });
     response.locals.vault = vault;
@@ -454,19 +396,7 @@ export function vaultRouter(collections: Awaited<ReturnType<typeof openCollectio
 
     const update: Partial<Vault> = { updatedAt: new Date(), previewed: false, previewDeployment: null };
     let preview: Site | undefined;
-    if(change.action==='organize') {
-      const result=organize(vault,change.command,update.updatedAt!);
-      if(typeof result==='string')return response.status(400).json({error:result});
-      const problem=validateNotes(result.update.notes);
-      if(problem)return response.status(400).json({error:problem});
-      if(!settings.safeParse(result.update.settings).success)
-        return response.status(400).json({error:'Review conflicting folder rules or navigation labels before moving.'});
-      Object.assign(update,result.update,{history:remember(vault,...result.previous)});
-    } else if (change.action === 'import') {
-      const merged=mergeImport(vault,change,update.updatedAt!);
-      if(typeof merged==='string') return response.status(400).json({error:merged});
-      Object.assign(update,merged);
-    } else if (change.action === 'reviewDeployment') {
+    if (change.action === 'reviewDeployment') {
       preview = await deployment(vault, change.deployment);
       if (!preview) return response.status(409).json({ error: 'This deployment has expired or a referenced attachment was deleted.' });
       update.previewDeployment = change.deployment;
@@ -530,10 +460,6 @@ export function vaultRouter(collections: Awaited<ReturnType<typeof openCollectio
       update.publishedAt = null;
     }
 
-    if((update.notes||update.resources) && pathsConflict([
-      ...(update.notes??vault.notes).map(f=>f.path),...(update.resources??vault.resources??[]).map(f=>f.path),
-      ...(update.media??vault.media??[]).map(mediaPath)],update.folders??vault.folders))
-      return response.status(400).json({error:'A file and folder cannot share a path.'});
     const result = await vaults.updateOne(
       { _id: vault._id, workspaceId: vault.workspaceId, revision: change.revision },
       { $set: update, $inc: { revision: 1 } },
@@ -545,12 +471,8 @@ export function vaultRouter(collections: Awaited<ReturnType<typeof openCollectio
     if (!result.matchedCount) return conflict();
     return response.json({
       revision: change.revision + 1, preview, publishedAt: update.publishedAt, publicSlug:update.publicSlug,
-      ...(change.action==='import' && {notes:update.notes,resources:update.resources,settings:update.settings}),
-      ...(change.action==='organize'&&{notes:update.notes,resources:update.resources,settings:update.settings,
-        media:update.media?.map(describe),folders:update.folders,order:update.order}),
       ...(update.live!==undefined && {livePaths:update.live?[...update.live.notes.map(n=>n.path),
         ...(update.live.media??[]).map(mediaPath),...(update.live.resources??[]).map(f=>f.path)]:[]}),
-      trash: update.trash && trashList(update.trash),
     });
   });
   return router;

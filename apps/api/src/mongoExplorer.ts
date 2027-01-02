@@ -1,11 +1,8 @@
-import { ObjectId,type Collection } from 'mongodb';
-import { editorView,type EditorStore } from './editorView.js';
-import type { DraftKey } from './noteDraft.js';
+import type { Collection } from 'mongodb';
+import { editorView } from './editorView.js';
+import type { ExplorerStore } from './explorerDraft.js';
+import { pruneDevices,scope } from './mongoNotes.js';
 import type { Vault } from './vaults.js';
-
-function scope(key:DraftKey) {
-  return {_id:ObjectId.createFromHexString(key.vaultId),workspaceId:ObjectId.createFromHexString(key.workspaceId)};
-}
 
 const content={
   _id:0,revision:1,updatedAt:1,notes:1,settings:1,resources:1,folders:1,order:1,editedAt:1,
@@ -13,7 +10,7 @@ const content={
   'canvasDevices.path':1,'canvasDevices.expires':1,
 };
 
-export function mongoExplorer(vaults:Collection<Vault>):EditorStore {
+export function mongoExplorer(vaults:Collection<Vault>):ExplorerStore {
   return {
     async openVault(key) {
       const row=await vaults.findOne(scope(key),{projection:{
@@ -23,6 +20,31 @@ export function mongoExplorer(vaults:Collection<Vault>):EditorStore {
         'live.notes.path':1,'live.media.name':1,'live.media.path':1,'live.resources.path':1,
       }});
       return row && editorView(key.vaultId,row);
+    },
+    async readTree(key) {
+      return vaults.findOne(scope(key),{projection:{...content,history:1,trash:1,fileHistory:1,fileTrash:1}});
+    },
+    async saveTree(key,before,write) {
+      const {notes,updatedAt,editedAt,history,trash,settings,resources,fileHistory,fileTrash,media,folders,order}=write;
+      // Explorer can rename attachments. It cannot change their identity, bytes
+      // or storage binding. Only update the name and path of moved files.
+      const moved:Record<string,string>={};
+      if(media) {
+        if(media.length!==(before.media?.length??0)) return false;
+        for(const [index,item] of media.entries()) {
+          const prior=before.media?.[index];
+          if(!prior || prior.id!==item.id) return false;
+          if(item.name!==prior.name) moved[`media.${index}.name`]=item.name;
+          if(item.path && item.path!==prior.path) moved[`media.${index}.path`]=item.path;
+        }
+      }
+      const result=await vaults.updateOne({...scope(key),revision:before.revision},{
+        $set:{notes,updatedAt,editedAt,history,settings,resources,fileHistory,fileTrash,...moved,
+          ...(trash && {trash}),...(folders && {folders}),...(order && {order}),previewed:false,previewDeployment:null},
+        $inc:{revision:1},$unset:{draftPreviewRevision:'',packageReview:'',gitReview:''},
+        ...pruneDevices(before.resources,resources,updatedAt),
+      });
+      return result.matchedCount===1;
     },
   };
 }

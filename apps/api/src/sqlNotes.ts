@@ -1,7 +1,8 @@
 import type { DraftKey, NoteDraft, NoteStore } from './noteDraft.js';
 import type { ResourceDraft, ResourceStore } from './resourceDraft.js';
 import type { WorkspaceStore } from './catalog.js';
-import { editorView,type EditorStore } from './editorView.js';
+import { editorView } from './editorView.js';
+import type { ExplorerDraft,ExplorerStore } from './explorerDraft.js';
 import { library } from './vaultSchema.js';
 
 // Compatibility adapter for an isolated private database. No runtime setting
@@ -62,13 +63,13 @@ async function checksum(text:string) {
 
 // Stored otherPaths contains only paths external to these two editors.
 // Each editor sees the other's paths, never its text or recovery records.
-type Stored=NoteDraft & Pick<ResourceDraft,'resources'|'fileHistory'|'fileTrash'>;
+type Stored=NoteDraft & Pick<ExplorerDraft,'resources'|'fileHistory'|'fileTrash'|'order'>;
 function encode(draft:Stored) {
   // Keep grants, live content and pending reviews out of SQL.
   const {revision,updatedAt,notes,settings,editedAt,history,trash,folders,otherPaths}=draft;
-  const {resources,fileHistory,fileTrash}=draft;
+  const {resources,fileHistory,fileTrash,order}=draft;
   return JSON.stringify({revision,updatedAt,notes,settings,editedAt,history,trash,folders,otherPaths,
-    resources,fileHistory,fileTrash});
+    resources,fileHistory,fileTrash,order});
 }
 
 function date(value:unknown) {
@@ -104,13 +105,13 @@ function split(text:string) {
   return parts;
 }
 
-export function sqlNotes(db:Database):NoteStore & ResourceStore & EditorStore & {
+export function sqlNotes(db:Database):NoteStore & ResourceStore & ExplorerStore & {
   initialize(key:DraftKey,draft:Stored,name:string):Promise<boolean>;
   rename(key:DraftKey,revision:number,name:string):ReturnType<WorkspaceStore['renameVault']>;
 } {
   type RecordRead={workspaceId:string;vaultId:string;generation:string;draft:Stored};
-  const expected=new WeakMap<NoteDraft|ResourceDraft,RecordRead>();
-  function original(key:DraftKey,view:NoteDraft|ResourceDraft) {
+  const expected=new WeakMap<NoteDraft|ResourceDraft|ExplorerDraft,RecordRead>();
+  function original(key:DraftKey,view:NoteDraft|ResourceDraft|ExplorerDraft) {
     const record=expected.get(view);
     return record && record.workspaceId===key.workspaceId && record.vaultId===key.vaultId ? record : null;
   }
@@ -198,6 +199,21 @@ export function sqlNotes(db:Database):NoteStore & ResourceStore & EditorStore & 
       if(!record || !prefs || typeof name!=='string') throw invalid();
       return editorView(key.vaultId,{...record.draft,...prefs,name,publishedAt:null,previewed:false});
     },
+    async readTree(key) {
+      const record=await load(key);
+      if(!record) return null;
+      const {otherPaths,...view}=record.draft;
+      // External paths lack attachment metadata. Refuse to move or overwrite
+      // them until the private SQL store supports media.
+      if(otherPaths.length) throw invalid();
+      expected.set(view,record);
+      return view;
+    },
+    async saveTree(key,before,write) {
+      const record=original(key,before);
+      if(!record || record.draft.otherPaths.length || write.media?.length) return false;
+      return commit(key,{...record.draft,...write,revision:record.draft.revision+1},{previous:record.generation});
+    },
     async initialize(key,draft,name) {
       if(draft.revision!==1 || !name) throw invalid();
       return commit(key,draft,{name});
@@ -215,7 +231,7 @@ export function sqlNotes(db:Database):NoteStore & ResourceStore & EditorStore & 
     async read(key) {
       const record=await load(key);
       if(!record) return null;
-      const {resources,fileHistory,fileTrash,...view}=record.draft;
+      const {resources,fileHistory,fileTrash,order,...view}=record.draft;
       view.otherPaths=[...(resources??[]).map(f=>f.path),...view.otherPaths];
       expected.set(view,record);
       return view;

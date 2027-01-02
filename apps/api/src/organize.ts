@@ -1,11 +1,10 @@
-import { randomUUID } from 'node:crypto';
 import { posix } from 'node:path';
 import { z } from 'zod';
 import { isMap,isScalar,isSeq,parseDocument } from 'yaml';
 import { childOf, leaf, mediaPath, parentOf, pathKey, pathsConflict, treeIndex } from '../../vault-paths.mjs';
-import { resourceChanges } from './canvas.js';
+import { fileChanges } from './resourceDraft.js';
 import { pruneEvidence, resources } from './publication.js';
-import type { Vault } from './vaults.js';
+import type { ExplorerDraft } from './explorerDraft.js';
 
 const path=z.string().min(1).max(240);
 export const organization=z.strictObject({
@@ -107,7 +106,7 @@ function linkEditor(paths:string[],changes:Map<string,string>) {
   };
 }
 
-export function organize(v:Vault,command:Command,now:Date) {
+export function organize(v:ExplorerDraft,command:Command,now:Date) {
   const {operation,paths,destination,name,before}=command;
   const copy=operation==='copy',remove=operation==='trash',create=operation==='folder';
   const media=v.media??[],files=v.resources??[];
@@ -145,10 +144,10 @@ export function organize(v:Vault,command:Command,now:Date) {
   const keep=(p:string)=>!remove||!affected(p);
   const rewrite=linkEditor(all,changes);
   const locked=new Set((v.canvasDevices??[]).filter(e=>e.expires>now).map(e=>e.path));
-  const previous:Vault['notes']=[];
+  const previous:ExplorerDraft['notes']=[];
   const editedAt={...v.editedAt};
   const trash=[...v.trash??[]];
-  const notes:Vault['notes']=[];
+  const notes:ExplorerDraft['notes']=[];
   const deleted=new Set<string>();
   for(const n of v.notes) {
     if(!keep(n.path)){
@@ -157,7 +156,7 @@ export function organize(v:Vault,command:Command,now:Date) {
     }
     if(copy)notes.push(n);
     if(copy&&!affected(n.path))continue;
-    const updated={id:copy?randomUUID():n.id,path:move(n.path),text:rewrite(n)};
+    const updated={id:copy?crypto.randomUUID():n.id,path:move(n.path),text:rewrite(n)};
     if(updated.text.length>256*1024)return 'An updated note exceeds the note size limit.';
     if(copy||updated.path!==n.path||updated.text!==n.text) {
       if(!copy)previous.push(n);
@@ -222,7 +221,7 @@ export function organize(v:Vault,command:Command,now:Date) {
   }
   const prior={...v,settings,resources:files.map(f=>({...f,path:remap(f.path)})),
     fileHistory:v.fileHistory?.map(h=>({...h,path:remap(h.path)}))};
-  const fields=resourceChanges(prior,checked.data);
+  const fields=fileChanges(prior,checked.data);
   if(!fields)return 'Canvas and Base trash is full.';
   return {previous,update:{...fields,editedAt,trash,notes,media:updatedMedia,folders,order:sorted}};
 }
