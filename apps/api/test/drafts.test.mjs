@@ -40,7 +40,7 @@ test('private draft storage: a failed SQL batch rolls back head, parts and favor
   const store=sqlNotes(db),scope=key(),draft=sample();
   const id=draft.notes[0].id;
   await store.initialize(scope,draft);
-  await db.prepare('INSERT INTO private_note_favorites VALUES(?,?,?)').bind(scope.workspaceId,scope.vaultId,id).all();
+  assert.equal(await store.favorite(scope,id,true),true);
   await changeNote(store,scope,{action:'delete',revision:1,id});
   const before=await store.read(scope);
   db.connection.exec(`CREATE TRIGGER stop_purge BEFORE DELETE ON private_note_favorites
@@ -61,20 +61,54 @@ test('private draft storage: MongoDB keeps grants and publications separate and 
     const live={notes:[{text:'Previously published'}]},publishedAt=new Date();
     const review={digest:'fixture',expires:new Date(Date.now()+10000)};
     const grants=[{path:'Plan.canvas',digest:'fixture'}];
-    const kept=crypto.randomUUID();
     await vaults.insertOne({...fields,_id,workspaceId:new ObjectId(scope.workspaceId),name:'Test',nameKey:'test',
       media:[{name:'test.png',backend:'local'}],resources:[{path:otherPaths[0],text:'{}'}],
       canvasDevices:grants,live,publishedAt,previewed:true,previewDeployment:1,draftPreviewRevision:1,
-      gitReview:review,packageReview:review,favoriteIds:[fields.notes[0].id,kept]});
+      gitReview:review,packageReview:review});
     await exerciseNotes(store,scope,initial);
     const saved=await vaults.findOne({_id});
     assert.deepEqual(saved.live,live);
     assert.deepEqual(saved.publishedAt,publishedAt);
     assert.deepEqual(saved.canvasDevices,grants);
-    assert.deepEqual(saved.favoriteIds,[kept]);
+    assert.deepEqual(saved.favoriteIds,[saved.notes[0].id]);
     assert.equal(saved.previewed,false);
     assert.equal(saved.previewDeployment,null);
     for(const name of ['gitReview','packageReview','draftPreviewRevision']) assert.ok(!(name in saved));
+  });
+
+test('private preferences preserve approved previews and stay outside reviewed public content',
+  {skip:!hasDatabase},async t=>{
+    const {collections,origin,login}=await fixture(t);
+    const headers=await login();
+    const workspace=await collections.workspaces.findOne({});
+    const base=`${origin}/api/v1/workspaces/${workspace._id}/vaults`;
+    const send=(url,method,data)=>fetch(url,{method,headers,body:JSON.stringify(data)});
+    const create=await send(base,'POST',{name:'Test',notes:[{path:'Start.md',text:'Public text'}]});
+    assert.equal(create.status,201);
+    const url=base+'/'+(await create.json()).id;
+    const vault=await (await fetch(url,{headers})).json();
+    const id=vault.notes[0].id;
+    const preview=await send(url,'PATCH',{action:'preview',revision:1,settings:{...vault.settings,included:[id]}});
+    const {revision}=await preview.json();
+    const select={kind:'zip',revision};
+    const plan=await (await send(url+'/publishing','POST',select)).json();
+    assert.ok(plan.approval);
+    const saved={version:0,entries:[{kind:'search',name:'Private query',query:'is:orphan'},
+      {kind:'collection',name:'Private collection',ids:[id]}]};
+    assert.equal((await send(url+'/favorite','PATCH',{id,favorite:true})).status,204);
+    assert.equal((await send(url+'/library','PUT',saved)).status,200);
+    assert.equal((await send(url+'/library','PUT',saved)).status,409);
+    const current=await (await fetch(url,{headers})).json();
+    assert.equal(current.revision,revision);
+    assert.deepEqual(current.favoriteIds,[id]);
+    assert.deepEqual(current.library,{...saved,version:1});
+    const snapshot=await fetch(url+'/preview/'+revision,{headers});
+    assert.equal(snapshot.status,200);
+    assert.doesNotMatch(await snapshot.text(),/Private query|is:orphan|Private collection|favoriteIds|library/);
+    const approved=await send(url+'/publishing','POST',{...select,approval:plan.approval});
+    assert.equal(approved.status,200);
+    await approved.arrayBuffer();
+    assert.equal((await collections.vaults.findOne({})).live,null);
   });
 
 test('private draft storage: strict commands reject ownership, publication and path overrides',()=>{

@@ -28,5 +28,20 @@ export function mongoNotes(vaults:Collection<Vault>):NoteStore {
       });
       return result.matchedCount===1;
     },
+    async preferences(key) {
+      const row=await vaults.findOne(scope(key),{projection:{_id:0,favoriteIds:1,library:1}});
+      return row && {favoriteIds:row.favoriteIds??[],library:row.library??{version:0,entries:[]}};
+    },
+    async favorite(key,id,enabled) {
+      const result=await vaults.updateOne({...scope(key),'notes.id':id},
+        enabled?{$addToSet:{favoriteIds:id}}:{$pull:{favoriteIds:id}});
+      return result.matchedCount===1;
+    },
+    async saveLibrary(key,{version,entries}) {
+      const saved={version:version+1,entries};
+      const result=await vaults.updateOne({...scope(key),'library.version':version || {$exists:false}},
+        {$set:{library:saved}});
+      return result.matchedCount?saved:null;
+    },
   };
 }

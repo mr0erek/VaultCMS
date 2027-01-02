@@ -19,19 +19,39 @@ export function sample() {
 export async function exerciseNotes(store,scope,initial) {
   const {id}=initial.notes[0];
   const read=()=>store.read(scope);
+  const prefs=()=>store.preferences(scope);
+  const entries=[{kind:'search',name:'Private query',query:'path:Research is:favorite'},
+    {kind:'collection',name:'My bookmarks',ids:[id]}];
   const change=(revision,action,fields={})=>changeNote(store,scope,noteMutation.parse({revision,action,...fields}));
   assert.deepEqual(await read(),initial);
+  assert.deepEqual(await prefs(),{favoriteIds:[],library:{version:0,entries:[]}});
   for(const wrong of [{...scope,workspaceId:identifier()},{...scope,vaultId:identifier()}]) {
     assert.equal(await store.read(wrong),null);
+    assert.equal(await store.preferences(wrong),null);
+    assert.equal(await store.favorite(wrong,id,true),false);
+    assert.equal(await store.saveLibrary(wrong,{version:0,entries}),null);
     assert.equal((await changeNote(store,wrong,{action:'delete',revision:1,id})).status,404);
   }
+  assert.equal(await store.favorite(scope,randomUUID(),true),false);
+  for(const enabled of [true,true,false,false,true]) {
+    assert.equal(await store.favorite(scope,id,enabled),true);
+    assert.deepEqual((await prefs()).favoriteIds,enabled?[id]:[]);
+  }
+  const attempts=await Promise.all([entries,[]].map(items=>store.saveLibrary(scope,{version:0,entries:items})));
+  assert.equal(attempts.filter(Boolean).length,1);
+  assert.deepEqual((await prefs()).library,attempts.find(Boolean));
+  assert.deepEqual(await read(),initial);
   for(const path of ['START.md','folder.md','Plan.canvas/Page.md','Media/test.png/Readme.md'])
     assert.equal((await change(1,'create',{note:{path,text:'ignored'}})).status,400);
   const stale=await read();
-  const race=await Promise.all(['First','Second'].map(text=>change(1,'edit',{id,note:{path:'Start.md',text}})));
+  const [library,...race]=await Promise.all([store.saveLibrary(scope,{version:1,entries}),
+    ...['First','Second'].map(text=>change(1,'edit',{id,note:{path:'Start.md',text}}))]);
+  assert.deepEqual(library,{version:2,entries});
   assert.deepEqual(race.map(r=>r.status).sort(),[200,409]);
   assert.equal(await store.save(scope,stale,{notes:[],updatedAt:new Date(),editedAt:{}},id),false);
   const edited=await read();
+  assert.equal(await store.saveLibrary(scope,{version:1,entries:[]}),null);
+  assert.deepEqual(await prefs(),{favoriteIds:[id],library});
   assert.equal(edited.revision,2);
   assert.equal(edited.history.length,1);
   assert.equal(edited.history[0].text,'Initial');
@@ -49,13 +69,17 @@ export async function exerciseNotes(store,scope,initial) {
   const deleted=await change(3,'delete',{id});
   assert.equal(deleted.status,200);
   assert.equal(deleted.body.trash[0].text,undefined);
+  assert.equal(await store.favorite(scope,id,false),false);
+  assert.deepEqual((await prefs()).favoriteIds,[id]);
   assert.ok((await read()).trash[0].savedAt instanceof Date);
   assert.equal((await change(3,'restore',{id,path:'New.md'})).status,409);
   const restored=await change(4,'restore',{id,path:'New.md'});
   assert.deepEqual(restored.body.restored,{id,path:'New.md',text:privateText});
+  assert.equal(await store.favorite(scope,id,true),true);
   assert.deepEqual((await read()).settings.included,[]);
   const created=await change(5,'create',{note:{path:'Separate.md',text:'Keep me'}});
   assert.equal(created.status,200);
+  assert.equal(await store.favorite(scope,created.body.noteId,true),true);
   assert.equal((await change(6,'delete',{id})).status,200);
   assert.equal((await change(7,'purge',{id})).status,200);
   const last=await read();
@@ -64,6 +88,8 @@ export async function exerciseNotes(store,scope,initial) {
   assert.deepEqual(last.history,[]);
   assert.deepEqual(last.trash,[]);
   assert.equal(last.editedAt[id],undefined);
+  assert.deepEqual(await prefs(),{favoriteIds:[created.body.noteId],library});
+  assert.equal(await store.favorite(scope,id,true),false);
   assert.equal((await change(8,'restore',{id,path:'New.md'})).status,404);
 }
 
@@ -71,15 +97,9 @@ export async function exerciseSql(db) {
   await db.batch(draftSchema.map(sql=>db.prepare(sql)));
   const store=sqlNotes(db);
   const scope=key(),draft=sample();
-  const ids=[scope.workspaceId,scope.vaultId];
   assert.equal(await store.initialize(scope,draft),true);
   assert.equal(await store.initialize(scope,sample()),false);
-  const kept=randomUUID();
-  for(const id of [draft.notes[0].id,kept])
-    await db.prepare('INSERT INTO private_note_favorites VALUES(?,?,?)').bind(...ids,id).all();
   await exerciseNotes(store,scope,draft);
-  const favorites=await db.prepare('SELECT note FROM private_note_favorites').all();
-  assert.deepEqual(favorites.results.map(r=>r.note),[kept]);
 
   // Exercise a recovery history larger than a single D1 row, including a
   // supplementary character spanning the intended first chunk boundary.

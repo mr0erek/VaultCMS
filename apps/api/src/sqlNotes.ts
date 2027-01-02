@@ -18,7 +18,10 @@ export const draftSchema=[
   `CREATE TABLE private_note_heads (
     workspace TEXT NOT NULL, vault TEXT NOT NULL, revision INTEGER NOT NULL CHECK(revision>0),
     generation TEXT NOT NULL, parts INTEGER NOT NULL CHECK(parts BETWEEN 1 AND 33),
-    checksum TEXT NOT NULL, PRIMARY KEY(workspace,vault)
+    checksum TEXT NOT NULL, note_ids TEXT NOT NULL CHECK(json_type(note_ids)='array'),
+    library_version INTEGER NOT NULL DEFAULT 0 CHECK(library_version>=0),
+    entries TEXT NOT NULL DEFAULT '[]' CHECK(json_type(entries)='array'),
+    PRIMARY KEY(workspace,vault)
   ) STRICT`,
   `CREATE TABLE private_note_parts (
     workspace TEXT NOT NULL, vault TEXT NOT NULL, generation TEXT NOT NULL,
@@ -98,14 +101,16 @@ export function sqlNotes(db:Database):NoteStore & {
     const body=encode(draft);
     const digest=await checksum(body);
     const parts=split(body);
-    const params=[generation,parts.length,digest,...ids,draft.revision];
+    // Keep a bounded note ID list in the same transaction. A star can check
+    // current membership without loading or rewriting multi-row note history.
+    const params=[generation,parts.length,digest,JSON.stringify(draft.notes.map(n=>n.id)),...ids,draft.revision];
     // A losing compare-and-set must also skip every following statement.
     // Gate them on a fresh generation known only to this batch.
     const head=previous
-      ?prepare(`UPDATE private_note_heads SET generation=?,parts=?,checksum=?,revision=revision+1
+      ?prepare(`UPDATE private_note_heads SET generation=?,parts=?,checksum=?,note_ids=?,revision=revision+1
         WHERE ${match} AND revision=?-1 AND generation=? RETURNING generation`,...params,previous)
-      :prepare(`INSERT INTO private_note_heads(generation,parts,checksum,workspace,vault,revision)
-        VALUES(?,?,?,?,?,?) ON CONFLICT(workspace,vault) DO NOTHING RETURNING generation`,...params);
+      :prepare(`INSERT INTO private_note_heads(generation,parts,checksum,note_ids,workspace,vault,revision)
+        VALUES(?,?,?,?,?,?,?) ON CONFLICT(workspace,vault) DO NOTHING RETURNING generation`,...params);
     const statements=[head,
       prepare(`DELETE FROM private_note_parts WHERE ${match} AND ${owns}`,...ids,...ids,generation),
       ...parts.map((part,i)=>prepare(`INSERT INTO private_note_parts(workspace,vault,generation,position,body)
@@ -142,6 +147,46 @@ export function sqlNotes(db:Database):NoteStore & {
       const read=expected.get(before);
       if(!read || read.workspaceId!==key.workspaceId || read.vaultId!==key.vaultId) return false;
       return commit(key,{...before,...write,revision:before.revision+1},read.generation,purge);
+    },
+    async preferences(key) {
+      const ids=scope(key);
+      const [library,favorites]=await db.batch([
+        prepare(`SELECT library_version,entries FROM private_note_heads WHERE ${match}`,...ids),
+        prepare(`SELECT note FROM private_note_favorites WHERE ${match} ORDER BY rowid`,...ids),
+      ]);
+      if(!library.success || !favorites.success) throw invalid();
+      const row=library.results[0];
+      if(!row) return null;
+      if(typeof row.library_version!=='number' || typeof row.entries!=='string') throw invalid();
+      const favoriteIds=favorites.results.map(({note})=>{
+        if(typeof note!=='string') throw invalid();
+        return note;
+      });
+      return {favoriteIds,library:{version:row.library_version,entries:JSON.parse(row.entries)}};
+    },
+    async favorite(key,id,enabled) {
+      const ids=scope(key);
+      const member=`SELECT 1 FROM private_note_heads WHERE ${match}
+        AND EXISTS(SELECT 1 FROM json_each(note_ids) WHERE value=?)`;
+      // A repeated request for the same state succeeds for an active note.
+      // Keep a trashed note's star until restore or permanent purge.
+      const [active,write]=await db.batch([
+        prepare(member,...ids,id),
+        prepare(enabled
+          ?`INSERT INTO private_note_favorites SELECT ?,?,? WHERE EXISTS(${member})
+            ON CONFLICT(workspace,vault,note) DO NOTHING`
+          :`DELETE FROM private_note_favorites WHERE ${match} AND note=? AND EXISTS(${member})`,
+          ...ids,id,...ids,id),
+      ]);
+      if(!active.success || !write.success) throw invalid();
+      return active.results.length===1;
+    },
+    async saveLibrary(key,{version,entries}) {
+      const result=await prepare(`UPDATE private_note_heads SET library_version=library_version+1,entries=?
+        WHERE ${match} AND library_version=? RETURNING library_version`,
+        JSON.stringify(entries),...scope(key),version).all();
+      if(!result.success) throw invalid();
+      return result.results.length?{version:version+1,entries}:null;
     },
   };
 }

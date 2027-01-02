@@ -12,11 +12,16 @@ type Note=NoteDraft['notes'][number];
 type SavedNote=NonNullable<NoteDraft['history']>[number];
 export type NoteWrite=Pick<NoteDraft,'notes'|'updatedAt'|'editedAt'> &
   Partial<Pick<NoteDraft,'history'|'trash'|'settings'>>;
+export type Library=NonNullable<Vault['library']>;
 export interface NoteStore {
   read(key:DraftKey):Promise<NoteDraft|null>;
   // Atomically advance exactly one revision and invalidate all reviews.
   // Purging must remove that favorite without overwriting concurrent stars.
   save(key:DraftKey,before:NoteDraft,write:NoteWrite,purge?:string):Promise<boolean>;
+  // Owner preferences are independent of the content revision and reviews.
+  preferences(key:DraftKey):Promise<{favoriteIds:string[];library:Library}|null>;
+  favorite(key:DraftKey,id:string,enabled:boolean):Promise<boolean>;
+  saveLibrary(key:DraftKey,input:Library):Promise<Library|null>;
 }
 
 const path=z.string().trim().min(1).max(240).refine(value=>

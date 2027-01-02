@@ -319,6 +319,10 @@ export function vaultRouter(collections: Awaited<ReturnType<typeof openCollectio
   repository?:ContentRepository) {
   const { vaults, deployments } = collections;
   const drafts=mongoNotes(vaults);
+  const draftKey=(workspaceId:ObjectId,value:string)=>{
+    const id=objectId(value);
+    return id && {workspaceId:String(workspaceId),vaultId:String(id)};
+  };
   const historyKey = (vault: WithId<Vault>) => ({ workspaceId: vault.workspaceId, vaultId: vault._id });
   const recent = (vault: WithId<Vault>) => ({ ...historyKey(vault), archivedAt: { $gt: new Date(Date.now() - 30 * 86400000) } });
   async function deployment(vault: WithId<Vault>, revision: number) {
@@ -392,28 +396,21 @@ export function vaultRouter(collections: Awaited<ReturnType<typeof openCollectio
 
   // A star changes neither the content revision nor an approved preview.
   router.patch('/:id/favorite', express.json({ limit: '1kb' }), async (request, response) => {
-    const _id = objectId(request.params.id);
+    const key=draftKey(response.locals.workspaceId,request.params.id);
     const input = z.strictObject({ id: z.uuid(), favorite: z.boolean() }).safeParse(request.body);
-    if (!input.success || !_id) return response.status(400).json({ error: 'Invalid favorite.' });
+    if (!input.success || !key) return response.status(400).json({ error: 'Invalid favorite.' });
     const { id, favorite } = input.data;
-    const result = await vaults.updateOne(
-      { _id, workspaceId: response.locals.workspaceId, 'notes.id': id },
-      favorite ? { $addToSet: { favoriteIds: id } } : { $pull: { favoriteIds: id } },
-    );
-    if (!result.matchedCount) return response.status(404).json({ error: 'Note not found.' });
+    if (!await drafts.favorite(key,id,favorite)) return response.status(404).json({ error: 'Note not found.' });
     response.sendStatus(204);
   });
 
   // Saved searches and bookmark collections have an independent revision.
   router.put('/:id/library', express.json({ limit: '512kb' }), async (request, response) => {
-    const _id = objectId(request.params.id);
+    const key=draftKey(response.locals.workspaceId,request.params.id);
     const input = library.safeParse(request.body);
-    if (!_id || !input.success) return response.status(400).json({ error: 'Choose up to 40 uniquely named searches and collections.' });
-    const { version, entries } = input.data;
-    const saved = { version: version + 1, entries };
-    const result = await vaults.updateOne({ _id, workspaceId: response.locals.workspaceId,
-      'library.version': version || { $exists: false } }, { $set: { library: saved } });
-    if (!result.matchedCount) return response.status(409).json({ error: 'Saved items changed. Reopen this vault to refresh them.' });
+    if (!key || !input.success) return response.status(400).json({ error: 'Choose up to 40 uniquely named searches and collections.' });
+    const saved=await drafts.saveLibrary(key,input.data);
+    if (!saved) return response.status(409).json({ error: 'Saved items changed. Reopen this vault to refresh them.' });
     response.json(saved);
   });
 
@@ -422,14 +419,14 @@ export function vaultRouter(collections: Awaited<ReturnType<typeof openCollectio
   router.patch('/:id',express.json({limit:'3mb'}),async (req,res,next)=>{
     const parsed=noteMutation.safeParse(req.body);
     if(!parsed.success) return next();
-    const id=objectId(req.params.id);
-    if(!id) return res.status(404).json({error:'Vault not found.'});
-    const result=await changeNote(drafts,{vaultId:String(id),workspaceId:String(res.locals.workspaceId)},parsed.data);
+    const key=draftKey(res.locals.workspaceId,req.params.id);
+    if(!key) return res.status(404).json({error:'Vault not found.'});
+    const result=await changeNote(drafts,key,parsed.data);
     return res.status(result.status).json('error' in result?{error:result.error}:result.body);
   });
   router.get('/:id/history/:noteId',async (req,res)=>{
-    const id=objectId(req.params.id);
-    const vault=id && await drafts.read({vaultId:String(id),workspaceId:String(res.locals.workspaceId)});
+    const key=draftKey(res.locals.workspaceId,req.params.id);
+    const vault=key && await drafts.read(key);
     if(!vault) return res.status(404).json({error:'Vault not found.'});
     if(!vault.notes.some(n=>n.id===req.params.noteId)) return res.status(404).json({error:'Note not found.'});
     return res.json({entries:(vault.history??[]).filter(n=>n.id===req.params.noteId)});
