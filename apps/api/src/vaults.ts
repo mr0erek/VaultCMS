@@ -7,18 +7,16 @@ import type { UploadOptions } from './uploads.js';
 import { mediaRouter, mediaUsage, type Media, type StoredMedia } from './media.js';
 import type { Storage } from './storage.js';
 import type { publicProperties, Resource } from './publication.js';
-import { changeNote, type file, noteMutation } from './noteDraft.js';
+import type { file } from './noteDraft.js';
 import { mongoNotes,mongoResources } from './mongoNotes.js';
 import { mongoExplorer } from './mongoExplorer.js';
-import { replaceResources,resourceMutation } from './resourceDraft.js';
 import { newVault, type WorkspaceStore } from './catalog.js';
 import { ownerCanvas, type CanvasFields } from './canvas.js';
 import { presetRouter } from './studioPresets.js';
 import { publicChoices } from './authorReader.js';
 import { library,type settings } from './vaultSchema.js';
 export { siteSlug,siteTheme } from './vaultSchema.js';
-import { changeTree,explorerMutation } from './explorerDraft.js';
-import { studio } from './studioDraft.js';
+import { vaultCommands } from './vaultCommands.js';
 import { snapshot } from './siteSnapshot.js';
 export { snapshot };
 import { mongoStudio } from './mongoStudio.js';
@@ -83,10 +81,10 @@ export function vaultRouter(collections: Awaited<ReturnType<typeof openCollectio
   repository?:ContentRepository) {
   const { vaults } = collections;
   const sites=mongoStudio(collections);
-  const review=studio(sites);
   const drafts=mongoNotes(vaults);
   const boards=mongoResources(vaults);
   const explorer=mongoExplorer(vaults);
+  const commands=vaultCommands(drafts,boards,explorer,sites,options.countLimit);
   const draftKey=(workspaceId:ObjectId,value:string)=>{
     const id=objectId(value);
     return id && {workspaceId:String(workspaceId),vaultId:String(id)};
@@ -137,17 +135,11 @@ export function vaultRouter(collections: Awaited<ReturnType<typeof openCollectio
 
   // The parent workspace router has already authorized this owner. Handle
   // private file changes without loading live content or device grants.
-  router.patch('/:id',express.json({limit:'3mb'}),async (req,res,next)=>{
-    const schema=req.body?.action==='organize' || req.body?.action==='import'?explorerMutation:
-      req.body?.resources!==undefined?resourceMutation:noteMutation;
-    const parsed=schema.safeParse(req.body);
-    if(!parsed.success) return next();
+  router.patch('/:id',express.json({limit:'3mb'}),async (req,res)=>{
     const key=draftKey(res.locals.workspaceId,req.params.id);
     if(!key) return res.status(404).json({error:'Vault not found.'});
-    const change=parsed.data;
-    const result=change.action==='organize' || change.action==='import'?await changeTree(explorer,key,change):
-      'resources' in change?await replaceResources(boards,drafts,key,change):await changeNote(drafts,key,change);
-    return res.status(result.status).json('error' in result?{error:result.error}:result.body);
+    const result=await commands.change(res.locals.workspaceStore,key.vaultId,req.body);
+    return res.status(result.status).json(result.body);
   });
   router.get('/:id/history/:noteId',async (req,res)=>{
     const key=draftKey(res.locals.workspaceId,req.params.id);
@@ -191,11 +183,7 @@ export function vaultRouter(collections: Awaited<ReturnType<typeof openCollectio
     response.json({items:await sites.history(key)});
   });
   router.get('/:id/preview/:revision', async (request, response) => {
-    const result=await review.preview(response.locals.key,request.params.revision);
-    response.status(result.status).json(result.body);
-  });
-  router.patch('/:id', async (request, response) => {
-    const result=await review.change(response.locals.workspaceStore,response.locals.key.vaultId,request.body,options.countLimit);
+    const result=await commands.preview(response.locals.key,request.params.revision);
     response.status(result.status).json(result.body);
   });
   return router;
