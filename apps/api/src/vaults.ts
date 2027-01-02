@@ -93,7 +93,7 @@ export function vaultRouter(collections: Awaited<ReturnType<typeof openCollectio
   };
   const router = Router();
   router.use('/:id/canvas', ownerCanvas(collections));
-  router.use('/:id/presets', presetRouter(collections));
+  router.use('/:id/presets', presetRouter());
   router.use('/:id/media', mediaRouter(collections, storage, options));
   router.get('/', async (request, response) => {
     const workspace:WorkspaceStore=response.locals.workspaceStore;

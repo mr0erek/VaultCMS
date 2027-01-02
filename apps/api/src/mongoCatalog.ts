@@ -1,9 +1,11 @@
 import { ObjectId } from 'mongodb';
-import { isDuplicateKey, type openCollections } from './db.js';
+import { isDuplicateKey, type openCollections,type Release } from './db.js';
 import type { Catalog,VaultItem } from './catalog.js';
 
 const oid=(value:string)=>ObjectId.createFromHexString(value);
-export function mongoCatalog({workspaces,vaults,rssInboxes}:Pick<Awaited<ReturnType<typeof openCollections>>,'workspaces'|'vaults'|'rssInboxes'>):Catalog {
+const entry=({_id,label,version,counts,createdAt,fingerprint}:Release & {_id:ObjectId})=>
+  ({id:String(_id),label,version,counts,createdAt,fingerprint});
+export function mongoCatalog({workspaces,vaults,rssInboxes,releases,studioPresets}:Awaited<ReturnType<typeof openCollections>>):Catalog {
   return {
     async ensurePersonal(owner) {
       const ownerId=oid(owner);
@@ -32,6 +34,46 @@ export function mongoCatalog({workspaces,vaults,rssInboxes}:Pick<Awaited<ReturnT
       if(!await workspaces.findOne({_id:workspaceId,ownerId:oid(owner)},{projection:{_id:1}})) return null;
       return {
         id,
+        releases:{
+          async list(limit) {
+            return (await releases.find({workspaceId}).sort({createdAt:-1,_id:-1}).limit(limit).toArray()).map(entry);
+          },
+          async record(label,{fingerprint,counts,version}) {
+            const identity={workspaceId,fingerprint};
+            let release;
+            try {
+              release=await releases.findOneAndUpdate(identity,{$setOnInsert:{label,counts,version,createdAt:new Date()}},
+                {upsert:true,returnDocument:'after'});
+            } catch(error) {
+              if(!isDuplicateKey(error)) throw error;
+              release=await releases.findOne(identity);
+            }
+            if(!release) throw Error('Release could not be loaded after import.');
+            return entry(release);
+          },
+        },
+        presets(vaultId) {
+          const key={_id:oid(vaultId),workspaceId};
+          return {
+            async read() {
+              if(!await vaults.findOne(key,{projection:{_id:1}})) return null;
+              return await studioPresets.findOne(key,{projection:{_id:0,version:1,entries:1}})??{version:0,entries:[]};
+            },
+            async capture(revision) {
+              return (await vaults.findOne({...key,revision},{projection:{settings:1}}))?.settings??null;
+            },
+            async save(version,entries,revision) {
+              if(!await vaults.findOne({...key,...(revision!==undefined && {revision})},{projection:{_id:1}})) return false;
+              try {
+                const result=await studioPresets.updateOne({...key,version},{$set:{entries,version:version+1}},{upsert:version===0});
+                return !!(result.matchedCount || result.upsertedCount);
+              } catch(error) {
+                if(isDuplicateKey(error)) return false;
+                throw error;
+              }
+            },
+          };
+        },
         inbox:{
           async read() {
             const row=await rssInboxes.findOne({_id:workspaceId},{projection:{version:1,feeds:1}});

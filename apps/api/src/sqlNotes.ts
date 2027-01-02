@@ -8,6 +8,7 @@ import type { StoredMedia } from './media.js';
 import { checksum,split } from './sqlChunks.js';
 import { siteSchema,siteWrites,sqlSites } from './sqlStudio.js';
 import { activeUpload,sqlUploads,uploadSchema } from './sqlUploads.js';
+import { recordSchema } from './sqlRecords.js';
 import type { Lease } from './uploadStore.js';
 import type { StudioDraft,StudioStore,StudioWrite } from './studioDraft.js';
 import type { ExplorerDraft,ExplorerStore } from './explorerDraft.js';
@@ -65,6 +66,7 @@ export const draftSchema=[
   ) STRICT`,
   siteSchema,
   ...uploadSchema,
+  ...recordSchema,
 ];
 
 const invalid=()=>new Error('Incomplete or invalid private note draft.');

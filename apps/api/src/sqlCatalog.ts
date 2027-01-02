@@ -2,6 +2,7 @@ import { z } from 'zod';
 import type { Catalog, VaultItem } from './catalog.js';
 import { sqlNotes, type Database } from './sqlNotes.js';
 import { sqlInbox } from './sqlInbox.js';
+import { sqlPresets,sqlReleases } from './sqlRecords.js';
 
 const identifier=z.string().regex(/^[0-9a-f]{24}$/);
 const newId=()=>Array.from(crypto.getRandomValues(new Uint8Array(12)),b=>b.toString(16).padStart(2,'0')).join('');
@@ -46,6 +47,8 @@ export function sqlCatalog(db:Database):Catalog {
       return {
         id,
         inbox:sqlInbox(db,owner,id),
+        releases:sqlReleases(db,id,newId),
+        presets:vaultId=>sqlPresets(db,drafts,id,identifier.parse(vaultId)),
         async listVaults(overview) {
           // No note text, file history or saved queries are needed to list a workspace.
           const extra=overview?`,h.overview,(SELECT json_group_array(note) FROM private_note_favorites f

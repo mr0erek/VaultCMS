@@ -1,7 +1,8 @@
 import express, { Router, type ErrorRequestHandler, type Request, type RequestHandler } from 'express';
 import session, { type Store } from 'express-session';
 import helmet from 'helmet';
-import type { WithId } from 'mongodb';
+import type { WorkspaceStore } from './catalog.js';
+import type { ReleaseEntry } from './workspaceRecords.js';
 import { fileURLToPath } from 'node:url';
 import { readFile } from 'node:fs/promises';
 import { objectId } from './auth.js';
@@ -11,7 +12,7 @@ import { activeOwner } from './owner.js';
 import { mongoOwner } from './mongoOwner.js';
 import { authorize,idleMs,sessionData } from './ownerAccess.js';
 import { randomBytes } from 'node:crypto';
-import { isDuplicateKey, type openCollections, type Release } from './db.js';
+import type { openCollections } from './db.js';
 import { appearance, releaseInput, workspaceInput } from './validation.js';
 import { publicSite, siteSlug, vaultRouter, snapshot } from './vaults.js';
 import { mongoCatalog } from './mongoCatalog.js';
@@ -49,9 +50,9 @@ interface AppOptions extends UploadOptions {
   proxyHops: number;
 }
 
-function serializeRelease(release: WithId<Release>) {
+function serializeRelease(release: ReleaseEntry) {
   return {
-    id: release._id.toHexString(),
+    id: release.id,
     label: release.label,
     fingerprint: release.fingerprint,
     counts: release.counts,
@@ -64,7 +65,7 @@ export function createApp({
   publicOrigin, feedLoader, driver, fileLimit, vaultLimit, countLimit, accountMediaBytes, scan, publishers=[],repository,ingress,
 }: AppOptions) {
   const uploads={driver,fileLimit,vaultLimit,countLimit,accountMediaBytes,scan};
-  const { workspaces, releases, vaults } = collections;
+  const { workspaces, vaults } = collections;
   const catalog=mongoCatalog(collections);
   const store=mongoOwner(collections);
   const app = express();
@@ -296,8 +297,8 @@ export function createApp({
   const releaseRoutes = Router();
   releaseRoutes.use(smallBody);
   releaseRoutes.get('/', async (_request, response) => {
-    const items = await releases.find({ workspaceId: response.locals.workspaceId })
-      .sort({ createdAt: -1, _id: -1 }).limit(historyLimit).toArray();
+    const workspace:WorkspaceStore=response.locals.workspaceStore;
+    const items=await workspace.releases.list(historyLimit);
     response.json({ releases: items.map(serializeRelease), limit: historyLimit });
   });
 
@@ -309,17 +310,8 @@ export function createApp({
     }
 
     const { label, manifest } = input.data;
-    const identity = { workspaceId: response.locals.workspaceId, fingerprint: manifest.fingerprint };
-    let release;
-    try {
-      release = await releases.findOneAndUpdate(identity, {
-        $setOnInsert: { label, counts: manifest.counts, version: manifest.version, createdAt: new Date() },
-      }, { upsert: true, returnDocument: 'after' });
-    } catch (error) {
-      if (!isDuplicateKey(error)) throw error;
-      release = await releases.findOne(identity);
-    }
-    if (!release) throw new Error('Release could not be loaded after import.');
+    const workspace:WorkspaceStore=response.locals.workspaceStore;
+    const release=await workspace.releases.record(label,manifest);
     response.json({ release: serializeRelease(release) });
   });
 

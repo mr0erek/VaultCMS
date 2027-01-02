@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
 import { newVault } from '../api/dist/catalog.js';
+import { changePreset } from '../api/dist/workspaceRecords.js';
 import { changeNote } from '../api/dist/noteDraft.js';
 import { changeFiles,fileMutation,replaceResources,resourceMutation } from '../api/dist/resourceDraft.js';
 
@@ -21,6 +22,13 @@ export async function exerciseCatalog(catalog,notes,files,editor) {
   assert.equal(await catalog.open(owner,isolated.id),null);
   const workspace=await catalog.open(owner,created.id);
   const separate=await catalog.open(other,isolated.id);
+  const manifest={version:1,fingerprint:randomBytes(32).toString('hex'),counts:{notes:2,canvases:1,bases:0,attachments:1}};
+  const records=await Promise.all(['First','Retry'].map(label=>workspace.releases.record(label,manifest)));
+  assert.deepEqual(records[0],records[1]);
+  assert.ok(records[0].createdAt instanceof Date);
+  assert.deepEqual(await workspace.releases.list(50),[records[0]]);
+  assert.deepEqual(await separate.releases.list(50),[]);
+  assert.notEqual((await separate.releases.record('Separate',manifest)).id,records[0].id);
   const board={path:'Plan.canvas',text:'{"nodes":[],"custom":"Board draft"}'};
   const base={path:'Data.base',text:'views: []'};
   const input={name:'Café',notes:[{path:'Start.md',text:'Private note'}],resources:[board,base]};
@@ -37,6 +45,19 @@ export async function exerciseCatalog(catalog,notes,files,editor) {
   assert.equal(await files.readFiles({...key,workspaceId:separate.id}),null);
   assert.equal(await editor.openVault({...key,workspaceId:separate.id}),null);
   const opened=await editor.openVault(key);
+  const presets=workspace.presets(vaultId);
+  assert.equal(await separate.presets(vaultId).read(),null);
+  assert.equal(await separate.presets(vaultId).save(0,[],1),false);
+  const layout={version:0,revision:1,action:'save',name:'Layout'};
+  const race=await Promise.all([changePreset(presets,layout),changePreset(presets,layout)]);
+  assert.deepEqual(race.map(r=>r.status).sort(),[200,409]);
+  const saved=await presets.read();
+  assert.deepEqual(saved,race.find(r=>r.status===200).body);
+  assert.equal((await changePreset(presets,{...layout,version:1,name:'layout'})).status,400);
+  const preset=saved.entries[0];
+  assert.deepEqual(preset.settings,seed.settings);
+  assert.equal((await changePreset(presets,{action:'rename',version:1,name:'Second',id:preset.id})).status,200);
+  assert.deepEqual(await editor.openVault(key),opened);
   assert.deepEqual(opened,{id:vaultId,name:seed.name,revision:1,updatedAt:seed.updatedAt,publishedAt:null,
     publicSlug:undefined,notes:seed.notes,resources:seed.resources,settings:seed.settings,library:{version:0,entries:[]},
     media:[],favoriteIds:[],trash:[],sharedPaths:[],folders:[],order:[],livePaths:[],changedPaths:[]});
@@ -52,6 +73,10 @@ export async function exerciseCatalog(catalog,notes,files,editor) {
   assert.deepEqual(initial.otherPaths,['Start.md']);
   assert.doesNotMatch(JSON.stringify(initial),/Private note|canvasDevices|digest/);
   assert.equal(await workspace.renameVault(vaultId,1,'Research'),'saved');
+  assert.equal((await changePreset(presets,{action:'update',version:2,id:preset.id,revision:1})).status,409);
+  assert.equal(await presets.save(2,[],1),false);
+  assert.equal((await changePreset(presets,{action:'delete',version:2,id:preset.id})).status,200);
+  assert.deepEqual(await presets.read(),{version:3,entries:[]});
   assert.equal(await workspace.renameVault(vaultId,1,'Stale'),'conflict');
   const change=async (revision,action,params,before)=>changeFiles(files,key,before??await files.readFiles(key),
     fileMutation.parse({revision,action,...params}));

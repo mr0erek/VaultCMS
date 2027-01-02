@@ -4,6 +4,7 @@ import { file, validateNotes } from './noteDraft.js';
 import { resources } from './publication.js';
 import type { Vault } from './vaults.js';
 import type { InboxStore } from './feedInbox.js';
+import type { PresetStore,ReleaseStore } from './workspaceRecords.js';
 
 export type WorkspaceItem={id:string;name:string};
 export type VaultItem=Pick<Vault,'name'|'revision'|'updatedAt'|'publishedAt'|'publicSlug'|'favoriteIds'|'editedAt'> & {
@@ -14,6 +15,8 @@ export type VaultSeed=Pick<Vault,'name'|'nameKey'|'notes'|'settings'|'revision'|
 export interface WorkspaceStore {
   id:string;
   inbox:InboxStore;
+  releases:ReleaseStore;
+  presets(vaultId:string):PresetStore;
   listVaults(overview:boolean):Promise<VaultItem[]>;
   createVault(seed:VaultSeed):Promise<string|null>;
   renameVault(id:string,revision:number,name:string):Promise<'saved'|'conflict'|'duplicate'>;
