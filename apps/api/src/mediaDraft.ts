@@ -4,6 +4,7 @@ import type { DraftKey } from './noteDraft.js';
 import type { Vault } from './vaults.js';
 import type { Lease,UploadStore } from './uploadStore.js';
 import { pruneEvidence } from './publication.js';
+import { z } from 'zod';
 
 export type MediaDraft=Pick<Vault,'revision'|'folders'|'settings'|'media'> & {
   notes:{path:string}[];resources?:{path:string}[];live?:{media:{id:string}[]}|null;
@@ -18,11 +19,22 @@ export interface MediaStore {
 }
 
 export const samsung='application/vnd.samsung.sdocx';
+export const uploadInput=z.object({
+  path:z.string().max(240).optional(),
+  connection:z.string().max(40).optional(),
+  name:z.string().trim().min(1).max(150).refine(name=>!/^[._]|[\\/:*?"<>|#\[\]\x00-\x1f\x7f]/.test(name)),
+  revision:z.coerce.number().int().positive(),
+});
 const supported=new Map([
   ['sdocx',samsung],['png','image/png'],['jpg','image/jpeg'],['jpeg','image/jpeg'],['gif','image/gif'],
   ['webp','image/webp'],['pdf','application/pdf'],['mp3','audio/mpeg'],['wav','audio/wav'],
   ['m4a','audio/mp4'],['mp4','video/mp4'],['webm','video/webm'],
 ]);
+export const mediaTypes=new Set(supported.values());
+export function disposition(file:{name:string;mime:string},download:boolean) {
+  const mode=download || file.mime===samsung?'attachment':'inline';
+  return `${mode}; filename*=UTF-8''${encodeURIComponent(file.name).replaceAll("'",'%27')}`;
+}
 export const mediaConflict='This vault changed elsewhere. Reload before managing files.';
 export function planAttachment(vault:MediaDraft,input:{name:string;path?:string;revision:number},size:number,
   backend:StoredMedia['backend'],limits:{fileLimit:number;vaultLimit:number;countLimit:number}) {

@@ -4,8 +4,17 @@ import { once } from 'node:events';
 
 // clamd zINSTREAM: NUL-terminated command, big-endian frame lengths, zero
 // terminator, then exactly one NUL-terminated verdict. No server file paths.
-export function scanFile(endpoint:{host:string;port:number}, fileLimit:number) {
-  return async (file:string) => {
+type Endpoint={host:string;port:number};
+export function scanFile(endpoint:Endpoint,fileLimit:number) {
+  return (file:string)=>scan(endpoint,fileLimit,file);
+}
+export function scanBytes(endpoint:Endpoint,bytes:Uint8Array) {
+  return scan(endpoint,bytes.length,bytes);
+}
+function* chunks(bytes:Uint8Array) {
+  for(let offset=0;offset<bytes.length;offset+=65536) yield bytes.subarray(offset,offset+65536);
+}
+async function scan(endpoint:Endpoint,fileLimit:number,file:string|Uint8Array) {
     const socket=createConnection(endpoint);
     let source:ReturnType<typeof createReadStream> | undefined;
     const timer=setTimeout(()=>socket.destroy(Error('Scan timed out')),300000);
@@ -25,9 +34,9 @@ export function scanFile(endpoint:{host:string;port:number}, fileLimit:number) {
     });
     const send=async()=>{
       await once(socket,'connect');
-      source=createReadStream(file,{highWaterMark:64*1024});
+      const stream=typeof file==='string'?(source=createReadStream(file,{highWaterMark:64*1024})):chunks(file);
       socket.write('zINSTREAM\0');
-      for await(const chunk of source){
+      for await(const chunk of stream){
         bytes+=chunk.length;
         if(bytes>fileLimit || socket.destroyed) throw Error('Invalid upload stream');
         const length=Buffer.alloc(4);
@@ -47,5 +56,4 @@ export function scanFile(endpoint:{host:string;port:number}, fileLimit:number) {
       source?.destroy();
       socket.destroy();
     }
-  };
 }

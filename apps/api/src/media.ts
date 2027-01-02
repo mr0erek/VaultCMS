@@ -1,10 +1,8 @@
-import { mediaConflict as conflict,planAttachment,samsung,type MediaDraft } from './mediaDraft.js';
+import { disposition,mediaConflict as conflict,planAttachment,uploadInput,type MediaDraft } from './mediaDraft.js';
 import { mongoMedia } from './mongoMedia.js';
-import { openAsBlob } from 'node:fs';
-import { samsungArchive } from './samsungArchive.js';
+import { inspectMedia } from './mediaInspection.js';
 import { pipeline } from 'node:stream/promises';
 import { Router, type Request, type RequestHandler, type Response } from 'express';
-import { fileTypeFromFile } from 'file-type';
 import { stageUpload, type Collections, type UploadOptions } from './uploads.js';
 import { trackObject,type UploadStore } from './uploadStore.js';
 import { authorize } from './ownerAccess.js';
@@ -12,7 +10,6 @@ import { mongoOwner } from './mongoOwner.js';
 import { describe } from './editorView.js';
 export { describe };
 import type { Collection, WithId } from 'mongodb';
-import { z } from 'zod';
 import { objectId } from './auth.js';
 import type { Storage } from './storage.js';
 import type { Vault } from './vaults.js';
@@ -51,12 +48,6 @@ function storageOverview(storage:Storage,options:UploadOptions):RequestHandler {
   };
 }
 
-const upload = z.object({
-  path:z.string().max(240).optional(),
-  connection:z.string().max(40).optional(),
-  name: z.string().trim().min(1).max(150).refine((name) => !/^[._]|[\\/:*?"<>|#\[\]\x00-\x1f\x7f]/.test(name)),
-  revision: z.coerce.number().int().positive(),
-});
 const unavailable = 'Attachment storage is unavailable. Check the server storage configuration.';
 export const keyFor = (vault: Pick<WithId<Vault>,'_id'>, id: string) => `vaultcms/${vault._id.toHexString()}/${id}`;
 type FileSource=Pick<WithId<Vault>,'_id'|'media'>;
@@ -72,13 +63,12 @@ async function sendFile(request: Request, response: Response, vault: FileSource,
     return response.status(416).set('Content-Range', `bytes */${file.size}`).end();
   }
   const { start, end } = partial ? ranges[0] : { start: 0, end: file.size - 1 };
-  const mode = request.query.download === '1' || file.mime===samsung ? 'attachment' : 'inline';
   try {
     const body = request.method === 'HEAD' ? null : await store.read(keyFor(vault, file.id), start, end);
     response.set({
       'Content-Type': file.mime,
       'Content-Length': String(end - start + 1),
-      'Content-Disposition': `${mode}; filename*=UTF-8''${encodeURIComponent(file.name).replaceAll("'", '%27')}`,
+      'Content-Disposition': disposition(file,request.query.download==='1'),
       'Accept-Ranges': 'bytes',
       'X-Content-Type-Options': 'nosniff',
     });
@@ -126,7 +116,7 @@ export function mediaRouter(db: Collections, storage: Storage, options: UploadOp
   router.post('/', async (request, response) => {
     if(driver==='disabled') return response.status(403).json({error:'Media uploads are disabled on this installation.'});
     const vault:MediaDraft & FileSource=response.locals.vault;
-    const input = upload.safeParse(request.query);
+    const input = uploadInput.safeParse(request.query);
     const size = Number(request.get('content-length'));
     if (size > fileLimit) return response.status(413).json({ error: `Choose a file up to ${fileLimit/1024**2} MiB.` });
     if (!input.success || !request.is('application/octet-stream') || request.get('content-encoding') ||
@@ -146,17 +136,8 @@ export function mediaRouter(db: Collections, storage: Storage, options: UploadOp
     const uploads:UploadStore=response.locals.uploads;
     const reauthorize=async()=>request.session.userId===String(response.locals.ownerId) && !!await authorize(owner,request.session);
     const outcome = await stageUpload(uploads, {...options,driver:backend,connectionLimit}, request, reauthorize, size, async (source, stillActive) => {
-      const detected = mime===samsung ? undefined : await fileTypeFromFile(source).catch(() => undefined);
-      if (mime!==samsung && (!detected || (detected.ext === 'm4a' ? 'audio/mp4' : detected.mime) !== mime)) {
-        return { status: 415, body: { error: 'Unsupported media or file contents do not match the extension.' } };
-      }
-      const clean = await options.scan(source).catch(() => undefined);
-      if (clean === undefined) return { status: 503, body: { error: 'Upload scanner unavailable. Retry later.' } };
-      if (!clean) return { status: 422, body: { error: 'File rejected by the upload scanner.' } };
-      if (mime===samsung) {
-        try { await samsungArchive(await openAsBlob(source)); }
-        catch { return { status:415, body:{ error:'Choose an unencrypted Samsung Notes archive with 1–200 pages and at most 48 MiB expanded.' } }; }
-      }
+      const rejected=await inspectMedia(source,mime,()=>options.scan(source));
+      if(rejected) return rejected;
       if (!await stillActive()) return { status: 401, body: { error: 'Upload session expired.' } };
       const done = await trackObject(uploads,response.locals.mediaKey,file.id,backend);
       const started=Date.now();
