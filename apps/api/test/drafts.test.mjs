@@ -98,6 +98,11 @@ test('private preferences preserve approved previews and stay outside reviewed p
     assert.equal((await send(url+'/favorite','PATCH',{id,favorite:true})).status,204);
     assert.equal((await send(url+'/library','PUT',saved)).status,200);
     assert.equal((await send(url+'/library','PUT',saved)).status,409);
+    const refreshed=await fetch(url+'/library',{headers});
+    assert.equal(refreshed.headers.get('cache-control'),'no-store');
+    assert.deepEqual(await refreshed.json(),{...saved,version:1});
+    const other=await collections.workspaces.insertOne({ownerId:workspace.ownerId,nameKey:'another',name:'Another'});
+    assert.equal((await fetch(url.replace(String(workspace._id),String(other.insertedId))+'/library',{headers})).status,404);
     const current=await (await fetch(url,{headers})).json();
     assert.equal(current.revision,revision);
     assert.deepEqual(current.favoriteIds,[id]);

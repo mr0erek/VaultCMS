@@ -598,6 +598,41 @@ test('login is isolated, replaces the address and never refers private assets to
   assert.equal((await page.request.get(origin+'/login')).status(),404);
 });
 
+test('saved items refresh resolves two-tab conflicts without losing typed input or overwriting bookmarks',async t=>{
+  const {page,click,submit,newNote}=await workspace(t);
+  await click('Create vault');
+  await page.getByLabel('Vault name').fill('Research');
+  await submit('Create vault');
+  await newNote('Start','# Draft');
+  const other=await page.context().newPage();
+  await other.goto(page.url());
+  await button(other,'Searches & bookmarks').click();
+  await click('Searches & bookmarks');
+  await page.getByLabel('Search expression').fill('tag:lesson');
+  await page.getByLabel('Save as').fill('My filter');
+  await other.getByLabel('Save as').fill('Read later');
+  await button(other,'Bookmark in new collection').click();
+  await other.getByText('Read later',{exact:true}).waitFor();
+  await other.close();
+  await submit('Save search');
+  await page.getByText(/Saved items changed/).waitFor();
+  assert.ok(await button(page,'Save search').isDisabled());
+  await page.setViewportSize(mobile);
+  await submit('Refresh saved items');
+  await page.getByText('Read later',{exact:true}).waitFor();
+  assert.equal(await page.getByLabel('Search expression').inputValue(),'tag:lesson');
+  assert.equal(await page.getByLabel('Save as').inputValue(),'My filter');
+  assert.equal(await page.getByText('My filter',{exact:true}).count(),0);
+  assert.ok(await fits(page));
+  await submit('Save search');
+  await page.getByText('My filter',{exact:true}).waitFor();
+  await submit('Close');
+  await page.setViewportSize({width:1280,height:840});
+  await page.reload();
+  await click('Searches & bookmarks');
+  for(const name of ['Read later','My filter']) await page.getByText(name,{exact:true}).waitFor();
+});
+
 test('private writing tools, saved library, visual Canvas and Base and authored branches', async t => {
   const { page, click, submit, newNote, editor } = await workspace(t);
   await click('Create vault');

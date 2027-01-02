@@ -551,7 +551,8 @@ function Editor({ initial, endpoint, dirty, workspaceId, target, theme }: Props 
         <small>The website title and link stay the same.</small><button disabled={busy}>Rename vault</button>
       </form>}
       {dialog === 'saved' && <SavedItems endpoint={endpoint} note={note} notes={vault.notes} query={query} library={vault.library}
-        changed={library => setVault(previous => ({ ...previous, library }))} open={open}
+        changed={library => setVault(previous => previous.id===vault.id && library.version>=previous.library.version
+          ? { ...previous, library } : previous)} open={open}
         search={value => { setQuery(value); setHideLeft(false); setFocus(false); setDialog(undefined); }} />}
       {dialog === 'media' && <MediaLibrary endpoint={endpoint} vault={vault} dropped={dropped} initialId={mediaId}
         busy={busy} working={setBusy} changed={mediaChanged} insert={note ? insert : undefined} />}

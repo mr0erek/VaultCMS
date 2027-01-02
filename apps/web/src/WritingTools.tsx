@@ -2,7 +2,7 @@ import { autocompletion } from '@codemirror/autocomplete';
 import type { EditorView } from '@codemirror/view';
 import { Bold, Brackets, Code, Heading2, Italic, Link, List, ListChecks, Quote, Strikethrough } from 'lucide-react';
 import { useState, type RefObject } from 'react';
-import { errorMessage, request, type Library, type Note, type SavedItem } from './api';
+import { ApiError, errorMessage, request, type Library, type Note, type SavedItem } from './api';
 
 const formats = [
   ['Heading', Heading2, '## ', 'Heading', ''], ['Bold', Bold, '**', 'text', '**'],
@@ -52,13 +52,30 @@ export function SavedItems({ endpoint, note, notes, query, library, changed, sea
   const [name, setName] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  async function save(entries: SavedItem[]) {
+  const [stale,setStale]=useState(false);
+  const [refreshed,setRefreshed]=useState(false);
+  const locked=busy || stale;
+  async function refresh() {
     setBusy(true);
     setError('');
     try {
+      changed(await request<Library>(`${endpoint}/library`,{cache:'no-store'}));
+      setStale(false);
+      setRefreshed(true);
+    } catch(cause) { setError(errorMessage(cause)); }
+    finally { setBusy(false); }
+  }
+  async function save(entries: SavedItem[]) {
+    setBusy(true);
+    setError('');
+    setRefreshed(false);
+    try {
       changed(await request<Library>(`${endpoint}/library`, { method: 'PUT', body: JSON.stringify({ ...library, entries }) }));
       setName('');
-    } catch (cause) { setError(errorMessage(cause)); }
+    } catch (cause) {
+      if(cause instanceof ApiError && cause.status===409) setStale(true);
+      setError(errorMessage(cause));
+    }
     finally { setBusy(false); }
   }
   return <div className="history">
@@ -67,11 +84,13 @@ export function SavedItems({ endpoint, note, notes, query, library, changed, sea
     <button disabled={busy} className="secondary" onClick={() => search(term)}>Run search</button>
     <label>Save as<input maxLength={80} placeholder="Name your search or collection" value={name} onChange={e => setName(e.target.value)} /></label>
     <div className="actions">
-      <button disabled={busy || !name.trim() || !term.trim()} onClick={() => save([...library.entries, { name, kind: 'search', query: term }])}>Save search</button>
-      {note && <button disabled={busy || !name.trim()} onClick={() => save([...library.entries, { name, kind: 'collection', ids: [note.id] }])}>Bookmark in new collection</button>}
+      <button disabled={locked || !name.trim() || !term.trim()} onClick={() => save([...library.entries, { name, kind: 'search', query: term }])}>Save search</button>
+      {note && <button disabled={locked || !name.trim()} onClick={() => save([...library.entries, { name, kind: 'collection', ids: [note.id] }])}>Bookmark in new collection</button>}
     </div>
     {error && <p className="error" role="alert">{error}</p>}
-    {library.entries.map(entry => <fieldset key={entry.name} disabled={busy}><legend>{entry.name}</legend>
+    {stale && <button className="secondary" disabled={busy} onClick={refresh}>Refresh saved items</button>}
+    {refreshed && <small role="status">Latest items loaded. Review the list and try your change again.</small>}
+    {library.entries.map(entry => <fieldset key={entry.name} disabled={locked}><legend>{entry.name}</legend>
       {entry.kind === 'search' ? <button className="plain" onClick={() => search(entry.query)}>{entry.query}</button> : <>
         {notes.filter(item => entry.ids.includes(item.id)).map(item =>
           <button key={item.id} className="plain" onClick={() => open(item.id)}>{item.path}</button>)}

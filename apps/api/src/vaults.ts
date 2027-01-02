@@ -405,12 +405,18 @@ export function vaultRouter(collections: Awaited<ReturnType<typeof openCollectio
   });
 
   // Saved searches and bookmark collections have an independent revision.
+  router.get('/:id/library',async(request,response)=>{
+    const key=draftKey(response.locals.workspaceId,request.params.id);
+    const state=key && await drafts.preferences(key);
+    if(!state) return response.status(404).json({error:'Vault not found.'});
+    response.set('Cache-Control','no-store').json(state.library);
+  });
   router.put('/:id/library', express.json({ limit: '512kb' }), async (request, response) => {
     const key=draftKey(response.locals.workspaceId,request.params.id);
     const input = library.safeParse(request.body);
     if (!key || !input.success) return response.status(400).json({ error: 'Choose up to 40 uniquely named searches and collections.' });
     const saved=await drafts.saveLibrary(key,input.data);
-    if (!saved) return response.status(409).json({ error: 'Saved items changed. Reopen this vault to refresh them.' });
+    if (!saved) return response.status(409).json({ error: 'Saved items changed in another tab or device. Refresh the list before saving again.' });
     response.json(saved);
   });
 
