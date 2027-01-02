@@ -7,13 +7,15 @@ const identifier=z.string().regex(/^[0-9a-f]{24}$/);
 const newId=()=>Array.from(crypto.getRandomValues(new Uint8Array(12)),b=>b.toString(16).padStart(2,'0')).join('');
 const workspace=z.strictObject({id:identifier,name:z.string()});
 const timestamp=z.iso.datetime().transform(text=>new Date(text));
-const summary=z.object({id:identifier,name:z.string(),updatedAt:timestamp,revision:z.int().positive(),count:z.int().nonnegative()});
+const summary=z.object({id:identifier,name:z.string(),updatedAt:timestamp,revision:z.int().positive(),
+  count:z.int().nonnegative(),mediaBytes:z.int().nonnegative()});
 const detail=z.strictObject({
   notes:z.array(z.strictObject({id:z.uuid(),path:z.string()})).max(300),
   editedAt:z.record(z.uuid(),timestamp).optional(),siteTitle:z.string(),trashCount:z.int().nonnegative(),
+  mediaCount:z.int().nonnegative(),mediaBytes:z.int().nonnegative(),
 });
 
-// Private compatibility tests only. No SQL media or publication store exists yet.
+// Private compatibility tests only.
 export function sqlCatalog(db:Database):Catalog {
   const drafts=sqlNotes(db);
   async function query(sql:string,...params:string[]) {
@@ -49,14 +51,14 @@ export function sqlCatalog(db:Database):Catalog {
           const extra=overview?`,h.overview,(SELECT json_group_array(note) FROM private_note_favorites f
             WHERE f.workspace=h.workspace AND f.vault=h.vault) AS favorites`:'';
           const rows=await query(`SELECT vault AS id,name,updated_at AS updatedAt,revision,
-            json_array_length(overview,'$.notes') AS count${extra} FROM private_note_heads h
+            json_extract(overview,'$.mediaBytes') AS mediaBytes,json_array_length(overview,'$.notes') AS count${extra} FROM private_note_heads h
             WHERE workspace=? ORDER BY updated_at DESC`,id);
           return rows.map(row=>{
-            const item:VaultItem={...summary.parse(row),mediaBytes:0,publishedAt:null};
+            const item:VaultItem={...summary.parse(row),publishedAt:null};
             if(!overview) return item;
             const data=detail.parse(JSON.parse(String(row.overview)));
             const favoriteIds=z.array(z.uuid()).parse(JSON.parse(String(row.favorites)));
-            return {...item,...data,favoriteIds,publishedIds:[],mediaCount:0};
+            return {...item,...data,favoriteIds,publishedIds:[]};
           });
         },
         async createVault({name,nameKey,...draft}) {

@@ -1,7 +1,10 @@
 import type { DraftKey, NoteDraft, NoteStore } from './noteDraft.js';
 import type { ResourceDraft, ResourceStore } from './resourceDraft.js';
 import type { WorkspaceStore } from './catalog.js';
-import { editorView } from './editorView.js';
+import { describe,editorView } from './editorView.js';
+import { mediaPath } from '../../vault-paths.mjs';
+import { withoutAttachment,type MediaStore } from './mediaDraft.js';
+import type { StoredMedia } from './media.js';
 import type { ExplorerDraft,ExplorerStore } from './explorerDraft.js';
 import { library } from './vaultSchema.js';
 
@@ -70,13 +73,13 @@ async function checksum(text:string) {
 
 // Stored otherPaths contains only paths external to these two editors.
 // Each editor sees the other's paths, never its text or recovery records.
-type Stored=NoteDraft & Pick<ExplorerDraft,'resources'|'fileHistory'|'fileTrash'|'order'>;
+type Stored=NoteDraft & Pick<ExplorerDraft,'resources'|'fileHistory'|'fileTrash'|'order'> & {media?:StoredMedia[]};
 function encode(draft:Stored) {
   // Keep grants, live content and pending reviews out of SQL.
   const {revision,updatedAt,notes,settings,editedAt,history,trash,folders,otherPaths}=draft;
-  const {resources,fileHistory,fileTrash,order}=draft;
+  const {resources,fileHistory,fileTrash,order,media}=draft;
   return JSON.stringify({revision,updatedAt,notes,settings,editedAt,history,trash,folders,otherPaths,
-    resources,fileHistory,fileTrash,order});
+    resources,fileHistory,fileTrash,order,media:media?.map(file=>({...describe(file),backend:file.backend}))});
 }
 
 function date(value:unknown) {
@@ -112,7 +115,7 @@ function split(text:string) {
   return parts;
 }
 
-export function sqlNotes(db:Database):NoteStore & ResourceStore & ExplorerStore & {
+export function sqlNotes(db:Database):NoteStore & ResourceStore & ExplorerStore & MediaStore & {
   initialize(key:DraftKey,draft:Stored,name:string):Promise<boolean>;
   rename(key:DraftKey,revision:number,name:string):ReturnType<WorkspaceStore['renameVault']>;
 } {
@@ -125,7 +128,7 @@ export function sqlNotes(db:Database):NoteStore & ResourceStore & ExplorerStore 
   const prepare=(sql:string,...args:Value[])=>db.prepare(sql).bind(...args);
   const match='workspace=? AND vault=?';
   const owns=`EXISTS(SELECT 1 FROM private_note_heads WHERE ${match} AND generation=?)`;
-  async function commit(key:DraftKey,draft:Stored,options:{previous?:string;purge?:string;name?:string}) {
+  async function commit(key:DraftKey,draft:Stored,options:{previous?:string;purge?:string;name?:string;expires?:Date}) {
     const {previous,purge,name}=options;
     const ids=scope(key);
     const generation=crypto.randomUUID();
@@ -134,7 +137,8 @@ export function sqlNotes(db:Database):NoteStore & ResourceStore & ExplorerStore 
     const parts=split(body);
     // Update dashboard paths and favorite membership checks in the same write.
     const overview=JSON.stringify({notes:draft.notes.map(({id,path})=>({id,path})),editedAt:draft.editedAt,
-      siteTitle:draft.settings.title,trashCount:draft.trash?.length??0});
+      siteTitle:draft.settings.title,trashCount:draft.trash?.length??0,mediaCount:draft.media?.length??0,
+      mediaBytes:(draft.media??[]).reduce((sum,f)=>sum+f.size,0)});
     const nameKey=name?.normalize().toLowerCase()??null;
     const params=[generation,parts.length,digest,draft.updatedAt.toISOString(),overview,name??null,nameKey,...ids,draft.revision];
     // A losing compare-and-set must also skip every following statement.
@@ -144,7 +148,8 @@ export function sqlNotes(db:Database):NoteStore & ResourceStore & ExplorerStore 
         name=coalesce(?,name),name_key=coalesce(?,name_key),revision=revision+1
         WHERE ${match} AND revision=?-1 AND generation=?
         AND NOT EXISTS(SELECT 1 FROM private_note_heads WHERE workspace=? AND vault<>? AND name_key=?)
-        RETURNING generation`,...params,previous,...ids,nameKey)
+        ${options.expires?"AND unixepoch('subsec')*1000<?":''} RETURNING generation`,...params,previous,...ids,nameKey,
+        ...(options.expires?[options.expires.getTime()]:[]))
       :prepare(`INSERT INTO private_note_heads(generation,parts,checksum,updated_at,overview,name,name_key,workspace,vault,revision)
         VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT DO NOTHING RETURNING generation`,...params);
     const statements=[head,
@@ -196,6 +201,29 @@ export function sqlNotes(db:Database):NoteStore & ResourceStore & ExplorerStore 
     } catch { throw invalid(); }
   }
   return {
+    async readMedia(key) {
+      const record=await load(key);
+      if(!record) return null;
+      const {revision,notes,resources,folders,settings,media,otherPaths}=record.draft;
+      if(otherPaths.length) throw invalid();
+      return {revision,folders,settings,media,notes:notes.map(({path})=>({path})),
+        resources:resources?.map(({path})=>({path}))};
+    },
+    async attach(key,revision,file,expires) {
+      const record=await load(key);
+      if(!record || record.draft.revision!==revision || record.draft.otherPaths.length ||
+        record.draft.media?.some(f=>f.id===file.id)) return false;
+      return commit(key,{...record.draft,media:[...record.draft.media??[],file],updatedAt:new Date(),revision:revision+1},
+        {previous:record.generation,expires});
+    },
+    async detach(key,before,file) {
+      const record=await load(key);
+      if(!record || record.draft.revision!==before.revision || record.draft.otherPaths.length ||
+        !record.draft.media?.some(f=>f.id===file.id && f.backend===file.backend)) return false;
+      return commit(key,{...record.draft,media:record.draft.media.filter(f=>f.id!==file.id),
+        settings:withoutAttachment(record.draft.settings,file.id),updatedAt:new Date(),revision:before.revision+1},
+        {previous:record.generation});
+    },
     async openVault(key) {
       // Fetch preferences once, in the same snapshot as all the content parts.
       const [parts,head,favorites]=await db.batch([partsQuery(key),...preferenceQueries(key)]);
@@ -209,17 +237,22 @@ export function sqlNotes(db:Database):NoteStore & ResourceStore & ExplorerStore 
     async readTree(key) {
       const record=await load(key);
       if(!record) return null;
-      const {otherPaths,...view}=record.draft;
-      // External paths lack attachment metadata. Refuse to move or overwrite
-      // them until the private SQL store supports media.
+      const {otherPaths,media,...content}=record.draft;
       if(otherPaths.length) throw invalid();
+      const view={...content,media:media?.map(describe)};
       expected.set(view,record);
       return view;
     },
     async saveTree(key,before,write) {
       const record=original(key,before);
-      if(!record || record.draft.otherPaths.length || write.media?.length) return false;
-      return commit(key,{...record.draft,...write,revision:record.draft.revision+1},{previous:record.generation});
+      if(!record || record.draft.otherPaths.length) return false;
+      const {media:moved,...content}=write;
+      let media=record.draft.media;
+      if(moved) {
+        if(moved.length!==(media?.length??0) || moved.some((f,i)=>f.id!==media?.[i].id)) return false;
+        media=media?.map((file,i)=>({...file,name:moved[i].name,path:moved[i].path??file.path}));
+      }
+      return commit(key,{...record.draft,...content,media,revision:record.draft.revision+1},{previous:record.generation});
     },
     async initialize(key,draft,name) {
       if(draft.revision!==1 || !name) throw invalid();
@@ -238,8 +271,8 @@ export function sqlNotes(db:Database):NoteStore & ResourceStore & ExplorerStore 
     async read(key) {
       const record=await load(key);
       if(!record) return null;
-      const {resources,fileHistory,fileTrash,order,...view}=record.draft;
-      view.otherPaths=[...(resources??[]).map(f=>f.path),...view.otherPaths];
+      const {resources,fileHistory,fileTrash,order,media,...view}=record.draft;
+      view.otherPaths=[...(resources??[]).map(f=>f.path),...(media??[]).map(mediaPath),...view.otherPaths];
       expected.set(view,record);
       return view;
     },
@@ -253,7 +286,7 @@ export function sqlNotes(db:Database):NoteStore & ResourceStore & ExplorerStore 
       if(!record) return null;
       const {revision,settings,resources,fileHistory,fileTrash,folders,notes,otherPaths}=record.draft;
       const view={revision,settings,resources,fileHistory,fileTrash,folders,devices:[],
-        otherPaths:[...notes.map(n=>n.path),...otherPaths]};
+        otherPaths:[...notes.map(n=>n.path),...(record.draft.media??[]).map(mediaPath),...otherPaths]};
       expected.set(view,record);
       return view;
     },

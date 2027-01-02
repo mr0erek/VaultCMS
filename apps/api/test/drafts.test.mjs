@@ -6,6 +6,8 @@ import { fixture,hasDatabase } from './fixture.mjs';
 import { mongoNotes,mongoResources } from '../dist/mongoNotes.js';
 import { mongoCatalog } from '../dist/mongoCatalog.js';
 import { mongoExplorer } from '../dist/mongoExplorer.js';
+import { mongoMedia } from '../dist/mongoMedia.js';
+import { exerciseMedia } from '../../test/mediaContract.mjs';
 import { sqlCatalog } from '../dist/sqlCatalog.js';
 import { newVault } from '../dist/catalog.js';
 import { fileMutation,replaceResources } from '../dist/resourceDraft.js';
@@ -16,9 +18,16 @@ import { changeNote,noteMutation,remember } from '../dist/noteDraft.js';
 import { draftSchema,sqlNotes } from '../dist/sqlNotes.js';
 import { exerciseNotes,exerciseSql,key,sample,sqlKey } from '../../test/draftContract.mjs';
 
-test('private draft storage: SQLite catalog, Markdown, Canvas, Bases and multi-row history',async t=>{
+test('private draft storage: SQLite catalog, feeds, media, Markdown, Canvas, Bases and multi-row history',async t=>{
   await exerciseSql(sqlite(t));
 });
+
+test('private draft storage: MongoDB attachment metadata stays bound through Explorer changes',
+  {skip:!hasDatabase},async t=>{
+    const {collections}=await fixture(t,{empty:true});
+    await exerciseMedia(mongoCatalog(collections),mongoMedia(collections.vaults),
+      mongoExplorer(collections.vaults),mongoNotes(collections.vaults));
+  });
 
 test('private draft storage: MongoDB catalog, Markdown, Canvas and Bases share one vault revision',
   {skip:!hasDatabase},async t=>{
