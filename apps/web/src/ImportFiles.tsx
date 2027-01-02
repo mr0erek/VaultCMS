@@ -147,6 +147,13 @@ export default function ImportFiles({vault,endpoint,dropped,busy,working,done}:{
           method:'PATCH',body:JSON.stringify({action:'import',revision:vault.revision,notes,resources,replace:replacements,shared}),
         });
         next={...next,...result,draftAvailable:false};
+        if(vault.livePaths?.length) {
+          const changed=new Set(vault.changedPaths);
+          for(const item of [...notes,...resources]) {
+            if(existing.get(key(item.path))?.text!==item.text) changed.add(item.path);
+          }
+          next.changedPaths=[...changed];
+        }
       }
       for(const file of uploads) {
         setStatus(`Uploading ${uploaded+1} of ${uploads.length} · ${file.name}`);

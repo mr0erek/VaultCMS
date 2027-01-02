@@ -510,11 +510,20 @@ test('floating map explains shortest paths without private or unlisted intermedi
 });
 
 test('existing vault import compares source, skips unchanged paths and renders Canvas arrows',async t=>{
-  const {page,click,editor,newNote}=await workspace(t);
+  const {page,click,editor,newNote,publicOrigin}=await workspace(t);
   await click('Create vault');
   await page.getByLabel('Vault name').fill('Garden');
   await button(page.getByRole('dialog'),'Create vault').click();
   await newNote('Guide/Map','Original');
+  await click('Site Studio');
+  await page.getByLabel('Guide/Map.md',{exact:true}).check();
+  await click('Preview website');
+  await click('Publish website');
+  const site=new URL(await page.getByText('View site',{exact:true}).getAttribute('href')).searchParams.get('site');
+  await click('Editor');
+  const state=page.locator('.vault-row').filter({has:page.locator('button[title="Guide/Map.md"]')}).locator('.file-state');
+  await state.waitFor();
+  assert.equal(await state.getAttribute('title'),'Live path · selected');
   const board={nodes:['a','b'].map((id,i)=>({id,x:0,y:i*260,width:220,height:120,type:'text',text:id})),
     edges:[{id:'line',fromNode:'a',toNode:'b',fromEnd:'arrow',toEnd:'none',label:'Up'}]};
   const zip=zipSync({'Guide/Map.md':strToU8('After'),'Guide/Trail.md':strToU8('New'),
@@ -534,6 +543,13 @@ test('existing vault import compares source, skips unchanged paths and renders C
   await click('Import selected (4)');
   await page.getByText(/Imported 4 files privately/).waitFor();
   assert.equal(await editor.innerText(),'After');
+  assert.equal(await state.getAttribute('title'),'Live path · unpublished changes');
+  const live=await (await page.request.get(`${publicOrigin}/api/v1/sites/${site}`)).json();
+  assert.equal(live.notes.length,1);
+  assert.equal(live.notes[0].text,'Original');
+  await page.reload();
+  await state.waitFor();
+  assert.equal(await state.getAttribute('title'),'Live path · unpublished changes');
   await load();
   await page.getByText(/4 unchanged/).waitFor();
   assert.ok(await button(page,'Import selected (0)').isDisabled());
