@@ -1,0 +1,68 @@
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import { test } from 'node:test';
+import { generateSync } from 'otplib';
+import { sqlite } from './sqlite.mjs';
+import { initializeSetup,sqlSetup } from '../dist/sqlSetup.js';
+import { sqlOwner } from '../dist/sqlOwner.js';
+import { signIn } from '../dist/ownerAccess.js';
+import { configuration,exerciseEnrollment,setupRequests } from '../../test/enrollmentContract.mjs';
+import { secret } from '../../test/editorContract.mjs';
+
+const html=await readFile(new URL('../setup.html',import.meta.url),'utf8');
+async function fixture(t) {
+  const db=sqlite(t),config=configuration(),token=secret(),expires=Date.now()+1200000;
+  const grant=await initializeSetup(db,config,token,expires);
+  assert.ok(!JSON.stringify(grant).includes(token));
+  // Recreate the handler for every request, including between claim and finish.
+  const send=(url,init,changes)=>sqlSetup(db,{...config,...grant,...changes},html)(new Request(url,init));
+  return {db,config,token,send,...setupRequests(send,token)};
+}
+
+test('SQL setup: one claim and one MFA enrollment across handler restarts',async t=>{
+  const {db,config,token,send}=await fixture(t);
+  const {credentials,codes,enrollmentCode}=await exerciseEnrollment(db,send,token);
+  const store=sqlOwner(db);
+  const login=code=>signIn(store,config.mfaKey,{...credentials,code},'');
+  assert.ok(!await login(enrollmentCode));
+  assert.ok(await login(codes[0]));
+  assert.ok(!await login(codes[0]));
+  await assert.rejects(initializeSetup(db,config,secret(),Date.now()+100000));
+});
+
+test('SQL setup: rejects mixed databases and refuses new content after a claim',async t=>{
+  const config=configuration(),db=sqlite(t);
+  const init=(token=secret(),expires=Date.now()+120000)=>initializeSetup(db,config,token,expires);
+  for(const token of [config.mfaKey,config.sessionSecret,'invalid']) await assert.rejects(init(token));
+  await assert.rejects(init(secret(),Date.now()-1));
+  await assert.rejects(init(secret(),Date.now()+3600000));
+  db.connection.exec('CREATE TABLE vaultcms_site(id INTEGER); INSERT INTO vaultcms_site VALUES(1)');
+  await assert.rejects(init());
+  assert.equal(db.connection.prepare('SELECT id FROM vaultcms_site').get().id,1);
+  assert.equal(db.connection.prepare("SELECT count(*) AS n FROM sqlite_schema WHERE name LIKE 'private_%'").get().n,0);
+  for(const sql of ["INSERT INTO private_workspaces(id,owner,name,name_key) VALUES('1','1','Keep','keep')",
+    'CREATE TABLE foreign_content(id INTEGER)','UPDATE private_setup SET deadline=1']) {
+    const f=await fixture(t),{input,headers}=await f.grant(await f.claim());
+    f.db.connection.exec(sql);
+    assert.equal((await f.post('finish',input,headers)).status,403);
+    assert.equal(await sqlOwner(f.db).address(),null);
+  }
+});
+
+test('SQL setup: credentials and claim budgets stay pinned when handlers change',async t=>{
+  const f=await fixture(t);
+  for(const change of [{mfaKey:secret()},{sessionSecret:secret()},{expires:Date.now()+600000},{proof:secret()}])
+    assert.equal((await f.send(f.config.origin+'/setup',{},change)).status,404);
+  for(let i=0;i<20;i++) assert.equal((await f.claim(secret())).status,403);
+  assert.equal((await f.claim()).status,429);
+  assert.equal((await f.claim(secret())).status,429);
+  assert.equal((await f.get()).status,404);
+  const other=await fixture(t),grant=await other.grant(await other.claim());
+  const valid=new Set([-30,0,30].map(delta=>generateSync({secret:grant.secret,epoch:Math.floor(Date.now()/1000)+delta})));
+  const code=['111111','222222','333333','444444'].find(value=>!valid.has(value));
+  const fail=()=>other.post('finish',{...grant.input,code},grant.headers);
+  const attempts=await Promise.all(Array.from({length:8},fail));
+  assert.deepEqual(attempts.map(r=>r.status).sort(),[403,403,403,422,422,422,422,429]);
+  assert.equal((await other.post('finish',grant.input,grant.headers)).status,403);
+  assert.equal(await sqlOwner(other.db).address(),null);
+});

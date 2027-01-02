@@ -31,13 +31,16 @@ function ownerBytes(id:string) {
   return Buffer.from(id,'hex');
 }
 
+export class InvalidEnrollmentCode extends Error {}
+
 export function enrollFactor(key:string,id:string,secret:string,code:string) {
   const result=verifySync({secret,token:code,epochTolerance:30});
-  if(!result.valid || !('timeStep' in result)) throw Error('Invalid enrollment code.');
+  if(!result.valid || !('timeStep' in result)) throw new InvalidEnrollmentCode('Invalid enrollment code.');
   const iv=randomBytes(12);
   const cipher=createCipheriv('aes-256-gcm',Buffer.from(key,'hex'),iv);
   cipher.setAAD(ownerBytes(id));
-  const data=Buffer.concat([cipher.update(secret),cipher.final()]);
+  // Pass the exact UTF-8 bytes on both Node and workerd.
+  const data=Buffer.concat([cipher.update(Buffer.from(secret,'utf8')),cipher.final()]);
   const encrypted=Buffer.concat([iv,cipher.getAuthTag(),data]).toString('base64');
   const codes=Array.from({length:8},()=>randomBytes(16).toString('hex'));
   return {codes,mfa:{encrypted,step:result.timeStep,backup:codes.map(digest)}};
