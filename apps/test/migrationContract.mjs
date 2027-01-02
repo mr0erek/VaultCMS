@@ -6,6 +6,9 @@ import { sqlCatalog } from '../api/dist/sqlCatalog.js';
 import { sqlNotes } from '../api/dist/sqlNotes.js';
 import { sqlOwner } from '../api/dist/sqlOwner.js';
 import { studio } from '../api/dist/studioDraft.js';
+import { signIn } from '../api/dist/ownerAccess.js';
+import { changeNote } from '../api/dist/noteDraft.js';
+import { insertTestOwner } from './accessContract.mjs';
 
 export async function exerciseMigration(db) {
   const workspaceId=new ObjectId(),vaultId=new ObjectId();
@@ -41,7 +44,20 @@ export async function exerciseMigration(db) {
   assert.deepEqual(result,{...report,schema:1,candidates:2,duplicates:1,sqlVerified:true});
   assert.equal(await sqlOwner(db).address(),null);
   const [{owner}]=(await db.prepare('SELECT owner FROM private_workspaces').all()).results;
-  const workspace=await sqlCatalog(db).open(owner,key.workspaceId);
+  // Only the synthetic test installs a fresh owner after readback. The
+  // offline CLI disposes of the database with the owner table still empty.
+  const account=await insertTestOwner(db,owner);
+  const access=sqlOwner(db);
+  const login=await signIn(access,account.key,{...account.credentials,code:account.codes[0]},'Test');
+  assert.ok(login);
+  const handle=await access.bindSession(login);
+  const open=async()=>{
+    const session=await access.resume(handle);
+    return session && sqlCatalog(db).open(session.actor.userId,key.workspaceId);
+  };
+  const workspace=await open();
+  assert.equal(workspace.id,key.workspaceId);
+  assert.equal(await sqlCatalog(db).open(String(new ObjectId()),key.workspaceId),null);
   assert.deepEqual(await workspace.inbox.read(),{version,feeds:[]});
   assert.equal((await workspace.presets(key.vaultId).read()).version,version);
   assert.equal((await workspace.releases.list(50))[0].label,'Published');
@@ -62,4 +78,11 @@ export async function exerciseMigration(db) {
   assert.equal(await store.live(key),null);
   await assert.rejects(rehearseContent(db,load));
   assert.equal((await store.openVault(key)).revision,9);
+  const edit=await changeNote(store,key,{action:'edit',revision:9,id,note:{path:note.path,text:'Edited after recovery'}});
+  assert.equal(edit.status,200);
+  assert.equal((await review.change(await open(),key.vaultId,{revision:10,action:'publish',deployment:7},200)).status,400);
+  assert.equal((await store.read(key)).history[0].text,note.text);
+  assert.equal(await store.live(key),null);
+  assert.equal(await access.revokeAll(login,new Date()),true);
+  assert.equal(await open(),null);
 }

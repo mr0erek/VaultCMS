@@ -6,8 +6,8 @@ import { digest,enrollFactor,hashPassword,newSlug,openFactor } from '../api/dist
 import { ownerSchema,sqlOwner } from '../api/dist/sqlOwner.js';
 
 const identifier=()=>randomBytes(12).toString('hex');
-export async function syntheticOwner() {
-  const id=identifier(),key=randomBytes(32).toString('hex'),secret=generateSecret();
+export async function syntheticOwner(id=identifier()) {
+  const key=randomBytes(32).toString('hex'),secret=generateSecret();
   const credentials={slug:newSlug(),email:'owner@example.org',password:randomUUID()};
   const {mfa,codes}=enrollFactor(key,id,secret,generateSync({secret}));
   assert.throws(()=>openFactor(key,identifier(),mfa.encrypted));
@@ -98,7 +98,11 @@ export async function exerciseAccess(store,fixture,setState) {
 
 export async function seedSqlOwner(db) {
   await db.batch(ownerSchema.map(sql=>db.prepare(sql)));
-  const fixture=await syntheticOwner();
+  return insertTestOwner(db);
+}
+
+export async function insertTestOwner(db,ownerId) {
+  const fixture=await syntheticOwner(ownerId);
   const {id,fields:{email,passwordHash,loginDigest,mfa}}=fixture;
   await db.prepare(`INSERT INTO private_owner(slot,id,state,email,password_hash,login_digest,encrypted,step,backup,version)
     VALUES(1,?,'active',?,?,?,?,0,?,1)`).bind(id,email,passwordHash,loginDigest,mfa.encrypted,JSON.stringify(mfa.backup)).all();
