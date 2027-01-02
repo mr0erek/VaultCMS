@@ -5,6 +5,7 @@ import { ObjectId } from 'mongodb';
 import { fixture,hasDatabase } from './fixture.mjs';
 import { mongoNotes,mongoResources } from '../dist/mongoNotes.js';
 import { mongoCatalog } from '../dist/mongoCatalog.js';
+import { mongoExplorer } from '../dist/mongoExplorer.js';
 import { sqlCatalog } from '../dist/sqlCatalog.js';
 import { newVault } from '../dist/catalog.js';
 import { fileMutation,replaceResources } from '../dist/resourceDraft.js';
@@ -42,7 +43,8 @@ test('private draft storage: SQLite catalog, Markdown, Canvas, Bases and multi-r
 test('private draft storage: MongoDB catalog, Markdown, Canvas and Bases share one vault revision',
   {skip:!hasDatabase},async t=>{
     const {collections}=await fixture(t,{empty:true});
-    await exerciseCatalog(mongoCatalog(collections),mongoNotes(collections.vaults),mongoResources(collections.vaults));
+    await exerciseCatalog(mongoCatalog(collections),mongoNotes(collections.vaults),mongoResources(collections.vaults),
+      mongoExplorer(collections.vaults));
   });
 
 test('private draft storage: SQL creation and rename roll back catalog and content together',async t=>{
@@ -105,13 +107,19 @@ test('private draft storage: MongoDB keeps grants and publications separate and 
     const store=mongoNotes(vaults),scope=key(),initial=sample();
     const {otherPaths,...fields}=initial;
     const _id=new ObjectId(scope.vaultId);
-    const live={notes:[{text:'Previously published'}]},publishedAt=new Date();
+    const live={notes:[{path:'Old.md',text:'Previously published'}],media:[{name:'old.png'}],
+      resources:[{path:'Old.canvas',text:'Previous board'}]},publishedAt=new Date();
     const review={digest:'fixture',expires:new Date(Date.now()+10000)};
-    const grants=[{path:'Plan.canvas',digest:'fixture'}];
+    const grants=[{path:'Plan.canvas',digest:'fixture',expires:new Date(Date.now()+60000)}];
     await vaults.insertOne({...fields,_id,workspaceId:new ObjectId(scope.workspaceId),name:'Test',nameKey:'test',
       media:[{name:'test.png',backend:'local'}],resources:[{path:otherPaths[0],text:'{}'}],
       canvasDevices:grants,live,publishedAt,previewed:true,previewDeployment:1,draftPreviewRevision:1,
       gitReview:review,packageReview:review});
+    const view=await mongoExplorer(vaults).openVault(scope);
+    assert.deepEqual(view.livePaths,['Old.md','Media/old.png','Old.canvas']);
+    assert.deepEqual(view.sharedPaths,['Plan.canvas']);
+    assert.equal(view.draftAvailable,undefined);
+    assert.doesNotMatch(JSON.stringify(view),/Previously published|Previous board|fixture|backend|previewDeployment/);
     await exerciseNotes(store,scope,initial);
     const saved=await vaults.findOne({_id});
     assert.deepEqual(saved.live,live);

@@ -8,49 +8,25 @@ import { isDuplicateKey, type openCollections } from './db.js';
 import type { UploadOptions } from './uploads.js';
 import { describe, mediaRouter, mediaUsage, type Media, type StoredMedia } from './media.js';
 import type { Storage } from './storage.js';
-import { design, publicProperties, publicResources, publicSteps, resources, type Resource } from './publication.js';
+import { publicProperties, publicResources, publicSteps, resources, type Resource } from './publication.js';
 import { changeNote, file, isPrivate, noteMutation, remember, trashList, validateNotes } from './noteDraft.js';
 import { mongoNotes,mongoResources } from './mongoNotes.js';
+import { mongoExplorer } from './mongoExplorer.js';
 import { replaceResources,resourceMutation } from './resourceDraft.js';
 import { newVault, type WorkspaceStore } from './catalog.js';
 import { ownerCanvas, resourceChanges, type CanvasFields } from './canvas.js';
 import { presetRouter } from './studioPresets.js';
 import { readerTags } from '../../reader-tags.mjs';
-import { authorReader, publicChoices } from './authorReader.js';
+import { publicChoices } from './authorReader.js';
+import { library,settings,title } from './vaultSchema.js';
+export { siteSlug,siteTheme } from './vaultSchema.js';
 import { mediaPath,pathsConflict,treeIndex } from '../../vault-paths.mjs';
 import { organization,organize } from './organize.js';
 import { CanvasReferenceError } from './publication.js';
 import { contentSync } from './contentSync.js';
 import type { ContentRepository } from './content.js';
 
-const title = z.string().trim().min(1).max(80);
-export const siteSlug = z.string().min(3).max(48).regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/);
-const rulePath = z.string().min(1).max(240).normalize().refine(value=>value==='/' ||
-  (!/[\\\x00-\x1f]/.test(value) && value.split('/').every(part=>part && !/^[._]/.test(part) && part!=='__MACOSX')));
-export const siteTheme=z.enum(['midnight', 'paper', 'forest', 'system', 'dusk', 'daylight', 'noir-dark', 'noir-light', 'synthwave', 'contrast']);
-const settings = z.strictObject({
-  authorReader:authorReader.optional(),
-  slug: siteSlug.optional(),
-  title, theme: siteTheme,
-  included: z.array(z.uuid()).max(300), design: design.optional(),
-  unlisted: z.array(z.uuid()).max(300).optional(),
-  unlistedResources: z.array(z.string().max(240)).max(50).optional(),
-  unlistedMedia: z.array(z.uuid()).max(1000).optional(),
-  // Rules are authoring preferences. Only the explicitly reviewed lists
-  // below can provide content to a snapshot, including after new imports.
-  visibilityRules:z.array(z.strictObject({path:rulePath,state:z.enum(['published','private','unlisted'])}))
-    .max(600).refine(list=>new Set(list.map(item=>item.path)).size===list.length).optional(),
-  resourcePaths: z.array(z.string().max(240)).max(50).optional(),
-  mediaIds: z.array(z.uuid()).max(1000).default([]),
-});
 const revision = z.number().int().positive();
-const library = z.strictObject({
-  version: z.number().int().nonnegative(),
-  entries: z.array(z.discriminatedUnion('kind', [
-    z.strictObject({ kind: z.literal('search'), name: title, query: z.string().trim().min(1).max(240) }),
-    z.strictObject({ kind: z.literal('collection'), name: title, ids: z.array(z.uuid()).max(300) }),
-  ])).max(40).refine(list => new Set(list.map(item => item.name.toLowerCase())).size === list.length),
-});
 const mutation = z.discriminatedUnion('action', [
   z.strictObject({revision,action:z.literal('organize'),command:organization}),
   z.strictObject({ revision, action:z.literal('import'), notes:z.array(file).max(300), resources,
@@ -301,10 +277,6 @@ export function snapshot(vault: Pick<Vault,'notes'|'settings'|'resources'|'media
     ...(design && { design }), ...(extra.length && { resources: extra.map(file=>hiddenFiles.has(file.path)?{...file,unlisted:true}:file) }) };
 }
 
-function summary({ _id, name, updatedAt, publishedAt, revision, publicSlug }: WithId<Vault>) {
-  return { id: _id, name, updatedAt, publishedAt, revision, publicSlug };
-}
-
 export function publicSite(vaults: Collection<Vault>): RequestHandler {
   return async (request, response) => {
     const _id = objectId(String(request.params.siteId));
@@ -319,6 +291,7 @@ export function vaultRouter(collections: Awaited<ReturnType<typeof openCollectio
   const { vaults, deployments } = collections;
   const drafts=mongoNotes(vaults);
   const boards=mongoResources(vaults);
+  const explorer=mongoExplorer(vaults);
   const draftKey=(workspaceId:ObjectId,value:string)=>{
     const id=objectId(value);
     return id && {workspaceId:String(workspaceId),vaultId:String(id)};
@@ -413,13 +386,17 @@ export function vaultRouter(collections: Awaited<ReturnType<typeof openCollectio
     if(!vault.notes.some(n=>n.id===req.params.noteId)) return res.status(404).json({error:'Note not found.'});
     return res.json({entries:(vault.history??[]).filter(n=>n.id===req.params.noteId)});
   });
+  router.get('/:id',async(req,res)=>{
+    const key=draftKey(res.locals.workspaceId,req.params.id);
+    const view=key && await explorer.openVault(key);
+    if(!view) return res.status(404).json({error:'Vault not found.'});
+    res.json({...view,storage:mediaUsage(options,storage),
+      ...(repository?.vaultId===view.id && {github:repository.name})});
+  });
   router.use('/:id', async (request, response, next) => {
     const _id = objectId(request.params.id);
-    const overview=request.method==='GET'&&request.path==='/';
-    const projection = overview ? {history:0,'live.notes.text':0,'live.resources.text':0,'fileHistory.text':0} :
-      request.method === 'GET' ? { live: 0, history: 0 } : { live: 0 };
     const vault = _id && await vaults.findOne({ _id, workspaceId: response.locals.workspaceId }, {
-      projection: { ...projection, ...(request.method !== 'PATCH' && { ...(!overview&&{fileHistory:0}), fileTrash: 0 }),
+      projection: { live:0, ...(request.method !== 'PATCH' && {history:0,fileHistory:0,fileTrash:0}),
         ...(request.path==='/github' && {history:0,trash:0,canvasDevices:0}) },
     });
     if (!vault) return response.status(404).json({ error: 'Vault not found.' });
@@ -427,23 +404,6 @@ export function vaultRouter(collections: Awaited<ReturnType<typeof openCollectio
     next();
   });
   router.post('/:id/github',contentSync(collections,snapshot,repository));
-  router.get('/:id', (_request, response) => {
-    const vault: WithId<Vault> = response.locals.vault;
-    response.json({
-      ...summary(vault), notes: vault.notes, favoriteIds: vault.favoriteIds ?? [], settings: vault.settings, trash: trashList(vault.trash),
-      ...(repository?.vaultId===String(vault._id) && {github:repository.name}),
-      ...(!vault.previewDeployment && (vault.previewed || vault.draftPreviewRevision===vault.revision) && {draftAvailable:true}),
-      media: (vault.media ?? []).map(describe), storage: mediaUsage(options,storage), resources: vault.resources ?? [],
-      sharedPaths:[...sharedPaths(vault)],
-      folders:vault.folders??[],order:vault.order??[],
-      changedPaths:vault.publishedAt?[...new Set([
-        ...vault.notes.filter(n=>vault.editedAt?.[n.id]&&vault.editedAt[n.id]>vault.publishedAt!).map(n=>n.path),
-        ...(vault.fileHistory??[]).filter(h=>h.at>vault.publishedAt!).map(h=>h.path),
-      ])]:[],
-      livePaths:vault.live?[...vault.live.notes.map(n=>n.path),...(vault.live.media??[]).map(mediaPath),...(vault.live.resources??[]).map(f=>f.path)]:[],
-      library: vault.library ?? { version: 0, entries: [] },
-    });
-  });
   router.get('/:id/feed-choices', async (_request,response)=>{
     const inbox=await collections.rssInboxes.findOne({_id:response.locals.workspaceId});
     const sources=publicChoices(inbox);

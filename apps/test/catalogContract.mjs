@@ -6,7 +6,7 @@ import { changeFiles,fileMutation,replaceResources,resourceMutation } from '../a
 
 const identifier=()=>randomBytes(12).toString('hex');
 
-export async function exerciseCatalog(catalog,notes,files) {
+export async function exerciseCatalog(catalog,notes,files,editor) {
   const owner=identifier(),other=identifier();
   await Promise.all([catalog.ensurePersonal(owner),catalog.ensurePersonal(owner)]);
   const [personal]=await catalog.list(owner);
@@ -35,6 +35,11 @@ export async function exerciseCatalog(catalog,notes,files) {
   assert.ok(await separate.createVault(newVault(input)));
   assert.equal(await separate.renameVault(vaultId,1,'Wrong'),'conflict');
   assert.equal(await files.readFiles({...key,workspaceId:separate.id}),null);
+  assert.equal(await editor.openVault({...key,workspaceId:separate.id}),null);
+  const opened=await editor.openVault(key);
+  assert.deepEqual(opened,{id:vaultId,name:seed.name,revision:1,updatedAt:seed.updatedAt,publishedAt:null,
+    publicSlug:undefined,notes:seed.notes,resources:seed.resources,settings:seed.settings,library:{version:0,entries:[]},
+    media:[],favoriteIds:[],trash:[],sharedPaths:[],folders:[],order:[],livePaths:[],changedPaths:[]});
   const simple=await workspace.listVaults(false);
   assert.deepEqual(simple,[{id:vaultId,name:seed.name,revision:1,updatedAt:seed.updatedAt,
     count:1,publishedAt:null,mediaBytes:0}]);
@@ -125,4 +130,15 @@ export async function exerciseCatalog(catalog,notes,files) {
   assert.equal((await replaceResources(files,notes,key,replace)).status,200);
   assert.deepEqual((await notes.read(key)).notes,markdown.notes);
   assert.deepEqual((await files.readFiles(key)).resources,replace.resources);
+  const library=await notes.saveLibrary(key,{version:0,entries:[{kind:'search',name:'Reading',query:'is:favorite'}]});
+  const reopened=await editor.openVault(key);
+  assert.equal(reopened.revision,11);
+  assert.equal(reopened.name,'Research');
+  assert.deepEqual(reopened.notes,markdown.notes);
+  assert.deepEqual(reopened.resources,replace.resources);
+  assert.deepEqual(reopened.library,library);
+  assert.deepEqual(reopened.favoriteIds,[id]);
+  assert.equal(reopened.trash[0].id,id);
+  assert.ok(reopened.trash[0].savedAt instanceof Date);
+  assert.doesNotMatch(JSON.stringify(reopened),/Private note|New text|Board draft|fileHistory|fileTrash|history/);
 }

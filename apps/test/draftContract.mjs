@@ -102,7 +102,7 @@ export async function exerciseNotes(store,scope,initial) {
 export async function exerciseSql(db) {
   await db.batch(draftSchema.map(sql=>db.prepare(sql)));
   const store=sqlNotes(db);
-  await exerciseCatalog(sqlCatalog(db),store,store);
+  await exerciseCatalog(sqlCatalog(db),store,store,store);
   const scope=await sqlKey(db),draft=sample();
   assert.equal(await store.initialize(scope,draft,'Notes'),true);
   assert.equal(await store.initialize(scope,sample(),'Another'),false);
@@ -120,6 +120,7 @@ export async function exerciseSql(db) {
   assert.equal(JSON.stringify(large).slice(512*1024-1,512*1024+1),'🧭');
   assert.equal(await store.initialize(target,large,'Large'),true);
   assert.deepEqual(await store.read(target),large);
+  assert.deepEqual((await store.openVault(target)).notes,large.notes);
   const edit={action:'edit',revision:1,id:saved.id,note:{path:'Start.md',text:'Current'}};
   assert.equal((await changeNote(store,target,edit)).status,200);
   const after=await store.read(target);
@@ -131,5 +132,6 @@ export async function exerciseSql(db) {
   await db.prepare(`UPDATE private_note_parts SET body='changed' WHERE workspace=? AND vault=? AND position=0`)
     .bind(target.workspaceId,target.vaultId).all();
   await assert.rejects(store.read(target),/invalid private note draft/);
+  await assert.rejects(store.openVault(target),/invalid private note draft/);
   assert.equal((await store.read(scope)).revision,8);
 }

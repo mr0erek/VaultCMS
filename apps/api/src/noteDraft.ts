@@ -54,7 +54,7 @@ export function remember(vault:Pick<NoteDraft,'updatedAt'|'revision'|'history'>,
   });
 }
 
-export function trashList(items:SavedNote[]=[]) {
+export function trashList(items:Pick<SavedNote,'id'|'path'|'savedAt'>[]=[]) {
   return items.map(({id,path,savedAt})=>({id,path,savedAt}));
 }
 

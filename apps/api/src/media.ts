@@ -7,6 +7,8 @@ import { Router, type Request, type RequestHandler, type Response } from 'expres
 import { fileTypeFromFile } from 'file-type';
 import { mediaTotals, stageUpload, trackObject, type Collections, type UploadOptions } from './uploads.js';
 import { pruneEvidence } from './publication.js';
+import { describe } from './editorView.js';
+export { describe };
 import type { Collection, WithId } from 'mongodb';
 import { z } from 'zod';
 import { objectId } from './auth.js';
@@ -30,9 +32,6 @@ export interface Media {
 }
 export interface StoredMedia extends Media { backend: keyof Storage }
 
-export function describe({ id, name, size, mime, path }: Media): Media {
-  return { id, name, size, mime, ...(path && {path}) };
-}
 export function mediaUsage({driver,fileLimit,vaultLimit,countLimit,accountMediaBytes}:UploadOptions,storage:Storage) {
   const connection=driver==='disabled'?undefined:storage[driver]?.connection;
   return { backend:connection?.kind??driver, fileLimit, vaultLimit, countLimit, accountMediaBytes,

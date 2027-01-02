@@ -1,6 +1,8 @@
 import type { DraftKey, NoteDraft, NoteStore } from './noteDraft.js';
 import type { ResourceDraft, ResourceStore } from './resourceDraft.js';
 import type { WorkspaceStore } from './catalog.js';
+import { editorView,type EditorStore } from './editorView.js';
+import { library } from './vaultSchema.js';
 
 // Compatibility adapter for an isolated private database. No runtime setting
 // selects this store yet. Never install these tables in the public reader.
@@ -102,7 +104,7 @@ function split(text:string) {
   return parts;
 }
 
-export function sqlNotes(db:Database):NoteStore & ResourceStore & {
+export function sqlNotes(db:Database):NoteStore & ResourceStore & EditorStore & {
   initialize(key:DraftKey,draft:Stored,name:string):Promise<boolean>;
   rename(key:DraftKey,revision:number,name:string):ReturnType<WorkspaceStore['renameVault']>;
 } {
@@ -148,11 +150,12 @@ export function sqlNotes(db:Database):NoteStore & ResourceStore & {
     if(results.length!==statements.length || results.some(r=>!r.success)) throw invalid();
     return results[0].results[0]?.generation===generation;
   }
-  async function load(key:DraftKey):Promise<RecordRead|null> {
-    // One query gives a consistent head and body even during a replacement.
-    const {success,results}=await prepare(`SELECT h.revision,h.generation,h.parts,h.checksum,p.position,p.body
+  function partsQuery(key:DraftKey) {
+    return prepare(`SELECT h.revision,h.generation,h.parts,h.checksum,p.position,p.body
       FROM private_note_heads h LEFT JOIN private_note_parts p USING(workspace,vault,generation)
-      WHERE h.workspace=? AND h.vault=? ORDER BY p.position LIMIT 34`,...scope(key)).all();
+      WHERE h.workspace=? AND h.vault=? ORDER BY p.position LIMIT 34`,...scope(key));
+  }
+  async function unpack(key:DraftKey,{success,results}:Result):Promise<RecordRead|null> {
     if(!success) throw invalid();
     if(!results.length) return null;
     const {revision,generation,parts,checksum:stored}=results[0];
@@ -162,7 +165,39 @@ export function sqlNotes(db:Database):NoteStore & ResourceStore & {
     if(await checksum(text)!==stored) throw invalid();
     return {...key,generation,draft:decode(text,revision)};
   }
+  async function load(key:DraftKey) {
+    return unpack(key,await partsQuery(key).all());
+  }
+  function preferenceQueries(key:DraftKey) {
+    const ids=scope(key);
+    return [
+      prepare(`SELECT name,library_version,entries FROM private_note_heads WHERE ${match}`,...ids),
+      prepare(`SELECT note FROM private_note_favorites WHERE ${match} ORDER BY rowid`,...ids),
+    ];
+  }
+  function preferences(head:Result,favorites:Result) {
+    if(!head.success || !favorites.success) throw invalid();
+    const row=head.results[0];
+    if(!row) return null;
+    const favoriteIds=favorites.results.map(({note})=>{
+      if(typeof note!=='string') throw invalid();
+      return note;
+    });
+    try {
+      return {favoriteIds,library:library.parse({version:row.library_version,entries:JSON.parse(String(row.entries))})};
+    } catch { throw invalid(); }
+  }
   return {
+    async openVault(key) {
+      // Fetch preferences once, in the same snapshot as all the content parts.
+      const [parts,head,favorites]=await db.batch([partsQuery(key),...preferenceQueries(key)]);
+      const record=await unpack(key,parts);
+      const prefs=preferences(head,favorites);
+      if(!record && !prefs) return null;
+      const name=head.results[0]?.name;
+      if(!record || !prefs || typeof name!=='string') throw invalid();
+      return editorView(key.vaultId,{...record.draft,...prefs,name,publishedAt:null,previewed:false});
+    },
     async initialize(key,draft,name) {
       if(draft.revision!==1 || !name) throw invalid();
       return commit(key,draft,{name});
@@ -206,20 +241,8 @@ export function sqlNotes(db:Database):NoteStore & ResourceStore & {
         {previous:record.generation});
     },
     async preferences(key) {
-      const ids=scope(key);
-      const [library,favorites]=await db.batch([
-        prepare(`SELECT library_version,entries FROM private_note_heads WHERE ${match}`,...ids),
-        prepare(`SELECT note FROM private_note_favorites WHERE ${match} ORDER BY rowid`,...ids),
-      ]);
-      if(!library.success || !favorites.success) throw invalid();
-      const row=library.results[0];
-      if(!row) return null;
-      if(typeof row.library_version!=='number' || typeof row.entries!=='string') throw invalid();
-      const favoriteIds=favorites.results.map(({note})=>{
-        if(typeof note!=='string') throw invalid();
-        return note;
-      });
-      return {favoriteIds,library:{version:row.library_version,entries:JSON.parse(row.entries)}};
+      const [head,favorites]=await db.batch(preferenceQueries(key));
+      return preferences(head,favorites);
     },
     async favorite(key,id,enabled) {
       const ids=scope(key);
