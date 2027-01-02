@@ -238,7 +238,7 @@ The [shared sign-in checks](api/src/ownerAccess.ts) verify the password and a fr
 
 The server checks the owner, session version, device, 24-hour inactivity limit and seven-day maximum on private requests. The account retains up to 25 devices. Account changes recheck the requesting device when writing. Uploads, reviewed static publishing and GitHub exchange recheck access during processing.
 
-The [private SQL adapter](api/src/sqlOwner.ts) is for disposable tests only. It stores a digest of each random session handle with its device. Revoking or evicting that device also removes its session. The tests use generated credentials and a separate local database. Never install private tables or grant the public reader access to this database. Browser cookies still use Express and MongoDB. Owner creation, CLI recovery, migrations and restore also require MongoDB.
+The [private SQL adapter](api/src/sqlOwner.ts) is for disposable tests only. It stores a digest of each random session handle with its device. Revoking or evicting that device also removes its session. The tests use generated credentials and a separate local database. Never install private tables in the public reader database or grant the reader access to private tables. Installed editors still use Express and MongoDB for browser sessions. Owner creation, CLI recovery, migrations and restore also require MongoDB.
 
 ### Private draft storage
 
@@ -279,6 +279,23 @@ node apps/test/rehearseDrafts.mjs "/absolute/temp/worker-tools"
 ```
 
 The test runs owner access, vault editing, RSS, attachment metadata and publication operations in Node against an isolated local D1 binding. A second disposable binding checks the [SQL rehearsal](api/src/sqlRehearsal.ts) with synthetic records. Its temporary Worker returns 404 on every route. It needs no account, network database, operator token or real vault. It does not test the Node authentication libraries inside a Worker, a deployed editor, provider limits or the performance of a full vault.
+
+### Private Worker editor rehearsal
+
+The [Fetch handler](api/src/sqlEditor.ts) runs the existing browser editor against a disposable private database. To check request handling on Node 24 with in-memory SQLite, build the apps and run `node --test apps/api/test/editor.test.mjs` from the repository root. This includes a delayed request whose session is revoked before the write, a failed session binding after MFA and rate limits across handler instances.
+
+To run authentication and editing inside local workerd, use the same [temporary Miniflare installation](../D1.md#local-verification) as above. Choose one command:
+
+```sh
+node apps/test/rehearseEditor.mjs "/absolute/temp/worker-tools"
+node apps/test/rehearseEditor.mjs "/absolute/temp/worker-tools" --browser
+```
+
+The [runner](test/rehearseEditor.mjs) bundles the handler in memory, provisions a synthetic owner, blocks outbound requests and discards local D1 on exit. Requests go through a loopback test service with a random ingress credential. `--browser` also runs [Playwright](test/editorBrowser.mjs) with Chromium or the executable in `TEST_BROWSER_PATH`. It intercepts the test HTTPS origin, signs in, creates and reloads a Markdown note, opens the private Studio preview and signs out. Remove the temporary tools directory when finished.
+
+The editor requires a private login address, password and MFA. It checks the HTTPS origin and CSRF token before accepting changes. A database check in the same transaction as each workspace write verifies the owner, workspace, device, session handle and expiry. A failed check rolls back the batch. Only the same-origin editor may frame the private reader preview. Tests of publication and withdrawal change snapshot rows inside the disposable database; no public site is served.
+
+**Local tests only.** The runner supplies test assets, a fixed client bucket and a generated account. It has no installation or recovery flow, upload service, feed downloader, Obsidian grants or external publishing. The RSS inbox is read-only. Some controls in the shared UI still require the installed editor. These checks do not establish production ingress security, live CPU or database limits, or free-tier suitability. Keep the [public D1 Worker](../D1.md) entirely separate.
 
 ### Complete release checks
 
