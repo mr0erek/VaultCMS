@@ -614,6 +614,42 @@ test('login is isolated, replaces the address and never refers private assets to
   assert.equal((await page.request.get(origin+'/login')).status(),404);
 });
 
+test('account security revokes another browser and signs out every remaining session',async t=>{
+  const {origin,page,newPage,credentials,codes}=await openBrowser(t);
+  const other=await newPage();
+  async function signIn(tab) {
+    await tab.getByLabel('Email').fill(credentials.email);
+    await tab.getByLabel('Password').fill(credentials.password);
+    await tab.getByLabel('Authenticator or recovery code').fill(codes.pop());
+    await button(tab,'Sign in').click();
+    await button(tab,'Create vault').waitFor();
+  }
+  await signIn(page);
+  await other.goto(origin+'/'+credentials.slug);
+  await signIn(other);
+  const me=async tab=>(await tab.request.get(origin+'/api/v1/auth/me')).status();
+  await page.getByLabel('Account menu').click();
+  await button(page,'Account security').click();
+  const dialog=page.getByRole('dialog');
+  await dialog.getByText(/6 recovery codes left/).waitFor();
+  await button(dialog,'Revoke access').click();
+  await dialog.getByText('Device signed out.',{exact:true}).waitFor();
+  await button(dialog,'Revoke access').waitFor({state:'detached'});
+  assert.equal(await me(other),401);
+  assert.equal((await other.request.get(origin+'/')).status(),404);
+  assert.equal(await me(page),200);
+  await button(dialog,'Close').click();
+  await other.goto(origin+'/'+credentials.slug);
+  await signIn(other);
+  await page.getByLabel('Account menu').click();
+  page.once('dialog',d=>d.accept());
+  const done=page.waitForResponse(r=>r.url()===origin+'/api/v1/auth/logout-all');
+  await button(page,'Sign out everywhere').click();
+  assert.equal((await done).status(),204);
+  assert.equal(await me(other),401);
+  assert.equal(await me(page),401);
+});
+
 test('saved items refresh resolves two-tab conflicts without losing typed input or overwriting bookmarks',async t=>{
   const {page,click,submit,newNote}=await workspace(t);
   await click('Create vault');
