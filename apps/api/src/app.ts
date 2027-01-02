@@ -11,6 +11,7 @@ import { randomBytes } from 'node:crypto';
 import { isDuplicateKey, type openCollections, type Release } from './db.js';
 import { appearance, releaseInput, workspaceInput } from './validation.js';
 import { publicSite, siteSlug, vaultRouter, snapshot } from './vaults.js';
+import { mongoCatalog } from './mongoCatalog.js';
 import { publishing } from './publishing.js';
 import type { Publisher } from './providers.js';
 import type { ContentRepository } from './content.js';
@@ -62,11 +63,8 @@ export function createApp({
 }: AppOptions) {
   const uploads={driver,fileLimit,vaultLimit,countLimit,accountMediaBytes,scan};
   const { users, workspaces, releases, vaults } = collections;
-  async function ensureWorkspace(ownerId: ObjectId) {
-    if (await workspaces.findOne({ ownerId }, { projection: { _id: 1 } })) return;
-    await workspaces.updateOne({ ownerId, nameKey: 'personal' },
-      { $setOnInsert: { name: 'Personal' } }, { upsert: true });
-  }
+  const catalog=mongoCatalog(collections);
+  const ensureWorkspace=(ownerId:ObjectId)=>catalog.ensurePersonal(String(ownerId));
   const app = express();
   app.disable('x-powered-by');
   if (proxyHops) app.set('trust proxy', proxyHops);
@@ -272,8 +270,7 @@ export function createApp({
   workspaceRoutes.use((req, res, next) => req.method === 'POST' ? expensive(req, res, next) : next());
 
   workspaceRoutes.get('/', async (_request, response) => {
-    const items = await workspaces.find({ ownerId: response.locals.ownerId }).sort({ nameKey: 1 }).toArray();
-    response.json({ workspaces: items.map(({ _id, name }) => ({ id: _id.toHexString(), name })) });
+    response.json({workspaces:await catalog.list(String(response.locals.ownerId))});
   });
 
   workspaceRoutes.post('/', smallBody, async (request, response) => {
@@ -283,28 +280,20 @@ export function createApp({
       return;
     }
 
-    const { name } = input.data;
-    try {
-      const { insertedId } = await workspaces.insertOne({
-        ownerId: response.locals.ownerId,
-        name,
-        nameKey: name.toLowerCase(),
-      });
-      response.status(201).json({ workspace: { id: insertedId.toHexString(), name } });
-    } catch (error) {
-      if (!isDuplicateKey(error)) throw error;
-      response.status(409).json({ error: 'You already have a workspace with this name.' });
-    }
+    const workspace=await catalog.create(String(response.locals.ownerId),input.data.name);
+    if(!workspace) return response.status(409).json({error:'You already have a workspace with this name.'});
+    response.status(201).json({workspace});
   });
 
   workspaceRoutes.use('/:workspaceId', async (request, response, next) => {
     const id = objectId(request.params.workspaceId);
-    const workspace = id && await workspaces.findOne({ _id: id, ownerId: response.locals.ownerId });
+    const workspace=id && await catalog.open(String(response.locals.ownerId),String(id));
     if (!workspace) {
       response.status(404).json({ error: 'Workspace not found.' });
       return;
     }
-    response.locals.workspaceId = workspace._id;
+    response.locals.workspaceId=id;
+    response.locals.workspaceStore=workspace;
     next();
   });
 

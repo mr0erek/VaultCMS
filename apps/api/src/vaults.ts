@@ -11,6 +11,7 @@ import type { Storage } from './storage.js';
 import { design, publicProperties, publicResources, publicSteps, resources, type Resource } from './publication.js';
 import { changeNote, file, isPrivate, noteMutation, remember, trashList, validateNotes } from './noteDraft.js';
 import { mongoNotes } from './mongoNotes.js';
+import { newVault, type WorkspaceStore } from './catalog.js';
 import { ownerCanvas, resourceChanges, type CanvasFields } from './canvas.js';
 import { presetRouter } from './studioPresets.js';
 import { readerTags } from '../../reader-tags.mjs';
@@ -22,7 +23,6 @@ import { contentSync } from './contentSync.js';
 import type { ContentRepository } from './content.js';
 
 const title = z.string().trim().min(1).max(80);
-const create = z.strictObject({ name: title, notes: z.array(file).max(300), resources: resources.optional() });
 export const siteSlug = z.string().min(3).max(48).regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/);
 const rulePath = z.string().min(1).max(240).normalize().refine(value=>value==='/' ||
   (!/[\\\x00-\x1f]/.test(value) && value.split('/').every(part=>part && !/^[._]/.test(part) && part!=='__MACOSX')));
@@ -355,43 +355,17 @@ export function vaultRouter(collections: Awaited<ReturnType<typeof openCollectio
   router.use('/:id/presets', presetRouter(collections));
   router.use('/:id/media', mediaRouter(collections, storage, options));
   router.get('/', async (request, response) => {
-    // Dashboard data stays separate from note bodies, history and public snapshots.
-    const overview = request.query.overview === '1' ? {
-      'notes.id': 1, 'notes.path': 1, editedAt: 1, favoriteIds: 1,
-      siteTitle: { $ifNull: ['$live.title', '$settings.title'] },
-      publishedIds: { $ifNull: ['$live.notes.id', []] },
-      trashCount: { $size: { $ifNull: ['$trash', []] } },
-      mediaCount: { $size: { $ifNull: ['$media', []] } },
-    } : {};
-    const items = await vaults.find({ workspaceId: response.locals.workspaceId }, {
-      projection: { ...overview, name: 1, updatedAt: 1, revision: 1, publishedAt: 1, publicSlug:1, count: { $size: '$notes' },
-        mediaBytes: { $sum: '$media.size' } },
-    }).sort({ updatedAt: -1 }).toArray();
-    response.json({ vaults: items.map(({ _id, ...item }) => ({ ...item, id: _id })) });
+    const workspace:WorkspaceStore=response.locals.workspaceStore;
+    response.json({vaults:await workspace.listVaults(request.query.overview==='1')});
   });
 
   router.post('/', express.json({ limit: '3mb' }), async (request, response) => {
-    const input = create.safeParse(request.body);
-    if (!input.success) return response.status(400).json({ error: 'Check the vault name and file paths. Choose up to 300 Markdown notes and 50 Canvas or Base files (512 KiB combined).' });
-    const { name } = input.data;
-    const notes = input.data.notes.map((item) => ({ ...item, id: randomUUID() }));
-    const problem = validateNotes(notes);
-    if (problem) return response.status(400).json({ error: problem });
-    if(pathsConflict([...notes,...input.data.resources??[]].map(f=>f.path)))
-      return response.status(400).json({error:'A file and folder cannot share a path.'});
-    try {
-      const updatedAt = new Date();
-      const { insertedId } = await vaults.insertOne({
-        workspaceId: response.locals.workspaceId, name, nameKey: name.normalize().toLowerCase(),
-        notes, revision: 1, updatedAt, publishedAt: null, live: null, previewed: false,
-        editedAt: Object.fromEntries(notes.map(({ id }) => [id, updatedAt])),
-        media: [], resources: input.data.resources ?? [], settings: { title: name, theme: 'dusk', included: [], mediaIds: [] },
-      });
-      return response.status(201).json({ id: insertedId });
-    } catch (error) {
-      if (!isDuplicateKey(error)) throw error;
-      return response.status(409).json({ error: 'A vault with this name already exists.' });
-    }
+    const seed=newVault(request.body);
+    if(typeof seed==='string') return response.status(400).json({error:seed});
+    const workspace:WorkspaceStore=response.locals.workspaceStore;
+    const id=await workspace.createVault(seed);
+    if(!id) return response.status(409).json({error:'A vault with this name already exists.'});
+    return response.status(201).json({id});
   });
 
   // A star changes neither the content revision nor an approved preview.
@@ -541,15 +515,11 @@ export function vaultRouter(collections: Awaited<ReturnType<typeof openCollectio
       if (!files) return response.status(409).json({ error: 'File trash is full. Remove or restore files first.' });
       Object.assign(update, files);
     } else if (change.action === 'rename') {
-      try {
-        const result = await vaults.updateOne({ _id: vault._id, workspaceId: vault.workspaceId, revision: change.revision },
-          { $set: { name: change.name, nameKey: change.name.normalize().toLowerCase(), ...update }, $inc: { revision: 1 } });
-        if (!result.matchedCount) return conflict();
-        return response.json({ revision: change.revision + 1 });
-      } catch (error) {
-        if (!isDuplicateKey(error)) throw error;
-        return response.status(409).json({ error: 'A vault with this name already exists.' });
-      }
+      const workspace:WorkspaceStore=response.locals.workspaceStore;
+      const result=await workspace.renameVault(String(vault._id),change.revision,change.name);
+      if(result==='conflict') return conflict();
+      if(result==='duplicate') return response.status(409).json({error:'A vault with this name already exists.'});
+      return response.json({revision:change.revision+1});
     } else if (change.action === 'saveStudio') {
       // Incomplete selections are valid private drafts. Never authorize publication
       // from an autosave, even if every reference already resolves.
