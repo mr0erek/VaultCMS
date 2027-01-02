@@ -96,13 +96,13 @@ export async function exerciseAccess(store,fixture,setState) {
   assert.equal((await securityInfo(store,last)).devices.length,deviceLimit);
 }
 
-export async function seedSqlOwner(db) {
+export async function seedSqlOwner(db,fixture) {
   await db.batch(ownerSchema.map(sql=>db.prepare(sql)));
-  return insertTestOwner(db);
+  return insertTestOwner(db,undefined,fixture);
 }
 
-export async function insertTestOwner(db,ownerId) {
-  const fixture=await syntheticOwner(ownerId);
+export async function insertTestOwner(db,ownerId,fixture) {
+  fixture??=await syntheticOwner(ownerId);
   const {id,fields:{email,passwordHash,loginDigest,mfa}}=fixture;
   await db.prepare(`INSERT INTO private_owner(slot,id,state,email,password_hash,login_digest,encrypted,step,backup,version)
     VALUES(1,?,'active',?,?,?,?,0,?,1)`).bind(id,email,passwordHash,loginDigest,mfa.encrypted,JSON.stringify(mfa.backup)).all();
