@@ -5,13 +5,22 @@ import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { resolve } from 'node:path';
 import { build } from 'esbuild';
-import { syntheticOwner } from './accessContract.mjs';
-import { exerciseEditor,origin,prepareEditor,publicOrigin,secret } from './editorContract.mjs';
+import { digest,openFactor } from '../api/dist/proof.js';
+import { initializeSetup } from '../api/dist/sqlSetup.js';
+import { exerciseEditor,secret } from './editorContract.mjs';
+import { configuration,exerciseEnrollment } from './enrollmentContract.mjs';
 
 const {Miniflare,convertV4MiniflareOptions}=createRequire(resolve(process.argv[2]??'.','package.json'))('miniflare');
-const result=await build({
-  stdin:{resolveDir:fileURLToPath(new URL('.',import.meta.url)),contents:`
+const config=configuration(),ingress=secret(),token=secret(),expires=Date.now()+1200000;
+async function options(setup) {
+  const handler=setup?`
+    import { sqlSetup } from '../api/dist/sqlSetup.js';
+    const run=(request,env)=>sqlSetup(env.EDITOR,env.CONFIG,env.FORM)(request);`:`
     import { sqlEditor } from '../api/dist/sqlEditor.js';
+    const run=(request,env)=>sqlEditor({...env.CONFIG,db:env.EDITOR,loginHtml:env.FORM,
+      asset:path=>env.STATIC.fetch('https://assets.invalid'+path)})(request,'loopback');`;
+  const result=await build({
+    stdin:{resolveDir:fileURLToPath(new URL('.',import.meta.url)),contents:handler+`
     export default {
       fetch(request,env) {
         if(request.headers.get('X-Test-Ingress')!==env.INGRESS) return new Response(null,{status:404});
@@ -19,24 +28,25 @@ const result=await build({
         // synthetic HTTPS authority only inside this test binding.
         const forwarded=new Request(request);
         forwarded.headers.set('Host',new URL(request.url).host);
-        return sqlEditor({
-          db:env.EDITOR,origin:env.ORIGIN,publicOrigin:env.PUBLIC_ORIGIN,
-          mfaKey:env.FACTOR,sessionSecret:env.SECRET,loginHtml:env.LOGIN,
-          asset:path=>env.STATIC.fetch('https://assets.invalid'+path)
-        })(forwarded,'loopback');
+        return run(forwarded,env);
       },
     };`},
-  bundle:true,write:false,platform:'neutral',conditions:['worker','browser','import'],
-  mainFields:['module','main'],external:['node:*'],format:'esm',
-});
-const account=await syntheticOwner(),ingress=secret();
-const worker=new Miniflare(convertV4MiniflareOptions({
-  host:'127.0.0.1',port:0,cf:false,compatibilityDate:'2026-06-01',compatibilityFlags:['nodejs_compat'],
-  modules:true,script:result.outputFiles[0].text,d1Databases:['EDITOR'],
-  bindings:{ORIGIN:origin,PUBLIC_ORIGIN:publicOrigin,INGRESS:ingress,FACTOR:account.key,SECRET:secret(),
-    LOGIN:await readFile(new URL('../api/login.html',import.meta.url),'utf8')},
-  outboundService:()=>new Response(null,{status:403}),
-  serviceBindings:{STATIC:async request=>{
+    bundle:true,write:false,metafile:true,platform:'neutral',conditions:['worker','browser','import'],
+    mainFields:['module','main'],external:['node:*'],format:'esm',
+  });
+  const forbidden=setup?'sqlEditor.js':'sqlSetup.js';
+  if(Object.keys(result.metafile.inputs).some(path=>path.endsWith(forbidden) || path.endsWith('sqlRecovery.js')))
+    throw Error('Maintenance and editor handlers must stay separate.');
+  return convertV4MiniflareOptions({
+    host:'127.0.0.1',port:0,cf:false,compatibilityDate:'2026-06-01',compatibilityFlags:['nodejs_compat'],
+    modules:true,script:result.outputFiles[0].text,d1Databases:['EDITOR'],
+    bindings:{INGRESS:ingress,CONFIG:setup?{...config,proof:digest(token),expires}:config,
+      FORM:await readFile(new URL(setup?'../api/setup.html':'../api/login.html',import.meta.url),'utf8')},
+    outboundService:()=>new Response(null,{status:403}),
+    serviceBindings:setup?{}:{STATIC:asset},
+  });
+}
+async function asset(request) {
     const {pathname}=new URL(request.url);
     const types={js:'text/javascript',css:'text/css',woff2:'font/woff2',svg:'image/svg+xml'};
     const type=['/index.html','/reader/index.html'].includes(pathname)?'text/html':
@@ -45,19 +55,27 @@ const worker=new Miniflare(convertV4MiniflareOptions({
     try {
       return new Response(await readFile(new URL('../web/dist'+pathname,import.meta.url)),{headers:{'Content-Type':type}});
     } catch {return new Response(null,{status:404});}
-  }},
-}));
+}
+const worker=new Miniflare(await options(true));
 try {
-  const db=await worker.getD1Database('EDITOR');
-  await prepareEditor(db,account);
+  await initializeSetup(await worker.getD1Database('EDITOR'),config,token,expires);
   const send=(url,init)=>worker.dispatchFetch(url,{...init,headers:{...init.headers,'X-Test-Ingress':ingress}});
-  await exerciseEditor(db,account,send);
-  console.log('Private sign-in, editing, review and revocation passed in workerd with disposable local D1.');
+  const handoff=async()=>worker.setOptions(await options(false));
+  let account;
   if(process.argv[3]==='--browser') {
     const {exerciseBrowser}=await import('./editorBrowser.mjs');
-    await exerciseBrowser(account,send);
-    console.log('Browser sign-in, private Markdown editing, reload, Studio preview and sign-out passed.');
+    account=await exerciseBrowser(token,send,handoff);
+    console.log('Browser enrollment, sign-in, Markdown editing, reload, Studio preview and sign-out passed.');
+  } else {
+    account=await exerciseEnrollment(await worker.getD1Database('EDITOR'),send,token);
+    await handoff();
   }
+  const db=await worker.getD1Database('EDITOR');
+  const [owner]=(await db.prepare('SELECT id,encrypted FROM private_owner').all()).results;
+  if(!owner || openFactor(config.mfaKey,owner.id,owner.encrypted)!==account.secret)
+    throw Error('Worker enrollment is incompatible with offline recovery.');
+  await exerciseEditor(db,{...account,id:owner.id},send);
+  console.log('Private setup, sign-in, editing, review and revocation passed in workerd with disposable local D1.');
 } finally {
   await worker.dispose();
 }

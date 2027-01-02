@@ -44,6 +44,7 @@ export async function exerciseEditor(db,account,send) {
     csrf=me.csrf;
   };
   await call(404,'GET','/');
+  await call(404,'GET','/setup');
   await call(404,'GET','/assets/editor.js');
   await call(404,'GET','/'+credentials.slug,undefined,{},publicOrigin);
   await api(401,'GET','/workspaces');
@@ -54,7 +55,8 @@ export async function exerciseEditor(db,account,send) {
   await api(403,'POST','/auth/login',valid,{Origin:publicOrigin});
   await api(404,'POST','/auth/login',{...valid,slug:'x'.repeat(43)});
   await api(401,'POST','/auth/login',credentials);
-  await signIn(generateSync({secret:account.secret}));
+  if(account.enrollmentCode) await api(401,'POST','/auth/login',{...credentials,code:account.enrollmentCode});
+  await signIn(account.enrollmentCode?codes[2]:generateSync({secret:account.secret}));
   const first=cookie,firstToken=csrf;
   await call(200,'GET','/');
   await api(401,'GET','/auth/me',undefined,{Cookie:`${cookie}; ${cookie}`});
