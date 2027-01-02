@@ -1,27 +1,36 @@
 import type { DraftKey, NoteDraft, NoteStore } from './noteDraft.js';
+import type { ResourceDraft, ResourceStore } from './resourceDraft.js';
+import type { WorkspaceStore } from './catalog.js';
 
 // Compatibility adapter for an isolated private database. No runtime setting
 // selects this store yet. Never install these tables in the public reader.
-type Value=string|number;
+type Value=string|number|null;
 type Result={success:boolean;results:Record<string,unknown>[]};
 interface Statement {
   bind(...values:Value[]):Statement;
   all():Promise<Result>;
 }
-interface Database {
+export interface Database {
   prepare(sql:string):Statement;
   // D1 batch and the SQLite harness both execute all statements atomically.
   batch(statements:Statement[]):Promise<Result[]>;
 }
 
 export const draftSchema=[
+  `CREATE TABLE private_workspaces (
+    id TEXT PRIMARY KEY, owner TEXT NOT NULL, name TEXT NOT NULL, name_key TEXT NOT NULL,
+    UNIQUE(owner,name_key)
+  ) STRICT`,
   `CREATE TABLE private_note_heads (
     workspace TEXT NOT NULL, vault TEXT NOT NULL, revision INTEGER NOT NULL CHECK(revision>0),
+    name TEXT NOT NULL, name_key TEXT NOT NULL, updated_at TEXT NOT NULL,
+    overview TEXT NOT NULL CHECK(json_type(overview,'$.notes') IS 'array'),
     generation TEXT NOT NULL, parts INTEGER NOT NULL CHECK(parts BETWEEN 1 AND 33),
-    checksum TEXT NOT NULL, note_ids TEXT NOT NULL CHECK(json_type(note_ids)='array'),
+    checksum TEXT NOT NULL,
     library_version INTEGER NOT NULL DEFAULT 0 CHECK(library_version>=0),
     entries TEXT NOT NULL DEFAULT '[]' CHECK(json_type(entries)='array'),
-    PRIMARY KEY(workspace,vault)
+    PRIMARY KEY(workspace,vault), UNIQUE(workspace,name_key),
+    FOREIGN KEY(workspace) REFERENCES private_workspaces(id)
   ) STRICT`,
   `CREATE TABLE private_note_parts (
     workspace TEXT NOT NULL, vault TEXT NOT NULL, generation TEXT NOT NULL,
@@ -49,11 +58,15 @@ async function checksum(text:string) {
   return Array.from(new Uint8Array(hash),b=>b.toString(16).padStart(2,'0')).join('');
 }
 
-function encode(draft:NoteDraft) {
-  // Only the private Markdown projection travels. Keep unrelated application
-  // state, including grants, live content and pending reviews, out of SQL.
+// Stored otherPaths contains only paths external to these two editors.
+// Each editor sees the other's paths, never its text or recovery records.
+type Stored=NoteDraft & Pick<ResourceDraft,'resources'|'fileHistory'|'fileTrash'>;
+function encode(draft:Stored) {
+  // Keep grants, live content and pending reviews out of SQL.
   const {revision,updatedAt,notes,settings,editedAt,history,trash,folders,otherPaths}=draft;
-  return JSON.stringify({revision,updatedAt,notes,settings,editedAt,history,trash,folders,otherPaths});
+  const {resources,fileHistory,fileTrash}=draft;
+  return JSON.stringify({revision,updatedAt,notes,settings,editedAt,history,trash,folders,otherPaths,
+    resources,fileHistory,fileTrash});
 }
 
 function date(value:unknown) {
@@ -63,14 +76,15 @@ function date(value:unknown) {
   return parsed;
 }
 
-function decode(text:string,revision:unknown):NoteDraft {
+function decode(text:string,revision:unknown):Stored {
   try {
-    const draft=JSON.parse(text) as NoteDraft;
+    const draft=JSON.parse(text) as Stored;
     if(!Number.isSafeInteger(revision) || draft.revision!==revision || !Array.isArray(draft.notes) ||
       !Array.isArray(draft.otherPaths) || !Array.isArray(draft.settings.included)) throw invalid();
     draft.updatedAt=date(draft.updatedAt);
     if(draft.editedAt) draft.editedAt=Object.fromEntries(Object.entries(draft.editedAt).map(([id,v])=>[id,date(v)]));
     for(const entry of [...draft.history??[],...draft.trash??[]]) entry.savedAt=date(entry.savedAt);
+    for(const entry of [...draft.fileHistory??[],...draft.fileTrash??[]]) entry.at=date(entry.at);
     return draft;
   } catch { throw invalid(); }
 }
@@ -88,29 +102,41 @@ function split(text:string) {
   return parts;
 }
 
-export function sqlNotes(db:Database):NoteStore & {
-  initialize(key:DraftKey,draft:NoteDraft):Promise<boolean>;
+export function sqlNotes(db:Database):NoteStore & ResourceStore & {
+  initialize(key:DraftKey,draft:Stored,name:string):Promise<boolean>;
+  rename(key:DraftKey,revision:number,name:string):ReturnType<WorkspaceStore['renameVault']>;
 } {
-  const expected=new WeakMap<NoteDraft,{workspaceId:string;vaultId:string;generation:string}>();
+  type RecordRead={workspaceId:string;vaultId:string;generation:string;draft:Stored};
+  const expected=new WeakMap<NoteDraft|ResourceDraft,RecordRead>();
+  function original(key:DraftKey,view:NoteDraft|ResourceDraft) {
+    const record=expected.get(view);
+    return record && record.workspaceId===key.workspaceId && record.vaultId===key.vaultId ? record : null;
+  }
   const prepare=(sql:string,...args:Value[])=>db.prepare(sql).bind(...args);
   const match='workspace=? AND vault=?';
   const owns=`EXISTS(SELECT 1 FROM private_note_heads WHERE ${match} AND generation=?)`;
-  async function commit(key:DraftKey,draft:NoteDraft,previous?:string,purge?:string) {
+  async function commit(key:DraftKey,draft:Stored,options:{previous?:string;purge?:string;name?:string}) {
+    const {previous,purge,name}=options;
     const ids=scope(key);
     const generation=crypto.randomUUID();
     const body=encode(draft);
     const digest=await checksum(body);
     const parts=split(body);
-    // Keep a bounded note ID list in the same transaction. A star can check
-    // current membership without loading or rewriting multi-row note history.
-    const params=[generation,parts.length,digest,JSON.stringify(draft.notes.map(n=>n.id)),...ids,draft.revision];
+    // Update dashboard paths and favorite membership checks in the same write.
+    const overview=JSON.stringify({notes:draft.notes.map(({id,path})=>({id,path})),editedAt:draft.editedAt,
+      siteTitle:draft.settings.title,trashCount:draft.trash?.length??0});
+    const nameKey=name?.normalize().toLowerCase()??null;
+    const params=[generation,parts.length,digest,draft.updatedAt.toISOString(),overview,name??null,nameKey,...ids,draft.revision];
     // A losing compare-and-set must also skip every following statement.
     // Gate them on a fresh generation known only to this batch.
     const head=previous
-      ?prepare(`UPDATE private_note_heads SET generation=?,parts=?,checksum=?,note_ids=?,revision=revision+1
-        WHERE ${match} AND revision=?-1 AND generation=? RETURNING generation`,...params,previous)
-      :prepare(`INSERT INTO private_note_heads(generation,parts,checksum,note_ids,workspace,vault,revision)
-        VALUES(?,?,?,?,?,?,?) ON CONFLICT(workspace,vault) DO NOTHING RETURNING generation`,...params);
+      ?prepare(`UPDATE private_note_heads SET generation=?,parts=?,checksum=?,updated_at=?,overview=?,
+        name=coalesce(?,name),name_key=coalesce(?,name_key),revision=revision+1
+        WHERE ${match} AND revision=?-1 AND generation=?
+        AND NOT EXISTS(SELECT 1 FROM private_note_heads WHERE workspace=? AND vault<>? AND name_key=?)
+        RETURNING generation`,...params,previous,...ids,nameKey)
+      :prepare(`INSERT INTO private_note_heads(generation,parts,checksum,updated_at,overview,name,name_key,workspace,vault,revision)
+        VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT DO NOTHING RETURNING generation`,...params);
     const statements=[head,
       prepare(`DELETE FROM private_note_parts WHERE ${match} AND ${owns}`,...ids,...ids,generation),
       ...parts.map((part,i)=>prepare(`INSERT INTO private_note_parts(workspace,vault,generation,position,body)
@@ -122,31 +148,62 @@ export function sqlNotes(db:Database):NoteStore & {
     if(results.length!==statements.length || results.some(r=>!r.success)) throw invalid();
     return results[0].results[0]?.generation===generation;
   }
+  async function load(key:DraftKey):Promise<RecordRead|null> {
+    // One query gives a consistent head and body even during a replacement.
+    const {success,results}=await prepare(`SELECT h.revision,h.generation,h.parts,h.checksum,p.position,p.body
+      FROM private_note_heads h LEFT JOIN private_note_parts p USING(workspace,vault,generation)
+      WHERE h.workspace=? AND h.vault=? ORDER BY p.position LIMIT 34`,...scope(key)).all();
+    if(!success) throw invalid();
+    if(!results.length) return null;
+    const {revision,generation,parts,checksum:stored}=results[0];
+    if(typeof generation!=='string' || results.length!==parts ||
+      results.some((row,i)=>row.position!==i || typeof row.body!=='string')) throw invalid();
+    const text=results.map(r=>r.body).join('');
+    if(await checksum(text)!==stored) throw invalid();
+    return {...key,generation,draft:decode(text,revision)};
+  }
   return {
-    async initialize(key,draft) {
-      if(draft.revision!==1) throw invalid();
-      return commit(key,draft);
+    async initialize(key,draft,name) {
+      if(draft.revision!==1 || !name) throw invalid();
+      return commit(key,draft,{name});
+    },
+    async rename(key,revision,name) {
+      const record=await load(key);
+      if(!record || record.draft.revision!==revision) return 'conflict';
+      const saved=await commit(key,{...record.draft,updatedAt:new Date(),revision:revision+1},
+        {previous:record.generation,name});
+      if(saved) return 'saved';
+      const current=await prepare(`SELECT generation FROM private_note_heads WHERE ${match}`,...scope(key)).all();
+      if(!current.success) throw invalid();
+      return current.results[0]?.generation===record.generation?'duplicate':'conflict';
     },
     async read(key) {
-      // One query gives a consistent head and body even during a replacement.
-      const {success,results}=await prepare(`SELECT h.revision,h.generation,h.parts,h.checksum,p.position,p.body
-        FROM private_note_heads h LEFT JOIN private_note_parts p USING(workspace,vault,generation)
-        WHERE h.workspace=? AND h.vault=? ORDER BY p.position LIMIT 34`,...scope(key)).all();
-      if(!success) throw invalid();
-      if(!results.length) return null;
-      const {revision,generation,parts,checksum:stored}=results[0];
-      if(typeof generation!=='string' || results.length!==parts ||
-        results.some((row,i)=>row.position!==i || typeof row.body!=='string')) throw invalid();
-      const text=results.map(r=>r.body).join('');
-      if(await checksum(text)!==stored) throw invalid();
-      const draft=decode(text,revision);
-      expected.set(draft,{...key,generation});
-      return draft;
+      const record=await load(key);
+      if(!record) return null;
+      const {resources,fileHistory,fileTrash,...view}=record.draft;
+      view.otherPaths=[...(resources??[]).map(f=>f.path),...view.otherPaths];
+      expected.set(view,record);
+      return view;
     },
     async save(key,before,write,purge) {
-      const read=expected.get(before);
-      if(!read || read.workspaceId!==key.workspaceId || read.vaultId!==key.vaultId) return false;
-      return commit(key,{...before,...write,revision:before.revision+1},read.generation,purge);
+      const record=original(key,before);
+      if(!record) return false;
+      return commit(key,{...record.draft,...write,revision:record.draft.revision+1},{previous:record.generation,purge});
+    },
+    async readFiles(key) {
+      const record=await load(key);
+      if(!record) return null;
+      const {revision,settings,resources,fileHistory,fileTrash,folders,notes,otherPaths}=record.draft;
+      const view={revision,settings,resources,fileHistory,fileTrash,folders,devices:[],
+        otherPaths:[...notes.map(n=>n.path),...otherPaths]};
+      expected.set(view,record);
+      return view;
+    },
+    async saveFiles(key,before,fields,creation) {
+      const record=original(key,before);
+      if(!record) return false;
+      return commit(key,{...record.draft,...fields,updatedAt:new Date(),...creation,revision:record.draft.revision+1},
+        {previous:record.generation});
     },
     async preferences(key) {
       const ids=scope(key);
@@ -167,7 +224,7 @@ export function sqlNotes(db:Database):NoteStore & {
     async favorite(key,id,enabled) {
       const ids=scope(key);
       const member=`SELECT 1 FROM private_note_heads WHERE ${match}
-        AND EXISTS(SELECT 1 FROM json_each(note_ids) WHERE value=?)`;
+        AND EXISTS(SELECT 1 FROM json_each(overview,'$.notes') WHERE json_extract(value,'$.id')=?)`;
       // A repeated request for the same state succeeds for an active note.
       // Keep a trashed note's star until restore or permanent purge.
       const [active,write]=await db.batch([

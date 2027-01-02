@@ -11,7 +11,7 @@ const worker=new Miniflare(convertV4MiniflareOptions({
 }));
 try {
   await exerciseSql(await worker.getD1Database('PRIVATE_TEST'));
-  console.log('Private note contract passed using disposable local D1.');
+  console.log('Private catalog, Markdown, Canvas and Base contracts passed using disposable local D1.');
 } finally {
   await worker.dispose();
 }

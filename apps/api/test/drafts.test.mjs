@@ -3,10 +3,15 @@ import { test } from 'node:test';
 import { DatabaseSync } from 'node:sqlite';
 import { ObjectId } from 'mongodb';
 import { fixture,hasDatabase } from './fixture.mjs';
-import { mongoNotes } from '../dist/mongoNotes.js';
+import { mongoNotes,mongoResources } from '../dist/mongoNotes.js';
+import { mongoCatalog } from '../dist/mongoCatalog.js';
+import { sqlCatalog } from '../dist/sqlCatalog.js';
+import { newVault } from '../dist/catalog.js';
+import { fileMutation,replaceResources } from '../dist/resourceDraft.js';
+import { exerciseCatalog } from '../../test/catalogContract.mjs';
 import { changeNote,noteMutation,remember } from '../dist/noteDraft.js';
 import { draftSchema,sqlNotes } from '../dist/sqlNotes.js';
-import { exerciseNotes,exerciseSql,key,sample } from '../../test/draftContract.mjs';
+import { exerciseNotes,exerciseSql,key,sample,sqlKey } from '../../test/draftContract.mjs';
 
 function sqlite(t) {
   const connection=new DatabaseSync(':memory:');
@@ -30,16 +35,58 @@ function sqlite(t) {
   }};
 }
 
-test('private draft storage: SQLite preserves Markdown history, dates, scope and multi-row data',async t=>{
+test('private draft storage: SQLite catalog, Markdown, Canvas, Bases and multi-row history',async t=>{
   await exerciseSql(sqlite(t));
+});
+
+test('private draft storage: MongoDB catalog, Markdown, Canvas and Bases share one vault revision',
+  {skip:!hasDatabase},async t=>{
+    const {collections}=await fixture(t,{empty:true});
+    await exerciseCatalog(mongoCatalog(collections),mongoNotes(collections.vaults),mongoResources(collections.vaults));
+  });
+
+test('private draft storage: SQL creation and rename roll back catalog and content together',async t=>{
+  const db=sqlite(t);
+  await db.batch(draftSchema.map(sql=>db.prepare(sql)));
+  const catalog=sqlCatalog(db),owner=key().workspaceId;
+  const workspace=await catalog.open(owner,(await catalog.create(owner,'Private')).id);
+  const seed=newVault({name:'Research',notes:[],resources:[{path:'Data.base',text:'views: []'}]});
+  const fail=`CREATE TRIGGER stop_write BEFORE INSERT ON private_note_parts
+    BEGIN SELECT RAISE(ABORT, 'test rollback'); END;`;
+  db.connection.exec(fail);
+  await assert.rejects(workspace.createVault(seed),/test rollback/);
+  assert.deepEqual(await workspace.listVaults(true),[]);
+  db.connection.exec('DROP TRIGGER stop_write');
+  const vaultId=await workspace.createVault(seed);
+  const before=await workspace.listVaults(true);
+  db.connection.exec(fail);
+  await assert.rejects(workspace.renameVault(vaultId,1,'Lost'),/test rollback/);
+  assert.deepEqual(await workspace.listVaults(true),before);
+  const scope={workspaceId:workspace.id,vaultId};
+  const store=sqlNotes(db);
+  await assert.rejects(replaceResources(store,store,scope,{action:'create',revision:1,
+    note:{path:'Card.md',text:'Text'},resources:[{path:'New.canvas',text:'{}'}]}),/test rollback/);
+  assert.deepEqual((await store.read(scope)).notes,[]);
+  const data=await store.readFiles(scope);
+  assert.deepEqual(data.resources,seed.resources);
+  assert.equal(data.revision,1);
+});
+
+test('private draft storage: vault and file commands reject path collisions, grants and owner overrides',()=>{
+  const input={name:'Private',notes:[{path:'Start.md',text:''}]};
+  for(const extra of [{ownerId:key().workspaceId},{canvasDevices:[]},{live:{}},{revision:9},
+    {resources:[{path:'START.md/Bad.base',text:''}]}])
+    assert.equal(typeof newVault({...input,...extra}),'string');
+  for(const extra of [{workspaceId:key().workspaceId},{canvasDevices:[]},{files:[{path:'../Bad.canvas',text:''}]}])
+    assert.equal(fileMutation.safeParse({action:'save',files:[],revision:1,...extra}).success,false);
 });
 
 test('private draft storage: a failed SQL batch rolls back head, parts and favorites',async t=>{
   const db=sqlite(t);
   await db.batch(draftSchema.map(sql=>db.prepare(sql)));
-  const store=sqlNotes(db),scope=key(),draft=sample();
+  const store=sqlNotes(db),scope=await sqlKey(db),draft=sample();
   const id=draft.notes[0].id;
-  await store.initialize(scope,draft);
+  await store.initialize(scope,draft,'Rollback');
   assert.equal(await store.favorite(scope,id,true),true);
   await changeNote(store,scope,{action:'delete',revision:1,id});
   const before=await store.read(scope);

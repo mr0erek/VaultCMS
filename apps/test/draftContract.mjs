@@ -2,9 +2,15 @@ import assert from 'node:assert/strict';
 import { randomBytes,randomUUID } from 'node:crypto';
 import { changeNote,noteMutation } from '../api/dist/noteDraft.js';
 import { draftSchema,sqlNotes } from '../api/dist/sqlNotes.js';
+import { sqlCatalog } from '../api/dist/sqlCatalog.js';
+import { exerciseCatalog } from './catalogContract.mjs';
 
 const identifier=()=>randomBytes(12).toString('hex');
 export const key=()=>({workspaceId:identifier(),vaultId:identifier()});
+export async function sqlKey(db) {
+  const workspace=await sqlCatalog(db).create(identifier(),'Private');
+  return {workspaceId:workspace.id,vaultId:identifier()};
+}
 
 export function sample() {
   const id=randomUUID();
@@ -96,14 +102,15 @@ export async function exerciseNotes(store,scope,initial) {
 export async function exerciseSql(db) {
   await db.batch(draftSchema.map(sql=>db.prepare(sql)));
   const store=sqlNotes(db);
-  const scope=key(),draft=sample();
-  assert.equal(await store.initialize(scope,draft),true);
-  assert.equal(await store.initialize(scope,sample()),false);
+  await exerciseCatalog(sqlCatalog(db),store,store);
+  const scope=await sqlKey(db),draft=sample();
+  assert.equal(await store.initialize(scope,draft,'Notes'),true);
+  assert.equal(await store.initialize(scope,sample(),'Another'),false);
   await exerciseNotes(store,scope,draft);
 
   // Exercise a recovery history larger than a single D1 row, including a
   // supplementary character spanning the intended first chunk boundary.
-  const large=sample(),target=key();
+  const large=sample(),target=await sqlKey(db);
   const saved={...large.notes[0],savedAt:large.updatedAt,revision:1};
   large.history=Array.from({length:12},()=>({...saved,text:'x'.repeat(200000)}));
   large.history[2].text='chunk boundary';
@@ -111,7 +118,7 @@ export async function exerciseSql(db) {
   assert.ok(offset>0 && offset<512*1024);
   large.history[2].text='x'.repeat(512*1024-1-offset)+'🧭';
   assert.equal(JSON.stringify(large).slice(512*1024-1,512*1024+1),'🧭');
-  assert.equal(await store.initialize(target,large),true);
+  assert.equal(await store.initialize(target,large,'Large'),true);
   assert.deepEqual(await store.read(target),large);
   const edit={action:'edit',revision:1,id:saved.id,note:{path:'Start.md',text:'Current'}};
   assert.equal((await changeNote(store,target,edit)).status,200);
