@@ -221,7 +221,7 @@ Run additional suites separately as needed:
 | `npm run test:native --prefix apps -- publishing` | Reviewed site packages, remote publication history and [Worker + D1](../D1.md#local-verification) using simulated provider responses and in-memory SQLite. The optional workerd rehearsal runs separately. |
 | `npm run test:native --prefix apps -- rss` | RSS/Atom parsing, private subscriptions, simultaneous refreshes and article updates, public feed filtering and rollback. Uses synthetic feeds. |
 | `npm run test:native --prefix apps -- drafts` | Workspace and vault creation, editor loading, Explorer, imports, Markdown, Canvas, Bases, preferences, media metadata, reviewed publishing and recovery on disposable MongoDB and in-memory SQLite. Includes concurrent edits and simulated write failures. See [private draft storage](#private-draft-storage). |
-| `npm run test:native --prefix apps -- backup` | [Encrypted backup](../BACKUPS.md) and isolated restore, including failed reads, scanner rejection, storage conflicts and publication review. Uses disposable keys and loopback services. |
+| `npm run test:native --prefix apps -- backup` | [Encrypted backup](../BACKUPS.md), in-memory SQL compatibility and isolated restore, including failed reads, scanner rejection, storage conflicts and publication review. Uses disposable keys and loopback services. |
 | `npm run test:native --prefix apps -- setup` | [Browser owner enrollment](../SELF-HOSTING.md#browser-owner-setup), one-use claims, concurrent requests and existing data protection. The browser suite checks the HTTPS handoff. |
 | `npm run test:native --prefix apps -- browser` | Playwright Chromium and OpenSSL 3 for the managed HTTPS test (PATH or the standard Git for Windows installation) |
 | `npm run test:native --prefix apps -- obsidian` | Playwright Chromium and `npm run build:obsidian --prefix apps` |
@@ -256,7 +256,9 @@ The editor now uses [a shared note interface](api/src/noteDraft.ts) for ordinary
 
 Favorites, saved searches and bookmark collections use the same interface. A star requires an active note and survives moving the note to trash and restoring it. Permanent purge removes its star. The searches and collections have their own version, so two concurrent changes to the same list cannot silently overwrite one another. None of these preference updates advance the content revision or invalidate publication approval.
 
-The [SQL catalog](api/src/sqlCatalog.ts) and [draft adapter](api/src/sqlNotes.ts) are available for compatibility tests only. They store Markdown, Canvas and Base content across rows, verify the count, ordering and checksum on read, and update the dashboard summary and draft in a single conditional batch. A generation identifier prevents a losing writer from deleting the winner's rows or favorites. Every content save or vault rename rewrites the draft and its bounded recovery data. Updating preferences skips those rows. The checksum detects inconsistent data; it provides no encryption or authorization.
+The [SQL catalog](api/src/sqlCatalog.ts) and [draft adapter](api/src/sqlNotes.ts) support compatibility checks and an [offline archive rehearsal](../BACKUPS.md#optional-sql-compatibility-check). They store Markdown, Canvas and Base content across rows, verify the count, ordering and checksum on read, and update the dashboard summary and draft in a single conditional batch. A generation identifier prevents a losing writer from deleting the winner's rows or favorites. Every content save or vault rename rewrites the draft and its bounded recovery data. Updating preferences skips those rows. The checksum detects inconsistent data; it provides no encryption or authorization.
+
+[Release records and Studio presets](api/src/workspaceRecords.ts) belong to the authorized workspace. Repeating a release fingerprint returns the original label and timestamp. Presets have a separate version per vault. Saving a layout checks the draft revision and excludes the address, author feed, boards, projects and publication permissions. Preset changes leave approved previews and published sites alone.
 
 ### Private feeds, attachments and publishing
 
@@ -276,7 +278,7 @@ For an optional local D1 check, build the apps and use the temporary Miniflare i
 node apps/test/rehearseDrafts.mjs "/absolute/temp/worker-tools"
 ```
 
-The test runs owner access, vault editing, RSS, attachment metadata and publication operations in Node against an isolated local D1 binding. Its temporary Worker returns 404 on every route. It needs no account, network database, operator token or real vault. It does not test the Node authentication libraries inside a Worker, a deployed editor, provider limits or the performance of a full vault.
+The test runs owner access, vault editing, RSS, attachment metadata and publication operations in Node against an isolated local D1 binding. A second disposable binding checks the [SQL rehearsal](api/src/sqlRehearsal.ts) with synthetic records. Its temporary Worker returns 404 on every route. It needs no account, network database, operator token or real vault. It does not test the Node authentication libraries inside a Worker, a deployed editor, provider limits or the performance of a full vault.
 
 ### Complete release checks
 

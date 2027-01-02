@@ -52,6 +52,20 @@ node apps/api/dist/backup.js verify /backups/research-001.age /offline/vaultcms.
 
 Require `verified: true` and compare the inventory with the source. Verification checks the encrypted file against the trusted digest, decrypts the entire age stream, checks the format, parent references, sizes, individual attachment checksums and final inventory. This proves the bytes can be read. A rehearsal additionally checks the destination database, scanner, quotas and storage.
 
+### Optional SQL compatibility check
+
+To test how a trusted archive maps to the experimental private SQL schema, run this offline on a private recovery machine with Node 24:
+
+```sh
+node apps/api/dist/backup.js rehearse-sql /backups/research-001.age /offline/vaultcms.key ARCHIVE_SHA256
+```
+
+The command first performs the full verification above. It then reads the verified copy into a fresh **in-memory SQLite database**. It checks workspaces, release manifests, private drafts, recovery data, saved items, RSS inboxes, Studio presets and archived sites. It verifies the attachment streams and checks metadata and byte totals without writing attachment files. It creates no accounts, logins, device grants or publication approvals. Previously live sites become private history candidates in memory.
+
+Require exit status zero and `sqlVerified: true`. Compare the counts with the original inventory. `liveSites` counts sites in the source archive. `candidates` counts distinct private snapshots, including those already past their review window. `duplicates` counts identical copies of a live revision already present in history. The command discards the database on exit. It accepts no database address, output path or `--confirm` option.
+
+Allow temporary space for the encrypted archive copy and enough RAM for SQLite, decoded records and the Node process. The SQLite database is capped at 128 MiB, excluding process overhead. Protect swap and temporary storage. A failure during a named collection can indicate an older record format, conflicting identifiers, inconsistent data or a size limit. Keep the archive unchanged and test ordinary recovery separately. A successful check covers the data mapping only. It does not test a deployed database, malware scanning, target quotas or object storage. **MongoDB remains the editor database.** Continue with step 4 for an actual recovery rehearsal.
+
 ## 4. Rehearse on an isolated target
 
 1. Provision an **empty, separate** database, fresh credentials and a dedicated empty storage directory or bucket. Block access to source services. Keep all app replicas stopped. Leave publication integrations unconfigured. Enroll the owner using [create-admin](SELF-HOSTING.md#fresh-installation) or [browser setup](SELF-HOSTING.md#browser-owner-setup) with new secrets, MFA and recovery codes. Stop setup and remove its temporary variables. **Do not log in yet**: the first login creates workspace data.
