@@ -15,7 +15,7 @@ try {
   await exerciseSqlAccess(db);
   console.log('Owner access, MFA, revocation and session contracts passed using disposable local D1.');
   await exerciseSql(db);
-  console.log('Private catalog, editor, Explorer, imports, Markdown, Canvas and Base contracts passed using disposable local D1.');
+  console.log('Catalog, private editing, RSS, media metadata and reviewed publication passed using disposable local D1.');
 } finally {
   await worker.dispose();
 }

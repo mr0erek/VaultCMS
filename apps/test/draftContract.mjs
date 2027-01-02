@@ -7,6 +7,7 @@ import { exerciseCatalog } from './catalogContract.mjs';
 import { exerciseExplorer } from './explorerContract.mjs';
 import { exerciseInbox } from './inboxContract.mjs';
 import { exerciseMedia } from './mediaContract.mjs';
+import { exerciseStudio,largeSite } from './studioContract.mjs';
 
 const identifier=()=>randomBytes(12).toString('hex');
 export const key=()=>({workspaceId:identifier(),vaultId:identifier()});
@@ -108,6 +109,8 @@ export async function exerciseSql(db) {
   await exerciseCatalog(sqlCatalog(db),store,store,store);
   await exerciseInbox(sqlCatalog(db));
   await exerciseMedia(sqlCatalog(db),store,store,store);
+  await exerciseStudio(sqlCatalog(db),store,store,store,store);
+  await largeSite(sqlCatalog(db),store);
   await exerciseExplorer(sqlCatalog(db),store,store);
   const scope=await sqlKey(db),draft=sample();
   assert.equal(await store.initialize(scope,draft,'Notes'),true);

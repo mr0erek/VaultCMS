@@ -7,6 +7,8 @@ import { mongoNotes,mongoResources } from '../dist/mongoNotes.js';
 import { mongoCatalog } from '../dist/mongoCatalog.js';
 import { mongoExplorer } from '../dist/mongoExplorer.js';
 import { mongoMedia } from '../dist/mongoMedia.js';
+import { mongoStudio } from '../dist/mongoStudio.js';
+import { exerciseStudio,largeSite } from '../../test/studioContract.mjs';
 import { exerciseMedia } from '../../test/mediaContract.mjs';
 import { sqlCatalog } from '../dist/sqlCatalog.js';
 import { newVault } from '../dist/catalog.js';
@@ -28,6 +30,37 @@ test('private draft storage: MongoDB attachment metadata stays bound through Exp
     await exerciseMedia(mongoCatalog(collections),mongoMedia(collections.vaults),
       mongoExplorer(collections.vaults),mongoNotes(collections.vaults));
   });
+
+test('private draft storage: MongoDB publishes reviewed snapshots, rolls back and withdraws',
+  {skip:!hasDatabase},async t=>{
+    const {collections}=await fixture(t,{empty:true});
+    const {vaults}=collections;
+    await exerciseStudio(mongoCatalog(collections),mongoStudio(collections),mongoMedia(vaults),
+      mongoExplorer(vaults),mongoNotes(vaults));
+  });
+
+test('private draft storage: SQL rolls back failed publication and rejects damaged snapshot parts',async t=>{
+  const db=sqlite(t);
+  await db.batch(draftSchema.map(sql=>db.prepare(sql)));
+  const store=sqlNotes(db);
+  const {key,change,settings}=await largeSite(sqlCatalog(db),store);
+  assert.equal((await change(3,'preview',{settings:{...settings,title:'Update'}})).status,200);
+  db.connection.exec(`CREATE TRIGGER stop_publish BEFORE INSERT ON private_site_parts
+    WHEN NEW.position=1 BEGIN SELECT RAISE(ABORT,'test rollback'); END;`);
+  await assert.rejects(change(4,'publish'),/test rollback/);
+  assert.equal((await store.live(key)).title,'Large');
+  assert.equal((await store.readStudio(key)).revision,4);
+  assert.deepEqual(await store.history(key),[]);
+  db.connection.exec('DROP TRIGGER stop_publish');
+  assert.equal((await change(4,'publish')).status,200);
+  assert.equal((await store.live(key)).title,'Update');
+  db.connection.exec(`UPDATE private_site_parts SET body='damaged' WHERE revision=0 AND position=1`);
+  await assert.rejects(store.live(key),/invalid site snapshot/);
+  assert.equal((await store.archived(key,4)).title,'Large');
+  db.connection.exec(`UPDATE private_site_parts SET archived_at='2000-01-01T00:00:00.000Z' WHERE revision>0`);
+  assert.deepEqual(await store.history(key),[]);
+  assert.equal(await store.archived(key,4),null);
+});
 
 test('private draft storage: MongoDB catalog, Markdown, Canvas and Bases share one vault revision',
   {skip:!hasDatabase},async t=>{
